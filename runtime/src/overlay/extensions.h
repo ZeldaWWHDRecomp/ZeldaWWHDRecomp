@@ -36,6 +36,18 @@ inline constexpr BuiltinTab kBuiltinTabs[] = {
     {"mods", "Mods"},   {"controls", "Controls"}, {"shortcuts", "Shortcuts"}, {"about", "Language / About"},
 };
 inline constexpr int kBuiltinCount = int(sizeof kBuiltinTabs / sizeof kBuiltinTabs[0]);
+// Settings 2.0 (settings_registry.h, on with "Try the new Settings" / WWHD_SETTINGS2=1): the goal pages instead of
+// the tabs above, in this order (the order of settings_registry::Page). add_tab, hide_tab and open:<id> take the old
+// ids too: a tab added before an old tab goes before that tab's page (about: Help, graphics / display: Picture, saves:
+// Game, audio: Sound, shortcuts: Controls); hiding saves, graphics, display, audio or shortcuts leaves their options
+// out of the pages, hiding about, mods or controls hides Help, Mods or Controls; open:<old id> opens its page.
+inline constexpr BuiltinTab kPageTabs[] = {
+    {"quick", "Quick setup"}, {"game", "Game"},     {"controls", "Controls"}, {"picture", "Picture"}, {"performance", "Performance"},
+    {"sound", "Sound"},       {"system", "System"}, {"mods", "Mods"},         {"help", "Help"},
+};
+inline constexpr int kPageCount = int(sizeof kPageTabs / sizeof kPageTabs[0]);
+// the page an old tab id belongs to (an id of kPageTabs: itself); nullptr for none
+const char* page_of(const char* old_id);
 
 // An added tab behaves like a built-in one: controller L / R reach it, the overlay remembers it as the
 // open tab for the session, and WWHD_TEST_OVERLAY=open:<id> opens it.
@@ -131,15 +143,22 @@ void set_input_layer(InputLayer layer);
 // Each call seals the registry (see the top of this file).
 struct ShownTab {
     std::string id, name;
-    int builtin = -1;  // index in kBuiltinTabs; -1: an added tab (draw and shoulder from its Tab)
+    int builtin = -1;  // index in kBuiltinTabs; -1: an added tab (draw and shoulder from its Tab) or a page
+    int page = -1;     // Settings 2.0: index in kPageTabs; -1: not a page
     std::function<void()> draw;
     std::function<bool(int direction)> shoulder;
     std::function<bool()> shown;  // null: always
     bool visible() const { return !shown || shown(); }
 };
+// Settings 2.0's pages instead of the built-in tabs (any time, render thread; tabs() changes with it)
+void set_pages(bool on);
+bool pages();
+// a built-in tab hidden with hide_tab (Settings 2.0 leaves its options out of the pages)
+bool tab_hidden(const char* id);
 const std::vector<ShownTab>& tabs();  // the tab bar, in order (check visible() for each)
 int tab_index(const std::string& id);  // in tabs(); -1 if not shown
 int builtin_tab(int index);            // kBuiltinTabs index of tabs()[index]; -1 for an added tab or out of range
+int page_tab(int index);               // kPageTabs index of tabs()[index]; -1 for a tab that is no page
 // Controller L / R on the tab bar: the visible tab after (direction +1) or before (-1) `index`, wrapping around.
 int next_tab(int index, int direction);
 // Controller L / R while tabs()[index] is open: the tab to switch to, or -1 when the tab moved between

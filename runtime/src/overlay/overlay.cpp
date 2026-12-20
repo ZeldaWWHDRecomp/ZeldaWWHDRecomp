@@ -138,6 +138,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "mobile_ui.h"
 #include "../report_header.h"
 #include "../dynres.h"
+#include "settings_registry.h"
 #ifdef WWHD_DECOMP_FAST
 #include "../cheapib/render_replay.h"  // Frame rate: "Faster rendering" (decomp build, fast mode)
 #endif
@@ -315,7 +316,17 @@ struct Ui {
 Ui U;
 
 bool navigation_pressed(int p) { return U.cap_action < 0 && !U.capture_completed && U.gamepad_navigation.pressed(U.nav_values.data(), U.nav_prev.data(), p); }
-int shown_builtin() { return ext::builtin_tab(U.tab); }  // the open tab's Tab, -1 for an added one
+// the open tab's Tab, -1 for an added one; a Settings 2.0 page: the tab whose window it needs (Controls: the large
+// one, Picture: out of the picture-in-picture preview's way, Performance: the performance figures)
+int shown_builtin() {
+    switch (ext::page_tab(U.tab)) {
+    case -1: return ext::builtin_tab(U.tab);
+    case 2: return kControls;
+    case 3: return kDisplay;
+    case 4: return kGraphics;
+    default: return -1;
+    }
+}
 
 void post_changed(std::function<void()> fn) {
     hostui::post([fn] {
@@ -491,6 +502,7 @@ void init_context() {
 }
 
 // ---------------------------------------------------------------- test switch
+bool settings2_on();  // (Settings 2.0, below)
 struct TestSwitch {
     bool open = false, perf = false, perf_minimal = false, quit = false;
     int tab = -1;
@@ -513,7 +525,10 @@ TestSwitch parse_test() {
     t.open = what == "open" || t.quit;
     t.perf = what == "perf";
     t.perf_minimal = what == "perf-minimal";
-    if (!tab.empty()) t.tab = ext::tab_index(tab);  // built-in or added (extensions.h)
+    if (!tab.empty()) {
+        ext::set_pages(settings2_on());  // (a page id with WWHD_SETTINGS2=1; an old id finds its page)
+        t.tab = ext::tab_index(tab);  // built-in or added (extensions.h)
+    }
     return t;
 }
 
@@ -629,15 +644,18 @@ void refresh_slots(bool force) {
     for (int i = 1; i <= ss::convenience::kAutoSaves; i++) U.auto_saves[i] = ss::slot_info(ss::convenience::kAutoSaveBase + i);
 }
 
-void tab_saves_screenshots();
-void tab_saves_crash_recovery();
-void tab_saves_folder();
-void tab_saves_convenience();
-void tab_saves() {
-    refresh_slots(false);
-    std::string msg = ss::last_message();
-    if (!msg.empty()) note("%s", msg.c_str());
-    heading("Save file");
+void r_game_last_session();
+void r_game_auto_save();
+void r_game_at_start();
+void r_game_save_folder();
+void r_system_screenshot_gamepad();
+void r_system_screenshot_folder();
+void r_game_crash_recovery();
+void r_system_settings2();  // (Settings 2.0, below)
+void help_about();
+// ---- Settings rows: each option's drawing, keyed by its settings_registry.h id. The tabs below draw them in
+// their order under their headings; Settings 2.0's pages (settings2_page) draw the same functions.
+void r_game_link_name() {
     {   // Link's name on the save file being played (mods/player_name.h), as the settings page's Game tab;
         // the prompt shows over the game, not over this window, so Change closes it
         const bool loaded = player_name::loaded();
@@ -654,7 +672,13 @@ void tab_saves() {
         if (loaded) help("Gives your hero a new name on this save file, up to 16 characters (the file select shows the first 8). It's kept the next time you save.");
         else note("Load a save file first.");
     }
-    heading("Save states");
+}
+void r_game_save_states() {
+    refresh_slots(false);
+    if (ext::pages()) {  // (the Saves tab shows it at its top)
+        const std::string msg = ss::last_message();
+        if (!msg.empty()) note("%s", msg.c_str());
+    }
     const bool full = ss::full_states();
     const char* keys = ext::features().keyboard ? " Shift+F1..F5 save in game, F6 loads slot 1, F2..F5 load slots 2..5 (Esc or F1 opens this menu)." : "";
     if (full)
@@ -707,8 +731,9 @@ void tab_saves() {
         }
         ImGui::EndTable();
     }
-    tab_saves_convenience();
-    // bug reports: the portable state and the save file, never a full state
+}
+// bug reports: the portable state and the save file, never a full state
+void r_system_copy_save_report() {
     const ext::Features& features = ext::features();
     if (features.clipboard) {
         static double copiedAt = -10;
@@ -736,13 +761,20 @@ void tab_saves() {
         note("%s", paths.c_str());
     }
     note("States folder: %s", ss::states_dir().c_str());
-    if (features.full_states) {
+}
+void r_system_full_states() {
+    if (ext::features().full_states) {
+        const bool full = ss::full_states();
         bool fs;
         if (check("Full save states (large, contain game data, don't share) - for debugging", full, &fs, !ss::full_states_forced()))
             ss::set_full_states(fs);
         help(ss::full_states_forced() ? "Set by WWHD_FULL_SAVE_STATES or a test variable for this start."
                                       : "Saves the whole running game instead (about 300 MB per slot), exactly as it is. "
                                         "These files contain game code and data: never attach them to a bug report.");
+    }
+}
+void r_system_full_state_path() {
+    if (ext::features().full_states) {
         int savePath=int(ss::save_path());
         if (ImGui::Combo("Full-state save path", &savePath, "Auto\0Streaming (less memory)\0Fast (background compression)\0"))
             ss::set_save_path(ss::SavePath(savePath));
@@ -750,16 +782,41 @@ void tab_saves() {
              "Applies to manual full states and Crash Recovery; loading works with either path.");
 
     }
+}
+
+void tab_saves() {
+    refresh_slots(false);
+    std::string msg = ss::last_message();
+    if (!msg.empty()) note("%s", msg.c_str());
+    heading("Save file");
+    r_game_link_name();
+    heading("Save states");
+    r_game_save_states();
+    heading("Last session and auto saves");
+    r_game_last_session();
+    r_game_auto_save();
+    r_game_at_start();
+    r_system_copy_save_report();
+    r_system_full_states();
+    r_system_full_state_path();
 #ifndef __ANDROID__
-    tab_saves_folder();
+    heading("Save folder");
+    r_game_save_folder();
 #endif
-    if (features.screenshots) tab_saves_screenshots();
-    if (features.full_states) tab_saves_crash_recovery();  // its automatic states are full states
+    if (ext::features().screenshots) {
+        heading("Screenshots");
+        r_system_screenshot_gamepad();
+        r_system_screenshot_folder();
+    }
+    if (ext::features().full_states) {  // its automatic states are full states
+        heading("Crash Recovery");
+        r_game_crash_recovery();
+    }
 }
 
 // Settings > Saves > Save folder (mods/save_folder.h): for example a cloud folder, from the next start.
-void tab_saves_folder() {
-    heading("Save folder");
+void r_game_save_folder() {
+#ifndef __ANDROID__
     const save_folder::View v = save_folder::view();
     if (!v.notice.empty()) note("%s", v.notice.c_str());
     note("In use: %s%s", v.folder.c_str(), v.custom ? "" : " (the default folder)");
@@ -775,10 +832,11 @@ void tab_saves_folder() {
          "cloud app keeps it the same on your computers. Only the save goes there: save states and settings stay on this "
          "computer. The change takes effect the next time you start the game. Close the game on one computer before "
          "playing on another.");
+#endif
 }
 
-void tab_saves_screenshots() {
-    heading("Screenshots");
+void r_system_screenshot_gamepad() {
+    if (!ext::features().screenshots) return;
     {
         // The Screenshot shortcut and any migrated single-button controller binding.
         const input_map::Mapping m = input_map::current();
@@ -794,6 +852,9 @@ void tab_saves_screenshots() {
     if (check("Also save the GamePad screen (while it is shown)", screenshot::gamepad_too(), &gp))
         hostui::post([gp] { screenshot::set_gamepad_too(gp); });
     help("A second file, ..._GamePad.png, while the GamePad picture is on screen (its window or the overlay in the TV picture).");
+}
+void r_system_screenshot_folder() {
+    if (!ext::features().screenshots) return;
     if (hostui::can_open_folder()) {
         if (ImGui::Button("Open screenshots folder")) {
             std::string d = screenshot::dir();
@@ -806,9 +867,9 @@ void tab_saves_screenshots() {
 }
 
 // Last session, Auto save and At start (save_convenience.h): portable states in their own slots
-void tab_saves_convenience() {
+void r_game_last_session() {
+    refresh_slots(false);
     namespace conv = ss::convenience;
-    heading("Last session and auto saves");
     auto row = [](int id, const char* name, const ss::SlotInfo& s) {
         ImGui::PushID(id);
         ImGui::BeginDisabled(!s.used || !s.compatible);
@@ -831,6 +892,9 @@ void tab_saves_convenience() {
         snprintf(name, sizeof name, "Auto save %d", i);
         row(conv::kAutoSaveBase + i, name, U.auto_saves[i]);
     }
+}
+void r_game_auto_save() {
+    namespace conv = ss::convenience;
     const int minutes = ss::auto_save_minutes();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Auto save every");
@@ -843,6 +907,9 @@ void tab_saves_convenience() {
     }
     help("Saves a small portable state in the background into Auto save 1 to 3, the oldest first. If the game is in a "
          "cutscene or dialogue, it tries again a little later. Separate from Crash Recovery.");
+}
+void r_game_at_start() {
+    namespace conv = ss::convenience;
     const conv::StartChoice start = conv::parse_start(ss::at_start());
     int current = start.what == conv::Start::kLastSession ? 1 : start.what == conv::Start::kSlot ? 1 + start.slot : 0;
     if (combo("At start", &current, "Intro as usual\0Continue last session\0Slot 1\0Slot 2\0Slot 3\0Slot 4\0Slot 5\0\0"))
@@ -851,8 +918,9 @@ void tab_saves_convenience() {
          "slot starts the game as usual.");
 }
 
-void tab_saves_crash_recovery() {
-    heading("Crash Recovery");
+void r_game_crash_recovery() {
+    if (!ext::features().full_states) return;
+    refresh_slots(false);
     bool on;
     if (check("Crash Recovery (automatic state every few minutes)", crashrec::enabled(), &on)) crashrec::set_enabled(on);
     help("Saves the game into automatic states in the background and records the controller input since the latest "
@@ -940,15 +1008,18 @@ std::string performance_report() {
 
 // Graphics > Shader cache. Left out with a platform backend (gfx/renderer_ext.h), which keeps its own
 // shader caches: the rebuild request and the template export work on Metal's and Vulkan's.
-static void shader_cache_section() {
-    heading("Shader cache");
+void r_performance_shader_rebuild() {
+    if (render::platform()) return;
     static bool rebuildFailed = false;
     if (ImGui::Button("Rebuild shader cache"))
         rebuildFailed = !shaderprebuild::request_rebuild();
     if (rebuildFailed) note("Could not save the request. Check that the settings folder is writable.");
     else if (shaderprebuild::requested()) note(shaderprebuild::setup_hint());
     help(shaderprebuild::setup_hint());
+}
+void r_performance_shader_template() {
 #ifndef __ANDROID__
+    if (render::platform()) return;
     {
         const auto exported = template_export::status();
         ImGui::BeginDisabled(exported.running);
@@ -962,10 +1033,15 @@ static void shader_cache_section() {
 #endif
 }
 
-void tab_graphics() {
-    if (!render::platform()) shader_cache_section();
+static bool vk_backend() {
+#ifdef WWHD_HAS_VULKAN
+    return render::g_backend->api == render::Api::Vulkan;
+#else
+    return false;
+#endif
+}
+void r_performance_gpu_driver() {
 #ifdef __ANDROID__
-    heading("GPU driver (Snapdragon / Adreno)");
     note("Active: %s", gfxvk::drivers::active_name().c_str());
     auto driver_action = [](auto fn) { hostui::post([fn] { try { fn(); } catch (const std::exception& e) { LOG("[vulkan driver] %s", e.what()); } }); };
     if (ImGui::Button("Install driver ZIP...")) driver_action([] { gfxvk::drivers::request_install(); });
@@ -983,8 +1059,9 @@ void tab_graphics() {
     note("%s", gfxvk::drivers::message().c_str());
     help("Driver changes take effect on restart. An unfinished first 120-frame probe selects the system driver on the next start.");
 #endif
+}
+void r_performance_renderer() {
     if (render::can_choose()) {
-        heading("Renderer (takes effect after a restart)");
         for (render::Api a : {render::Api::Metal, render::Api::Vulkan}) {
             std::string label = a == render::Api::Vulkan ? "Vulkan (MoltenVK)" : "Metal";
             if (a == render::active()) label += "  - in use";
@@ -999,7 +1076,8 @@ void tab_graphics() {
             if (ImGui::Button("Restart now")) hostui::post([] { render::restart(); });
         }
     }
-    heading("Frame rate");
+}
+void r_performance_frame_rate() {
     int m = interp::mode(), f = interp::fps();
 #if WWHD_DECOMP
     // the decomp build's true logic (t60/t60.h): its own choices below; every other choice returns to 30 logic steps
@@ -1072,6 +1150,10 @@ void tab_graphics() {
     } else if (m == 1 && f > 60) {
         note("Display refresh rate unknown: %d fps are drawn; frames beyond the display's rate are not shown.", f);
     }
+}
+void r_performance_display_vrr() {
+    const int m = interp::mode(), f = interp::fps();
+    (void)m, (void)f;
     // 90 fps: FreeSync / G-Sync (Vulkan cannot see them) as the player says (saved: displayVrr); hosts that detect
     // variable refresh (Android's adaptive refresh rate) need no choice
 #ifndef __ANDROID__  // (Android detects an adaptive refresh rate itself)
@@ -1088,6 +1170,9 @@ void tab_graphics() {
         if (interp::display_vrr_overridden()) note("Set by WWHD_DISPLAY_VRR for this start.");
     }
 #endif
+}
+void r_performance_keep_speed() {
+    const int m = interp::mode();
     if (m == 1) {
         bool paced;
         if (check("Keep game speed (recommended)", interp::paced_interpolation(), &paced, !getenv("WWHD_INTERP_PACED")))
@@ -1107,6 +1192,8 @@ void tab_graphics() {
                  "steps, so the game keeps its speed and that moment is shown at 30 fps.", t60::requested_n());
 #endif
     }
+}
+void r_performance_render_replay() {
 #ifdef WWHD_DECOMP_FAST
     // decomp build, fast mode: cheap in-between frames + c2 as one set (cheapib/render_replay.h; saved, read at start)
     {
@@ -1128,6 +1215,8 @@ void tab_graphics() {
         else if (const char* why = cheapib::render_replay::inactive_reason()) note("%s", why);
     }
 #endif
+}
+void r_performance_heat_guard() {
 #ifdef __ANDROID__
     // the heat guard exists on Android only (platform/perf_hint.cpp); WWHD_HEAT_GUARD wins and is not saved
     {
@@ -1145,6 +1234,10 @@ void tab_graphics() {
              "longer, but the device may slow down or get warm. Normal suits this device; Relaxed waits\n"
              "longer on any device; Off never pauses 60 fps for heat.");
     }
+#endif
+}
+void r_performance_avoid_fastest_cores() {
+#ifdef __ANDROID__
     // Android only too (platform/core_choice.cpp, #810); saved as avoidFastestCores, WWHD_AVOID_FASTEST_CORES wins
     {
         bool available = false, on = false;
@@ -1159,6 +1252,8 @@ void tab_graphics() {
         note("%s", state.c_str());
     }
 #endif
+}
+void r_system_uncapped() {
     // debug only, not saved (gx2::uncapped)
     bool unc;
     if (check("Uncapped (debug: the game runs too fast)", gx2::uncapped(), &unc)) hostui::post([unc] { gx2::set_uncapped(unc); });
@@ -1166,8 +1261,8 @@ void tab_graphics() {
          "vsync. The game counts frames, so it runs faster than normal. The frame rate is in the window\n"
          "title and the performance overlay. Not saved. (With frame interpolation and Keep game speed\n"
          "on, the game logic still keeps 30 steps a second.)");
-
-    heading("Internal resolution");
+}
+void r_performance_internal_resolution() {
     static const float scales[] = {1.0f, 1.5f, 2.0f, 3.0f, 5.0f, 6.0f};
     static const char* const names[] = {"1x  (1280x720)",  "1.5x  (1920x1080)", "2x  (2560x1440)",
                                         "3x  (3840x2160)", "5x  (6400x3600)",   "6x  (7680x4320)"};
@@ -1189,8 +1284,8 @@ void tab_graphics() {
         if (drawn > 0 && drawn < cur - 0.01f)
             note("Limited to %.3gx: %gx is larger than this graphics card's largest image.", drawn, cur);
     }
-
-    heading("Dynamic resolution");
+}
+void r_performance_dynamic_resolution() {
     {
         static const float mins[] = {0.0f, 0.75f, 0.5f};
         static const char* const dnames[] = {"Off##dynres", "Down to 75%##dynres", "Down to 50%##dynres"};
@@ -1208,9 +1303,10 @@ void tab_graphics() {
         if (dynres::on()) note("%s", dynres::status().c_str());
     }
 
+}
+void r_performance_grass_distance() {
 #ifdef WWHD_HAS_VULKAN
     if (render::g_backend->api == render::Api::Vulkan) {
-        heading("Grass draw distance");
         static const int dists[] = {0, 4000, 3000, 2000};
         static const char* const gnames[] = {"All (original)##grass", "Far##grass", "Medium##grass", "Near##grass"};
         const int gd = render::grass_distance();
@@ -1226,6 +1322,8 @@ void tab_graphics() {
              "thinner. All draws every patch, as the original game. Applies immediately.");
     }
 #endif
+}
+void r_picture_fov() {
     float fovPercent=aspect::fov_scale()*100.0f;
     if(ImGui::SliderFloat("Gameplay FOV", &fovPercent,75.0f,250.0f,"%.0f%%",ImGuiSliderFlags_AlwaysClamp))
         hostui::post([fovPercent] { game_settings::set_fov_scale(fovPercent / 100.0f); });  // (game_settings.h, as the item menu's page)
@@ -1234,16 +1332,16 @@ void tab_graphics() {
          "scene transitions and menus keep their authored FOV. First-person view, item aiming and\n"
          "the Telescope are widened by the same factor, so their zoom is weaker above 100%.\n"
          "Maximum vertical FOV: 110 degrees. Wider settings also widen visibility/culling checks.");
-
-    heading("Aspect ratio");
+}
+void r_picture_aspect() {
     int am = aspect::mode();
     for (const auto i : aspect::kPresets) {
         if (i) flow::next(flow::check(aspect::mode_name(i)));
         if (radio(aspect::mode_name(i), am == i))
             post_changed([i] { aspect::set_mode(i); hostui::set("aspectMode", std::to_string(i)); });
     }
-
-    heading("Constrain HUD to aspect ratio");
+}
+void r_game_hud_aspect() {
     {
         const float display = aspect::requested();
         const int hm = aspect::hud_mode();
@@ -1264,9 +1362,10 @@ void tab_graphics() {
              "options are greyed out. Match display leaves the HUD where it is now.");
     }
 
+}
+void r_picture_stereo_mode() {
 #ifdef WWHD_HAS_VULKAN
     if (render::g_backend->api == render::Api::Vulkan) {
-        heading("Stereoscopic 3D (experimental)");
 #if WWHD_LEIASR
         const char* modes[] = {"Off", "Half SBS", "Full SBS", "Top and bottom (TAB)", "LeiaSR (glasses-free 3D monitor)"};
 #else
@@ -1283,20 +1382,49 @@ void tab_graphics() {
                  "on the 3D monitor at its native resolution; on other monitors the picture stays 2D.");
         }
 #endif
-        float depth = stereo::requestedDepth.load(), convergence = stereo::requestedConvergence.load();
+    }
+#endif
+}
+void r_picture_stereo_depth() {
+#ifdef WWHD_HAS_VULKAN
+    if (render::g_backend->api == render::Api::Vulkan) {
+        float depth = stereo::requestedDepth.load();
         if (ImGui::SliderFloat("3D depth", &depth, 0.0f, 5.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp))
             post_changed([depth] { stereo::set_depth(depth); hostui::set("stereoDepth", std::to_string(depth)); });
+    }
+#endif
+}
+void r_picture_stereo_convergence() {
+#ifdef WWHD_HAS_VULKAN
+    if (render::g_backend->api == render::Api::Vulkan) {
+        float convergence = stereo::requestedConvergence.load();
         if (ImGui::SliderFloat("Convergence", &convergence, 10.0f, 10000.0f, "%.0f", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
             post_changed([convergence] { stereo::set_convergence(convergence); hostui::set("stereoConvergence", std::to_string(convergence)); });
+    }
+#endif
+}
+void r_picture_stereo_swap() {
+#ifdef WWHD_HAS_VULKAN
+    if (render::g_backend->api == render::Api::Vulkan) {
         bool swap = stereo::requestedSwap.load();
         if (ImGui::Checkbox("Swap eyes", &swap))
             post_changed([swap] { stereo::requestedSwap = swap; hostui::set("stereoSwap", swap ? "1" : "0"); });
         help("Separate geometry rendering for each eye. Half SBS and TAB are anamorphic; Full SBS preserves each eye's pixels. Experimental: scene and effect validation is in progress.");
     }
 #endif
+}
+#if defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT)
+static void hdr_slider(const char* label,const char* key,std::atomic<float>& setting,float lo,float hi,const char* fmt) {
+    float v=setting.load();ImGui::SetNextItemWidth(260);
+    if(ImGui::SliderFloat(label,&v,lo,hi,fmt,ImGuiSliderFlags_AlwaysClamp)) {
+        auto* dst=&setting;
+        post_changed([dst,v,lo,hi,key] {hdr::set(*dst,v,lo,hi);hostui::set(key,std::to_string(v));});
+    }
+}
+#endif
+void r_picture_hdr() {
 #if defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT)
     if(render::vulkan()) {
-        heading("HDR output");
         note("HDR expands the game's SDR picture; it cannot recover clipped lighting. Highlight expansion controls the HDR effect. For an SDR comparison, use Gamma 2.2, exposure 0 and highlight expansion 0. SDR screenshots remain SDR.");
         // On XWayland the saved HDR choice applies from the next start (it falls back to SDR now).
         const bool restart=hdr::waylandAfterRestart.load();
@@ -1330,13 +1458,7 @@ void tab_graphics() {
             else if(!hdr::formatSupported.load())note("This Vulkan surface supports neither scRGB nor HDR10 PQ output.");
 #endif
         }
-        auto slider=[](const char* label,const char* key,std::atomic<float>& setting,float lo,float hi,const char* fmt) {
-            float v=setting.load();ImGui::SetNextItemWidth(260);
-            if(ImGui::SliderFloat(label,&v,lo,hi,fmt,ImGuiSliderFlags_AlwaysClamp)) {
-                auto* dst=&setting;
-                post_changed([dst,v,lo,hi,key] {hdr::set(*dst,v,lo,hi);hostui::set(key,std::to_string(v));});
-            }
-        };
+        auto slider=hdr_slider;
         if(hdr::enabled.load() && hdr::format.load()!=0 &&
            ((hdr::format.load()==1 && hdr::pqOutput.load()) || (hdr::format.load()==2 && !hdr::pqOutput.load())))
             note(hdr::pqOutput.load()?"scRGB is unavailable on this surface. Using HDR10 (PQ).":"HDR10 (PQ) is unavailable on this surface. Using scRGB.");
@@ -1373,13 +1495,21 @@ void tab_graphics() {
         help("Makes the whole picture brighter or darker. Keep it at 0 to match SDR.");
         slider("Highlight expansion","hdrHighlights",hdr::highlights,0,1,"%.2f");
         help("This controls the HDR effect. At 0, HDR aims to match SDR. Higher values brighten highlights beyond normal white. Try 0.15-0.30.");
-        slider("Settings menu brightness","hdrMenuWhite",hdr::menuWhite,80,500,"%.0f nits");
+        ImGui::EndDisabled();
+    }
+#endif
+}
+void r_system_menu_brightness() {
+#if defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT)
+    if(render::vulkan()) {
+        ImGui::BeginDisabled(!hdr::enabled.load());
+        hdr_slider("Settings menu brightness","hdrMenuWhite",hdr::menuWhite,80,500,"%.0f nits");
         help("Brightness of this settings menu only. It does not change the game's picture.");
         ImGui::EndDisabled();
     }
 #endif
-    heading("Effects");
-    bool v;
+}
+void r_picture_bloom() {
     float bloom = render::bloom_strength() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Bloom strength", &bloom, 0.0f, 200.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -1389,9 +1519,14 @@ void tab_graphics() {
     flow::next(flow::button("Default##bloom"));
     if (ImGui::Button("Default##bloom")) post_changed([] { render::set_bloom_strength(1.0f); });
     help("Glow around bright areas. 100% matches the original game; 0% turns bloom off. Applies immediately.");
+}
+void r_picture_depth_of_field() {
+    bool v;
     if (check("Depth of field", render::depth_of_field(), &v)) post_changed([v] { render::set_depth_of_field(v); });
     help("The game's blur of distant objects. On matches the original game; off shows far islands and scenery "
          "sharply. The black-and-white scenes keep their look. Applies immediately.");
+}
+void r_picture_horizon_haze() {
     float haze = render::horizon_haze() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Horizon haze", &haze, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -1400,6 +1535,8 @@ void tab_graphics() {
     if (ImGui::Button("Default##haze")) post_changed([] { render::set_horizon_haze(1.0f); });
     help("The pale band low in the sky. 100% matches the original game; lower values give a clearer, deeper blue "
          "sky near the horizon. Together with less bloom it gives a more vivid sky. Applies immediately.");
+}
+void r_picture_cloud_style() {
     static const char* const cloudStyles[] = {"Clouds: original", "Toon clouds (Lite)", "Toon clouds (High)"};
     for (int i = 0; i < 3; i++) {
         if (i) flow::next(flow::check(cloudStyles[i]));
@@ -1408,21 +1545,34 @@ void tab_graphics() {
     help("Original keeps the game's painted clouds. Toon clouds draws them as puffy cel-shaded clouds with sunlit "
          "tops, shaded undersides and banks along the horizon, from the same clouds the game places, so weather and "
          "time of day still drive them. Lite is lighter on the GPU (phones, handhelds); High adds self-shadowing.");
+}
+void r_picture_cloud_shadows() {
+    bool v;
     if (check("Cloud shadows", render::cloud_shadows(), &v)) post_changed([v] { render::set_cloud_shadows(v); });
     help("Soft shadows of the drifting sky clouds on the sea, islands and characters. Weaker at dusk, off at night. "
          "Off matches the original game.");
+}
+void r_picture_ao() {
     const bool ao_ok = render::feature_available(render::kFeatureAO);
     static const char* const ao[] = {"AO: original", "AO: centre fix", "AO: centre + noise fix"};
     for (int i = 0; i < 3; i++) {
         if (i) flow::next(flow::check(ao[i]));
         if (radio(ao[i], render::ao_mode() == i, ao_ok)) post_changed([i] { render::set_ao_mode(i); });
     }
+}
+void r_picture_ao_hires() {
+    bool v;
     if (check("Full-size occlusion depth", render::ao_hires(), &v, render::feature_available(render::kFeatureAOHires)))
         post_changed([v] { render::set_ao_hires(v); });
+}
+void r_picture_full_light() {
+    bool v;
     flow::next(flow::check("Full-size torchlight"), 30);
     if (check("Full-size torchlight", render::full_light(), &v)) post_changed([v] { render::set_full_light(v); });
     help("Torches and other point lights at the screen's resolution. Off lights them at half size, as the original "
          "game does, which gives lit objects such as torches blocky, flickering outlines.");
+}
+void r_picture_shadow_blur() {
     // the sun shadow's softening at outlines: the game's blur, depth-aware both ways, or Hybrid
     // (render::shadow_edges, render::shadow_rims)
     {
@@ -1461,9 +1611,14 @@ void tab_graphics() {
         }
         help(blurHelp[mode]);
     }
+}
+void r_picture_aniso() {
+    bool v;
     flow::next(flow::check("16x anisotropic filtering"), 30);
     if (check("16x anisotropic filtering", render::aniso(), &v, render::feature_available(render::kFeatureAniso)))
         post_changed([v] { render::set_aniso(v); });
+}
+void r_picture_aa() {
     {  // Anti-aliasing (#1033, #1056; gfx/aa_choice.h): Original, Off, FXAA, SMAA or Temporal
         const int mode = render::aa_mode();
         flow::next(flow::check("Anti-aliasing"), 30);
@@ -1483,6 +1638,8 @@ void tab_graphics() {
              "as on the Wii U. Off: none at all. FXAA: fast, a little soft. SMAA: finds the edges and blends along them, "
              "sharper; a little more work for the GPU. FXAA, SMAA and Temporal replace the game's own.");
     }
+}
+void r_picture_sharpen() {
     // sharpening and colour saturation (#746, gfx/post_color.h): the 3D picture before the HUD, after FXAA
     float sharpen = render::sharpen() * 100.0f;
     ImGui::SetNextItemWidth(260);
@@ -1494,6 +1651,8 @@ void tab_graphics() {
     if (ImGui::Button("50%##sharpen")) post_changed([] { render::set_sharpen(0.5f); });
     help("AMD's contrast-adaptive sharpening (CAS) on the 3D picture: crisper detail at any resolution, without "
          "halos. The HUD and text are not touched. Off by default; 30-60% suits most screens. Applies immediately.");
+}
+void r_picture_vibrance() {
     float vibrance = render::vibrance() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Colour saturation", &vibrance, 0.0f, post_color::kMaxVibrance * 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -1504,10 +1663,15 @@ void tab_graphics() {
     if (ImGui::Button("Vivid##vibrance")) post_changed([] { render::set_vibrance(post_color::kVivid); });
     help("Stronger or paler colours on the 3D picture. 100% is the original; Vivid (130%) boosts pale colours "
          "more than strong ones and never clips. The HUD and text are not touched. Works in HDR too.");
+}
+void r_picture_sharp_text() {
+    bool v;
     flow::next(flow::check("Sharper text"), 30);
     if (check("Sharper text", render::sharp_text(), &v)) post_changed([v] { render::set_sharp_text(v); });
     help("The game's text (dialogue, the HUD's counters and button words, menus) keeps crisp edges at resolutions "
          "above 1x instead of being scaled up soft. No change at 1x. Off matches the original game.");
+}
+void r_performance_shader_compile() {
     // background_shaders.h: what a draw does while its shader compiles (off / fast)
     {
         static const char* const names[] = {"Shader compile: Off (exact)", "Fast (not exact)"};
@@ -1529,9 +1693,10 @@ void tab_graphics() {
         }
         if (env) note("WWHD_BG_SHADERS=%s is set for this start and takes precedence.", bgshaders::env_override());
     }
+}
+void r_performance_gpu() {
 #if defined(WWHD_HAS_VULKAN) && !defined(__ANDROID__)
     if (render::vulkan()) {
-        heading("GPU (Vulkan)");
         const bool env = gfxvk::device_from_env();
         if (radio("Automatic", gfxvk::device_setting().empty(), !env))
             post_changed([] { gfxvk::set_device_setting(""); });
@@ -1554,7 +1719,8 @@ void tab_graphics() {
         if (!gfxvk::device_fallback.empty()) note("%s", gfxvk::device_fallback.c_str());
     }
 #endif
-    heading("Presentation (Vulkan)");
+}
+void r_performance_present_mode() {
 #ifdef WWHD_HAS_VULKAN
     {
         const bool vk = render::vulkan(), env = gfxvk::present_mode_from_env();
@@ -1586,7 +1752,8 @@ void tab_graphics() {
     ImGui::EndDisabled();
     note("This build has no Vulkan renderer.");
 #endif
-    heading("Overlay");
+}
+void r_performance_overlay() {
     {
         int mode = int(perf_mode());
         if (combo("Performance overlay", &mode, "Off\0Minimal (one line: fps, frame time)\0Full\0"))
@@ -1595,7 +1762,12 @@ void tab_graphics() {
              "thread's CPU time per frame (R). Full: frame times, averages, CPU and GPU times and a graph. The "
              "Performance overlay shortcut (Shortcuts tab) cycles through Off, Minimal, Full.");
     }
+}
+void r_performance_reset_averages() {
     if (ImGui::Button("Reset performance averages")) { g_average.reset(); perf::reset(); interp::reset_display_hz_seen(); }
+}
+void r_performance_profiling() {
+    bool v;
     // the render-thread profiler (render_prof.h): its report is the detailed part of the performance report
     if (check("Detailed performance profiling", rprof::requested(), &v, !rprof::env_override())) {
         rprof::set_requested(v);  // applied at the next frame
@@ -1605,6 +1777,8 @@ void tab_graphics() {
     else help("Adds timings, uploads and draw classes to Copy performance report. Takes effect at once; the first "
               "report is ready a few seconds later. Costs a little speed, so leave it off unless you send a "
               "performance report. Off by default.");
+}
+void r_performance_copy_report() {
     // the render-thread profiler's latest report (render_prof.h), for performance bug reports
     if (ext::features().clipboard) {
         static double copiedAt = -10;
@@ -1619,8 +1793,10 @@ void tab_graphics() {
         }
         help("Where the renderer spends its time over the last few seconds, as text for a bug report");
     }
+}
+void r_performance_record_worker() {
 #ifdef WWHD_HAS_VULKAN
-    heading("Advanced");
+    bool v;
     // Vulkan commands recorded and submitted on a worker thread (gfx/vulkan/record_worker.h)
 #ifdef WWHD_VK_SMOOTH
     // (on for phones and the Steam Deck, gfx/vulkan/smooth_defaults.h)
@@ -1656,12 +1832,22 @@ void tab_graphics() {
          "the frame rate on devices whose CPU holds it back (phones, handhelds). On other computers it can "
          "make frame times less even (more short hitches). Uses a little more CPU and battery. Off by default.");
 #endif
+#endif
+}
+void r_system_vertex_fallback() {
+#ifdef WWHD_HAS_VULKAN
+    bool v;
     static bool forceVertexFallback = [] { std::string value; return hostui::get("vkVertexFallback", value) && value == "1"; }();
     if (check("Force RGB vertex fallback", forceVertexFallback, &v, !getenv("WWHD_VK_VERTEX_FALLBACK"))) {
         forceVertexFallback = v;
         hostui::post([v] { hostui::set("vkVertexFallback", v ? "1" : "0"); });
     }
     help("Applies after restarting the game. Splits RGB vertex inputs for driver troubleshooting.");
+#endif
+}
+void r_system_cpu_vertices() {
+#ifdef WWHD_HAS_VULKAN
+    bool v;
     // issue #207 driver troubleshooting (gfx/vulkan/vertex_format_policy.h VertexDiagnostics)
     struct Diagnostic { const char* label; const char* key; const char* env; const char* tip; };
     static const Diagnostic diagnostics[] = {
@@ -1714,7 +1900,8 @@ void tab_graphics() {
         help(diagnostics[i].tip);
     }
 #endif
-    heading("Bug reports");
+}
+void r_system_share_log() {
 #ifdef __ANDROID__
     // off at every start: the save files go along only when the player ticks it for this share
     static bool share_saves = false;
@@ -1734,6 +1921,9 @@ void tab_graphics() {
     help("Adds your save file (with every name replaced by \"Link\") and your Picto Box photos to the shared log, so a "
          "problem with a save can be reproduced. Off unless you tick it.");
 #endif
+}
+void r_system_log_file() {
+    bool v;
     // read once at start-up (main.cpp start_log_file); WWHD_LOG_FILE decides when set
     static bool logFile = [] { std::string v;
 #ifdef __ANDROID__
@@ -1754,6 +1944,85 @@ void tab_graphics() {
          "wwhd-previous.log), with your user paths removed. Turn it on before reproducing a bug and attach "
          "the file to the bug report.");
 #endif
+}
+
+void tab_graphics() {
+    if (!render::platform()) {
+        heading("Shader cache");
+        r_performance_shader_rebuild();
+        r_performance_shader_template();
+    }
+#ifdef __ANDROID__
+    heading("GPU driver (Snapdragon / Adreno)");
+    r_performance_gpu_driver();
+#endif
+    if (render::can_choose()) heading("Renderer (takes effect after a restart)");
+    r_performance_renderer();
+    heading("Frame rate");
+    r_performance_frame_rate();
+    r_performance_display_vrr();
+    r_performance_keep_speed();
+    r_performance_render_replay();
+    r_performance_heat_guard();
+    r_performance_avoid_fastest_cores();
+    r_system_uncapped();
+    heading("Internal resolution");
+    r_performance_internal_resolution();
+    heading("Dynamic resolution");
+    r_performance_dynamic_resolution();
+    if (vk_backend()) heading("Grass draw distance");
+    r_performance_grass_distance();
+    r_picture_fov();
+    heading("Aspect ratio");
+    r_picture_aspect();
+    heading("Constrain HUD to aspect ratio");
+    r_game_hud_aspect();
+    if (vk_backend()) heading("Stereoscopic 3D (experimental)");
+    r_picture_stereo_mode();
+    r_picture_stereo_depth();
+    r_picture_stereo_convergence();
+    r_picture_stereo_swap();
+#if defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT)
+    if (render::vulkan()) heading("HDR output");
+#endif
+    r_picture_hdr();
+    r_system_menu_brightness();
+    heading("Effects");
+    r_picture_bloom();
+    r_picture_depth_of_field();
+    r_picture_horizon_haze();
+    r_picture_cloud_style();
+    r_picture_cloud_shadows();
+    r_picture_ao();
+    r_picture_ao_hires();
+    r_picture_full_light();
+    r_picture_shadow_blur();
+    r_picture_aniso();
+    r_picture_aa();
+    r_picture_sharpen();
+    r_picture_vibrance();
+    r_picture_sharp_text();
+    r_performance_shader_compile();
+#if defined(WWHD_HAS_VULKAN) && !defined(__ANDROID__)
+    if (render::vulkan()) heading("GPU (Vulkan)");
+#endif
+    r_performance_gpu();
+    heading("Presentation (Vulkan)");
+    r_performance_present_mode();
+    heading("Overlay");
+    r_performance_overlay();
+    r_performance_reset_averages();
+    r_performance_profiling();
+    r_performance_copy_report();
+#ifdef WWHD_HAS_VULKAN
+    heading("Advanced");
+#endif
+    r_performance_record_worker();
+    r_system_vertex_fallback();
+    r_system_cpu_vertices();
+    heading("Bug reports");
+    r_system_share_log();
+    r_system_log_file();
 }
 
 // Both previews use the exact same geometry as the host compositor.
@@ -1917,12 +2186,14 @@ static void pip_percent(const char* label, float value, float minimum, float max
         hostui::post([percent, save] { save(percent / 100.0f); });
 }
 
-void tab_display() {
+void r_picture_gamepad_bars() {
     bool v;
-    heading("GamePad screen");
     if (check("Fill GamePad bars with background", gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed), &v))
         hostui::post([v] { gfx::gamepad_backdrop::set_option(v); });
     help("Fills the space around the GamePad picture with its menu background or edge colours. Menus and touch positions keep their normal size.");
+}
+void r_picture_one_screen() {
+    bool v;
     // One screen (handheld) mode (mods/one_screen.cpp): applies at the next start
     if (check("One screen (handheld)", mods::one_screen_next(), &v)) hostui::post([v] { mods::set_one_screen_next(v); });
     help("The game plays on one screen as on the Wii U GamePad alone (Off-TV Play) from the start: no GamePad "
@@ -1930,10 +2201,15 @@ void tab_display() {
          "Off: the TV and GamePad pictures as on the Wii U. With the Pro Controller chosen in Controls it does "
          "nothing. Off by default on a device with a second screen for the GamePad picture. Applies at the next start.");
     if (mods::one_screen_next() != mods::one_screen_enabled()) note("Restart the game to apply.");
+}
+void r_picture_swap_displays() {
 #ifdef __ANDROID__
+    bool v;
     if (check("Swap TV and GamePad displays", hostui::displays_swapped(), &v))
         hostui::post([v] { hostui::set_displays_swapped(v); });
 #endif
+}
+void r_picture_gamepad_view() {
     // Offer separate-window mode while Android has a usable display, including
     // when its surface has been released.
     const int mode = hostui::drc_mode();
@@ -1966,10 +2242,17 @@ void tab_display() {
             note("Only the GamePad picture. In the game, Minus switches to Off-TV "
                  "Play (the game on the GamePad).");
     }
+}
+void r_picture_show_gamepad() {
+    bool v;
+    const int mode = hostui::drc_mode();
     if (check(mode == 2 ? "Pin GamePad picture-in-picture" : "Show GamePad screen", hostui::drc_shown(), &v,
               hostui::drc_available() && (gfx::g_second_display_available ||
                   !(hostui::drc_modes() >= 4 && (mode == 3 || mode == 4)))))
         hostui::post([v] { hostui::show_drc(v); });
+}
+void r_picture_pip_position() {
+    const int mode = hostui::drc_mode();
     if (hostui::drc_modes() >= 4 && (mode == 1 || mode == 2 || mode == 3)) {
         bool eligible = true;
 #ifdef __ANDROID__
@@ -1993,15 +2276,18 @@ void tab_display() {
             note("The game picture previews changes while this section is open.");
         }
     }
-    heading("Window");
+}
+void r_picture_fullscreen() {
+    bool v;
     if (check("Full screen", hostui::fullscreen(), &v))
         hostui::post([v] { hostui::set_fullscreen(v); });
 #ifndef __ANDROID__ // always full screen there
     help(!strcmp(hostui::name(), "AppKit") ? "The TV window (Cmd+F); remembered for the next start"
                                            : "The TV window (F11 or Alt+Enter); remembered for the next start");
 #endif
+}
+void r_system_ui_size() {
 #ifdef __ANDROID__
-    heading("Interface");
     int uiItem = mobile_ui::menu_index(g_ui_size);
     if (combo("UI size", &uiItem, mobile_ui::kMenuItems))
         hostui::post([uiSize = mobile_ui::kMenuOrder[uiItem]] {
@@ -2010,7 +2296,10 @@ void tab_display() {
         });
     help("Automatic sizes Settings for your screen: more compact on a phone, larger on a tablet or handheld, "
          "and smaller on a small screen so the page fits. Extra small, Small, Medium and Large set the size yourself.");
-    heading("Touch controls");
+#endif
+}
+void r_controls_touch_buttons() {
+#ifdef __ANDROID__
     int touchMode = gfx::g_touch_buttons;
     if (combo("Touch buttons", &touchMode, "Automatic\0Always show\0Hide\0"))
         hostui::post([touchMode] {
@@ -2019,11 +2308,21 @@ void tab_display() {
         });
     help("Automatic hides the floating buttons while a controller is connected. "
          "Tap near the top-left corner to reveal them for five seconds.");
+#endif
+}
+void r_controls_touch_controls() {
+#ifdef __ANDROID__
+    bool v;
     if (check("On-screen controls", gfx::g_touch_controls, &v))
         hostui::post([v] {
             gfx::g_touch_controls = v;
             hostui::set("touchControls", v ? "1" : "0");
         });
+#endif
+}
+void r_controls_touch_style() {
+#ifdef __ANDROID__
+    bool v;
     {
         // touch_style.h; the same options as the item menu's settings page (game_settings.cpp)
         const touch_style::Options to = touch_options::get();
@@ -2056,6 +2355,11 @@ void tab_display() {
              "first-person views keep the normal speed.");
         if (!flexible || to.right != touch_style::RightSwipe) ImGui::EndDisabled();
     }
+#endif
+}
+void r_controls_context_buttons() {
+#ifdef __ANDROID__
+    bool v;
     // the context buttons (mods/context_touch.cpp, touch_play.h): each applies at once
     if (check("Context buttons", mods::context_buttons_on(), &v)) hostui::post([v] { mods::set_context_buttons_on(v); });
     help("Only the buttons that do something now show, with the game's own word or item on them (Open, Lift, "
@@ -2066,6 +2370,11 @@ void tab_display() {
     help("A small picture of Link in the pose of the action shows on the button: jumping on Jump, a sword swing on the "
          "sword, crouching on Crouch. It is drawn from your own game files when the game starts. Off: the game's words only.");
     if (!mods::context_buttons_on()) ImGui::EndDisabled();
+#endif
+}
+void r_controls_item_tap() {
+#ifdef __ANDROID__
+    bool v;
     if (check("Items by tap", mods::item_tap_on(), &v)) hostui::post([v] { mods::set_item_tap_on(v); });
     help("A tap on the bow, boomerang, hookshot or grappling hook takes it out and keeps it aimed; each tap "
          "then shoots, B puts it away. Off: hold the button as on the Wii U.");
@@ -2073,9 +2382,18 @@ void tab_display() {
     if (check("Only aiming buttons while aiming", mods::aim_only_on(), &v)) hostui::post([v] { mods::set_aim_only_on(v); });
     help("While an item is aimed only its button (shoot), B, ZL and ZR show, so a stray tap can't lose the aim.");
     if (!mods::item_tap_on()) ImGui::EndDisabled();
+#endif
+}
+void r_controls_auto_put_away() {
+#ifdef __ANDROID__
+    bool v;
     if (check("Put away the sword and the Deku Leaf", mods::auto_put_away_on(), &v)) hostui::post([v] { mods::set_auto_put_away_on(v); });
     help("The sword goes back 5 seconds after the last swing or step, the Deku Leaf once Link stands still. "
          "Only while you play by touch: with a controller they stay out until you put them away.");
+#endif
+}
+void r_controls_zl_latch() {
+#ifdef __ANDROID__
     {
         int zl = mods::zl_latch_mode();
         if (combo("ZL tapped", &zl, "Holds nothing\0Locks on until tapped; lets go after a defeat\0Locks on until tapped; next target after a defeat\0"))
@@ -2085,27 +2403,45 @@ void tab_display() {
              "behind Link, as in the game.");
     }
 #endif
-    // HUD fades (mods/hud_fade.h): every platform
-    heading("Screen (HUD)");
+}
+// HUD fades (mods/hud_fade.h): every platform
+void r_game_hud_minimal() {
+    bool v;
     if (check("Minimal HUD", mods::hud_minimal_on(), &v)) hostui::post([v] { mods::set_hud_minimal_on(v); });
     help("Turns on all the fades below at once (hearts, rupees, magic and buttons), for a clean picture and "
          "against burn-in on OLED screens. The Show HUD shortcut (Settings > Shortcuts) brings everything back "
          "for a few seconds.");
+}
+void r_game_hud_hearts() {
+    bool v;
     if (check("Hearts only in combat", mods::hud_fade_on(0), &v)) hostui::post([v] { mods::set_hud_fade_on(0, v); });
     help("The hearts fade out unless the sword is drawn, an enemy is locked on, Link was hit or healed in the "
          "last 5 seconds, or his life is low.");
+}
+void r_game_hud_rupees() {
+    bool v;
     if (check("Rupees only when they change", mods::hud_fade_on(1), &v)) hostui::post([v] { mods::set_hud_fade_on(1, v); });
     help("The rupee counter shows for a few seconds after the count changed, and in shops.");
+}
+void r_game_hud_magic() {
+    bool v;
     if (check("Magic only while used", mods::hud_fade_on(2), &v)) hostui::post([v] { mods::set_hud_fade_on(2, v); });
     help("The magic bar shows for a moment whenever magic is used or refilled.");
+}
+void r_game_hud_buttons() {
+    bool v;
     if (check("Buttons only when needed", mods::hud_fade_on(3), &v)) hostui::post([v] { mods::set_hud_fade_on(3, v); });
     help("The button icons (A, B, X, Y, R, ZR and the d-pad's) fade out unless an enemy is locked on, an item is "
          "in hand, an item was set on X, Y or R, or a button shows a new action such as Open, Speak or Climb: "
          "then for a few seconds, or until the action goes away. In menus, talks and scenes they show as usual.");
+}
+void r_game_large_picto() {
+    bool v;
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
     help("The Picto Box's finder fills the screen instead of its small window. The photo is still what the "
          "corner marks frame.");
-    heading("Picture scaling");
+}
+void r_picture_scale_filter() {
     static const char *const f[] = {"Smooth", "Sharp", "Integer scale (pixel exact)"};
     const bool fok = hostui::scale_filter_available();
     for (int i = 0; i < 3; i++) {
@@ -2117,7 +2453,39 @@ void tab_display() {
     help("Smooth blends the game's pixels. Sharp is pixel perfect: each rendered pixel shows as a crisp block of the "
          "same size at any window size, with no bars. Integer scale uses whole-number sizes only and leaves a border. "
          "While dynamic resolution has lowered the resolution, the picture is scaled smoothly.");
+}
 
+void tab_display() {
+    heading("GamePad screen");
+    r_picture_gamepad_bars();
+    r_picture_one_screen();
+    r_picture_swap_displays();
+    r_picture_gamepad_view();
+    r_picture_show_gamepad();
+    r_picture_pip_position();
+    heading("Window");
+    r_picture_fullscreen();
+#ifdef __ANDROID__
+    heading("Interface");
+    r_system_ui_size();
+    heading("Touch controls");
+    r_controls_touch_buttons();
+    r_controls_touch_controls();
+    r_controls_touch_style();
+    r_controls_context_buttons();
+    r_controls_item_tap();
+    r_controls_auto_put_away();
+    r_controls_zl_latch();
+#endif
+    heading("Screen (HUD)");
+    r_game_hud_minimal();
+    r_game_hud_hearts();
+    r_game_hud_rupees();
+    r_game_hud_magic();
+    r_game_hud_buttons();
+    r_game_large_picto();
+    heading("Picture scaling");
+    r_picture_scale_filter();
 }
 
 mods::catalogue::Version catalogue_port_version() {
@@ -2574,6 +2942,7 @@ modsui::Host& mods_host() {
         h.mod_downloads = ext::features().mod_downloads;
         return h;
     }();
+    h.hide_builtin = ext::pages();  // Settings 2.0: the built-in features are rows of Game and Controls
     h.back = false;
     h.b_used = false;
     return h;
@@ -2997,8 +3366,8 @@ void remote_pad_pairing_frame() {
 }
 
 // Controls > Phone GamePad
-void remote_pad_section() {
-    heading("Phone GamePad");
+void r_controls_remote_pad() {
+    if (!remote_pad::host_supported()) return;
     bool v;
     if (check("Use a phone as the GamePad", remote_pad::enabled(), &v, !remote_pad::env_forced())) {
         remote_pad::set_enabled(v);
@@ -3259,27 +3628,35 @@ void item_ring_rows() {
 }
 
 // camera extras (mods/steer.cpp): each applies at once
-void camera_extra_rows() {
-    bool v;
+void r_controls_steer_mode() {
     int mode = mods::steer_mode();
     if (combo("Walking direction", &mode, "Follows the camera (as the game)\0Kept while you turn the camera\0Kept while the stick is held\0"))
         hostui::post([mode] { mods::set_steer_mode(mode); });
     help("Turning the camera while Link walks turns him with it in the game. Kept: he walks on the way you pushed "
          "the stick until you move the stick. \"While you turn the camera\" keeps only your own turns; the camera "
          "following by itself still turns him.");
+}
+void r_controls_camera_swing() {
+    bool v;
     if (mods::steer_mode() == 0) ImGui::BeginDisabled();
     if (check("Camera swings behind Link", mods::camera_swing(), &v)) hostui::post([v] { mods::set_camera_swing(v); });
     help("While Link runs and you leave the camera alone for a second, it turns slowly to look over his shoulder.");
     if (mods::steer_mode() == 0) ImGui::EndDisabled();
+}
+void r_controls_direct_boat_speed() {
+    bool v;
     if (check("Direct camera as fast on the boat", mods::direct_boat_speed(), &v)) hostui::post([v] { mods::set_direct_boat_speed(v); });
     help("With Direct camera enabled, the right stick turns the camera as fast while sailing as on foot.");
+}
+void r_controls_pinch_fov() {
 #ifdef __ANDROID__
+    bool v;
     if (check("Pinch changes the field of view", mods::pinch_fov_on(), &v)) hostui::post([v] { mods::set_pinch_fov_on(v); });
     help("Two fingers on the picture: apart for a closer view, together for a wider one (Graphics' field of view).");
 #endif
 }
 // talks, answers and shops by touch or mouse, hold to go on (mods/touch_talk.cpp): each applies at once
-void talk_rows() {
+void talk_by_row() {
     bool v;
 #ifdef __ANDROID__
     const char* by = "Talks, answers and shops by touch";
@@ -3296,11 +3673,32 @@ void talk_rows() {
 #endif
     if (check(by, mods::touch_talk_on(), &v)) hostui::post([v] { mods::set_touch_talk_on(v); });
     help(how);
+}
+void r_controls_touch_talk() {
+#ifdef __ANDROID__
+    talk_by_row();
+#endif
+}
+void r_controls_mouse_talk() {
+#ifndef __ANDROID__
+    talk_by_row();
+#endif
+}
+void r_controls_pad_hold_a() {
+    bool v;
     if (check("Hold A to go on in talks", mods::pad_hold_a_on(), &v)) hostui::post([v] { mods::set_pad_hold_a_on(v); });
     help("With a controller: keep A held in a talk and the text goes on by itself each time it waits. "
          "It stops at every question, which waits for a new press.");
+}
+void r_controls_talk_hold_ff() {
+    bool v;
     if (check("Fast forward while a talk is held", mods::talk_hold_ff_on(), &v)) hostui::post([v] { mods::set_talk_hold_ff_on(v); });
     help("A talk held to go on (finger, mouse or A) also runs faster, as the fast forward button does.");
+}
+void talk_rows() {
+    talk_by_row();
+    r_controls_pad_hold_a();
+    r_controls_talk_hold_ff();
 }
 // Keep automatic-resolution hints beside their choices when there is room.
 void controls_resolved_note(const std::string& text) {
@@ -3393,12 +3791,8 @@ void controls_bindings_page(input_map::Mapping& m, bool pro) {
     ImGui::PopStyleColor();
 }
 
-void controls_controller_page(input_map::Mapping& m, bool pro) {
-    bool v;
-    auto disabled_after = controls_resolved_note;
-    controller_row(false);
-    m = edit_current();
-    heading("Wii U controller");
+void r_controls_pro_controller() {
+    const bool pro = input::pro_controller();
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Keyboard and controllers act as");
     flow::next(flow::check("Wii U GamePad"));
@@ -3414,7 +3808,10 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
             hostui::set_pro_controller(true);
             hostui::set("proController", "1");
         });
-    heading("Face-button layout");
+}
+void r_controls_face_buttons() {
+    input_map::Mapping m = edit_current();
+    auto disabled_after = controls_resolved_note;
     // face-button preset (issue #78): which host face buttons drive A/B/X/Y
     const input_map::FaceLayout fl = input_map::face_layout(m);
     ImGui::AlignTextToFramePadding();
@@ -3479,7 +3876,9 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
         edit_set(m);
     }
     ImGui::EndDisabled();
-    heading("Sticks, vibration and gyro");
+}
+void r_controls_deadzone() {
+    input_map::Mapping m = edit_current();
     // Device tuning (controls_options.h) wraps in a narrow window.
     controls_options::Values o;
     o.deadzone = m.deadzone;
@@ -3542,8 +3941,8 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
             note("%s", why.c_str());
     }
 #endif
-    if (remote_pad::host_supported()) remote_pad_section();
-    heading("Menus and background input");
+}
+void r_controls_settings_pause_page() {
     {
         const auto cur = input_map::current();
         bool v;
@@ -3553,6 +3952,12 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
             input_map::set_current(m);
         }
         help("Show the settings page arrow in the pause menu. Esc / hold Select still opens Settings.");
+    }
+}
+void r_controls_l_turns_page() {
+    {
+        const auto cur = input_map::current();
+        bool v;
         if (check("L turns the GamePad page", cur.l_turns_page, &v)) {
             input_map::Mapping m = cur;
             m.l_turns_page = v;
@@ -3561,18 +3966,30 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
         help("L turns the GamePad screen between Items and Map. With Jump anywhere or the moon jump on, the input "
              "they share with L (L1 by default) only jumps in play. On: it jumps and turns the page.");
     }
+}
+void r_controls_file_select_quit() {
+    input_map::Mapping m = edit_current();
+    bool v;
     if (check("File select Quit button", m.file_select_quit, &v)) {
         m.file_select_quit = v;
         edit_set(m);
     }
     help("Show a Quit button on the file selection screen. Down from Quest Log 3 (or Up from Quest Log 1) selects it\n"
          "like a Quest Log; X or a click works too.");
+}
+void r_controls_skip_controller_selection() {
+    input_map::Mapping m = edit_current();
+    bool v;
     if (check("Skip controller selection", m.skip_controller_selection, &v)) {
         m.skip_controller_selection = v;
         edit_set(m);
     }
     help("At the title screen, automatically choose the configured Wii U controller.");
+}
+void r_controls_background_input() {
 #ifndef __ANDROID__
+    input_map::Mapping m = edit_current();
+    bool v;
     // issue #267 (not on Android: the app is in front or paused there). Saved with the controls; the host
     // applies it at once (input_sdl.cpp, gfx/input.mm); beside Skip, or below it in a narrow window
     flow::next(flow::check("Controller input in the background"), 24);
@@ -3582,6 +3999,11 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
     }
     help("Controllers always work while the TV or the GamePad window is in front. Turn this on to keep them\n"
          "working while another app is in front (streaming, remote play). Keyboard and mouse still need a game window in front.");
+#endif
+}
+void r_controls_home_button() {
+#ifndef __ANDROID__
+    input_map::Mapping m = edit_current();
     // issue #757: Automatic leaves the button to Steam in Steam's Gaming Mode (input_map.h, input_sdl.cpp)
     int home = (int)m.home_button;
     if (combo("Home / Guide button", &home, "Automatic\0On\0Off\0")) {
@@ -3593,11 +4015,32 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
          "(View) or press Esc to open Settings, or bind Settings to another button in Shortcuts.");
 #endif
 }
-
-void controls_prompts_page(input_map::Mapping& m) {
-    auto disabled_after = controls_resolved_note;
+void controls_controller_page(input_map::Mapping& m, bool pro) {
+    (void)pro;
+    controller_row(false);
     m = edit_current();
-    heading("In-game button prompts");
+    heading("Wii U controller");
+    r_controls_pro_controller();
+    heading("Face-button layout");
+    r_controls_face_buttons();
+    heading("Sticks, vibration and gyro");
+    r_controls_deadzone();
+    if (remote_pad::host_supported()) {
+        heading("Phone GamePad");
+        r_controls_remote_pad();
+    }
+    heading("Menus and background input");
+    r_controls_settings_pause_page();
+    r_controls_l_turns_page();
+    r_controls_file_select_quit();
+    r_controls_skip_controller_selection();
+    r_controls_background_input();
+    r_controls_home_button();
+}
+
+void r_controls_prompts() {
+    auto disabled_after = controls_resolved_note;
+    input_map::Mapping m = edit_current();
     using P = input_map::Mapping::Prompts;
     using N = input_map::Mapping::ShoulderNames;
     const input_map::PromptStyle look = input_map::prompt_style(m, input_map::pad_family(), input_map::input_device());
@@ -3683,19 +4126,26 @@ void controls_prompts_page(input_map::Mapping& m) {
     if (!text_apply) disabled_after(input_map::text_colours_note());
 }
 
-void controls_camera_page() {
-    heading("Camera controls");
-    for (const char* id : {"mouse-camera", "direct-camera"}) {
-        const auto* entry = mods::manager::find(id);
-        bool enabled = entry->enabled();
-        if (ImGui::Checkbox(entry->name, &enabled)) {
-            const std::string key = id;
-            hostui::post([key, enabled] { mods::manager::set_enabled(key, enabled); });
-        }
-        help(entry->description);
-        if (enabled)
-            builtin_options(id);
+// A built-in mod (mods/manager.cpp) as a row: its switch, its description and, while on, its options
+// (builtin_options, as its page in Mods shows them). notes: also what its page in Mods says under the switch.
+void builtin_row(const char* id, bool notes = false) {
+    const auto* entry = mods::manager::find(id);
+    if (!entry) return;
+    bool enabled = entry->enabled();
+    if (ImGui::Checkbox(entry->name, &enabled)) {
+        const std::string key = id;
+        hostui::post([key, enabled] { mods::manager::set_enabled(key, enabled); });
     }
+    help(entry->description);
+    if (notes && entry->restart_required) note("Changes apply after a restart.");
+    if (notes)
+        if (const char* o = getenv(entry->startup_env)) note("%s=%s overrides the saved choice at startup.", entry->startup_env, o);
+    if (enabled)
+        builtin_options(id);
+}
+void r_controls_mouse_camera() { builtin_row("mouse-camera"); }
+void r_controls_direct_camera() { builtin_row("direct-camera"); }
+void r_controls_mouse_wheel() {
     // issue #696: what the mouse wheel does (mods/mouse_wheel.h; the old First-person shortcut switch is First person)
     int wheel = mods::mouse_wheel_mode();
     if (combo("Mouse wheel", &wheel, "First person\0Zoom\0Bindings\0"))
@@ -3720,6 +4170,8 @@ void controls_camera_page() {
              "stick). The game's limits and wall checks stay either way.");
         ImGui::Unindent();
     }
+}
+void r_controls_stick_pitch() {
     // issue #661: the right stick's up/down in the follow camera (mods/camera.cpp look_pitch; saved, applies at once)
     int pitch = mods::camera_stick_pitch() ? 1 : 0;
     if (combo("Right stick up/down", &pitch, "Zoom (original)\0Look up and down\0"))
@@ -3739,6 +4191,8 @@ void controls_camera_page() {
              "go. ZL (targeting): the stick zooms while Link targets, as in the original; targeting is unchanged.");
         ImGui::Unindent();
     }
+}
+void r_controls_aim_left_stick() {
     // issue #666: which controller stick aims in first person (mods/camera.cpp aim_stick_filter; saved, applies at once)
     int aim = mods::aim_left_stick() ? 1 : 0;
     if (combo("First-person aiming", &aim, "Right stick (HD)\0Left stick (classic)\0"))
@@ -3748,8 +4202,19 @@ void controls_camera_page() {
          "the Picto Box. In first person (R3) and when aiming the bow, hookshot, boomerang, grappling hook, "
          "telescope or Picto Box; elsewhere nothing changes. Invert camera up/down still applies; the keyboard, "
          "mouse and gyro aim as before.");
+}
+void controls_camera_page() {
+    heading("Camera controls");
+    r_controls_mouse_camera();
+    r_controls_direct_camera();
+    r_controls_mouse_wheel();
+    r_controls_stick_pitch();
+    r_controls_aim_left_stick();
     heading("Movement and sailing");
-    camera_extra_rows();
+    r_controls_steer_mode();
+    r_controls_camera_swing();
+    r_controls_direct_boat_speed();
+    r_controls_pinch_fov();
 }
 
 void controls_gameplay_page() {
@@ -3760,6 +4225,7 @@ void controls_gameplay_page() {
 }
 
 // Pages hold presentation state only; no controls.json migration is needed.
+void controls_dialogs();
 void tab_controls() {
     input_map::Mapping m = edit_current();
     const bool pro = input::pro_controller();
@@ -3797,7 +4263,9 @@ void tab_controls() {
             }
             U.controls_page = 2;
             ImGui::BeginChild("PromptsPage", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
-            controls_prompts_page(m);
+            heading("In-game button prompts");
+            r_controls_prompts();
+            m = edit_current();
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
@@ -3828,7 +4296,10 @@ void tab_controls() {
         U.select_controls_page = -1;
         ImGui::EndTabBar();
     }
-    // the question when Jump or the moon jump takes a game button, and Controller details
+    controls_dialogs();
+}
+// the question when Jump or the moon jump takes a game button, and Controller details (the Controls tab and page)
+void controls_dialogs() {
     const bool back = navigation_pressed(input_map::menu_input(input_map::kB));
     if (g_displace.active()) {
         input_map::Mapping view = edit_current();
@@ -3884,7 +4355,8 @@ void choose_language(int language, int region) {
     });
 }
 
-void tab_about() {
+// with_heading: the About tab's heading (a Settings 2.0 section has its own)
+void system_language(bool with_heading) {
     const char* env = getenv("WWHD_LANGUAGE");
     const bool env_set = env && *env;
     char* end = nullptr;
@@ -3904,7 +4376,7 @@ void tab_about() {
         }
     }
     const std::vector<int>& avail = game_lang::available();
-    heading("Console language (applies on the next start)");
+    if (with_heading) heading("Console language (applies on the next start)");
     if (avail.empty())
         note("The game picks its text language from the console language. Its language packs (content/Common/Pack) "
              "were not found, so every language is offered; the game shows only those its disc carries.");
@@ -3953,7 +4425,9 @@ void tab_about() {
         warn("%s is saved. Restart the game to apply it: the game reads the console language only when it starts.",
              game_lang::name(U.language));
     }
-    heading("About");
+}
+void r_system_language() { system_language(false); }
+void help_about() {
     ImGui::Text("The Legend of Zelda: The Wind Waker HD - native port (%s host, %s renderer)", hostui::name(),
                 render::api_name(render::active()));
     if (*build::variant())  // the decomp build (docs/decomp-build.md)
@@ -3981,6 +4455,12 @@ void tab_about() {
     }
     note("Built with Dear ImGui %s (MIT License, Omar Cornut and contributors).", IMGUI_VERSION);
     note("The world editor's handles use ImGuizmo (MIT License, Cedric Guillemet).");
+}
+void tab_about() {
+    system_language(true);
+    heading("About");
+    help_about();
+    r_system_settings2();
 }
 
 // the presented frame rate, over half a second; true when it was just updated
@@ -4063,7 +4543,7 @@ void perf_window(bool menu_open) {
     (void)menu_open;
 }
 
-void tab_audio() {
+void r_sound_master() {
     float volume = audio::master_volume() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("Master volume", &volume, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -4078,6 +4558,9 @@ void tab_audio() {
     if (audio::master_volume_from_env())
         note("WWHD_AUDIO_VOLUME=%s is set for this start and takes precedence; changes here are not saved.",
              getenv("WWHD_AUDIO_VOLUME"));
+}
+// Music, Sound effects, Voices, Ambience (audio_mix.h)
+void sound_kind_row(int which) {
     static constexpr struct {
         audio::Sound kind;
         const char* label;
@@ -4090,7 +4573,9 @@ void tab_audio() {
         {audio::Sound::kAmbience, "Ambience", "The sea, wind, rain, rivers, waterfalls and lava." WWHD_SOUND_HELP},
 #undef WWHD_SOUND_HELP
     };
-    for (const auto& s : kSounds) {
+    if (which < 0 || which >= int(std::size(kSounds))) return;
+    {
+        const auto& s = kSounds[which];
         float level = audio::sound_volume(s.kind) * 100.0f;
         ImGui::PushID(s.label);
         ImGui::SetNextItemWidth(260);
@@ -4103,9 +4588,17 @@ void tab_audio() {
         ImGui::PopID();
         help(s.help);
     }
+}
+void r_sound_music() { sound_kind_row(0); }
+void r_sound_effects() { sound_kind_row(1); }
+void r_sound_voices() { sound_kind_row(2); }
+void r_sound_ambience() { sound_kind_row(3); }
+void r_sound_gamepad_sounds() {
     bool pad_sounds = audio::gamepad_sounds();
     if (ImGui::Checkbox("GamePad sounds through main speakers", &pad_sounds))
         hostui::post([pad_sounds] { audio::set_gamepad_sounds(pad_sounds); });
+}
+void r_sound_gamepad_volume() {
     float pad_volume = audio::gamepad_sounds_volume() * 100.0f;
     ImGui::SetNextItemWidth(260);
     if (ImGui::SliderFloat("GamePad sounds volume", &pad_volume, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
@@ -4113,6 +4606,8 @@ void tab_audio() {
     if (ImGui::IsItemDeactivatedAfterEdit())
         hostui::post([pad_volume] { audio::set_gamepad_sounds_volume(pad_volume / 100.0f); });
     help("Play sounds from the GamePad speaker through your main speakers during TV play. Applies immediately and is remembered. Master volume also applies.");
+}
+void r_sound_menu_sounds() {
     bool menu_sounds_on = menu_sounds::option();
     if (ImGui::Checkbox("Menu sounds", &menu_sounds_on))
         hostui::post([menu_sounds_on] { menu_sounds::set_option(menu_sounds_on); });
@@ -4122,6 +4617,8 @@ void tab_audio() {
          "background or muted.");
     if (audio::gamepad_sounds_from_env() || audio::gamepad_sounds_volume_from_env())
         note("GamePad audio test overrides are set for this start; overridden preferences are not saved.");
+}
+void r_sound_speakers() {
     if (ext::features().speaker_choice) {
         int speakers = audio::requested_surround() ? 1 : 0;
         if (combo("Speakers", &speakers, "Stereo\0Surround 5.1\0"))
@@ -4133,6 +4630,8 @@ void tab_audio() {
     if (audio::output_device_changed())
         note("Output device changed. Audio is muted; restart the game to use the current device.");
     note("Current output: %s", audio::channels() == 6 ? "Surround 5.1" : "Stereo");
+}
+void r_sound_test_speakers() {
     if (const char *ch = audio::speaker_test_channel()) {
         note("Speaker test: %s", ch);
         if (ImGui::Button("Stop speaker test"))
@@ -4140,6 +4639,408 @@ void tab_audio() {
     } else if (ImGui::Button("Test speakers"))
         audio::start_speaker_test();
     note("Plays each active channel in turn at a low level. Subwoofer uses an 80 Hz tone.");
+}
+void tab_audio() {
+    r_sound_master();
+    for (int i = 0; i < 4; i++) sound_kind_row(i);
+    r_sound_gamepad_sounds();
+    r_sound_gamepad_volume();
+    r_sound_menu_sounds();
+    r_sound_speakers();
+    r_sound_test_speakers();
+}
+
+// ---------------------------------------------------------------- Settings 2.0 (settings_registry.h)
+// The goal pages instead of the tabs, behind "Try the new Settings" (saved as settings2) / WWHD_SETTINGS2=1. Each
+// page is the registry's rows of that page, by section (collapsing headers, the first open), drawn by the same row
+// functions the tabs use (r_<id> above: no option is drawn twice in the code). A row the registry groups under
+// another (.group) is drawn by that one; Mods is today's Mods tab without the built-in features (they are rows of
+// Game and Controls now); Help is About without the language (System).
+namespace s2 = settings_registry;
+static_assert(ext::kPageCount == int(s2::Page::Count), "a page tab per settings_registry::Page, in its order");
+
+// Game > Gameplay features, Game progress, Achievements: the built-in mods as rows (their page in Mods shows the same)
+void r_game_lock_on() { builtin_row("lock-on", true); }
+void r_game_wall_climb() { builtin_row("wall-climb", true); }
+void r_game_quick_use() { builtin_row("quick-use", true); }
+void r_game_quick_doors() { builtin_row("quick-doors", true); }
+void r_game_move_speed() { builtin_row("move-speed", true); }
+void r_game_ladder_speed() { builtin_row("ladder-speed", true); }
+void r_game_sidle_speed() { builtin_row("sidle-speed", true); }
+void r_game_ivy_speed() { builtin_row("ivy-speed", true); }
+void r_game_hang_speed() { builtin_row("hang-speed", true); }
+void r_game_sail_speed() { builtin_row("sail-speed", true); }
+void r_game_auto_wind() { builtin_row("auto-wind", true); }
+void r_game_jump_anywhere() { builtin_row("jump-anywhere", true); }
+void r_game_leaf_rise() { builtin_row("leaf-rise", true); }
+void r_game_fast_forward() { builtin_row("fast-forward", true); }
+void r_game_fast_scenes() { builtin_row("fast-scenes", true); }
+void r_game_instant_text() { builtin_row("instant-text", true); }
+void r_game_no_text_pauses() { builtin_row("no-text-pauses", true); }
+void r_game_fix_game_bugs() { builtin_row("fix-game-bugs", true); }
+void r_game_camera_directed_items() { builtin_row("camera-directed-items", true); }
+void r_game_story_system() { builtin_row("story-system", true); }
+void r_game_progress() { builtin_row("game-progress", true); }
+void r_game_achievements() { builtin_row("achievements", true); }
+// (no switch of its own, as in Mods: the choice is the option)
+void r_game_target_letterbox() {
+    if (const auto* entry = mods::manager::find("target-letterbox")) help(entry->description);
+    builtin_options("target-letterbox");
+}
+void r_controls_bindings() {
+    input_map::Mapping m = edit_current();
+    controls_bindings_page(m, input::pro_controller());
+}
+void r_controls_item_ring() { item_ring_rows(); }
+void r_controls_shortcuts() { tab_shortcuts(); }
+
+struct RowDrawer {
+    const char* id;
+    void (*draw)();
+};
+// every row the registry has that is no part of another (settings_registry_test checks each id is here)
+const RowDrawer kRowDrawers[] = {
+    {"game.lock_on", r_game_lock_on}, {"game.wall_climb", r_game_wall_climb}, {"game.quick_use", r_game_quick_use},
+    {"game.quick_doors", r_game_quick_doors}, {"game.move_speed", r_game_move_speed}, {"game.ladder_speed", r_game_ladder_speed},
+    {"game.sidle_speed", r_game_sidle_speed}, {"game.ivy_speed", r_game_ivy_speed}, {"game.hang_speed", r_game_hang_speed},
+    {"game.sail_speed", r_game_sail_speed}, {"game.auto_wind", r_game_auto_wind}, {"game.jump_anywhere", r_game_jump_anywhere},
+    {"game.leaf_rise", r_game_leaf_rise}, {"game.fast_forward", r_game_fast_forward}, {"game.fast_scenes", r_game_fast_scenes},
+    {"game.instant_text", r_game_instant_text}, {"game.no_text_pauses", r_game_no_text_pauses},
+    {"game.fix_game_bugs", r_game_fix_game_bugs}, {"game.camera_directed_items", r_game_camera_directed_items},
+    {"game.story_system", r_game_story_system},
+    {"game.hud_minimal", r_game_hud_minimal}, {"game.hud_hearts", r_game_hud_hearts}, {"game.hud_rupees", r_game_hud_rupees},
+    {"game.hud_magic", r_game_hud_magic}, {"game.hud_buttons", r_game_hud_buttons}, {"game.large_picto", r_game_large_picto},
+    {"game.hud_aspect", r_game_hud_aspect}, {"game.target_letterbox", r_game_target_letterbox},
+    {"game.link_name", r_game_link_name}, {"game.save_states", r_game_save_states}, {"game.last_session", r_game_last_session},
+    {"game.auto_save", r_game_auto_save}, {"game.at_start", r_game_at_start}, {"game.crash_recovery", r_game_crash_recovery},
+    {"game.save_folder", r_game_save_folder}, {"game.progress", r_game_progress}, {"game.achievements", r_game_achievements},
+    {"controls.bindings", r_controls_bindings}, {"controls.pro_controller", r_controls_pro_controller},
+    {"controls.face_buttons", r_controls_face_buttons}, {"controls.deadzone", r_controls_deadzone},
+    {"controls.remote_pad", r_controls_remote_pad}, {"controls.settings_pause_page", r_controls_settings_pause_page},
+    {"controls.l_turns_page", r_controls_l_turns_page}, {"controls.file_select_quit", r_controls_file_select_quit},
+    {"controls.skip_controller_selection", r_controls_skip_controller_selection},
+    {"controls.background_input", r_controls_background_input}, {"controls.home_button", r_controls_home_button},
+    {"controls.prompts", r_controls_prompts}, {"controls.mouse_camera", r_controls_mouse_camera},
+    {"controls.direct_camera", r_controls_direct_camera}, {"controls.mouse_wheel", r_controls_mouse_wheel},
+    {"controls.stick_pitch", r_controls_stick_pitch}, {"controls.aim_left_stick", r_controls_aim_left_stick},
+    {"controls.steer_mode", r_controls_steer_mode}, {"controls.camera_swing", r_controls_camera_swing},
+    {"controls.direct_boat_speed", r_controls_direct_boat_speed}, {"controls.item_ring", r_controls_item_ring},
+    {"controls.touch_talk", r_controls_touch_talk}, {"controls.mouse_talk", r_controls_mouse_talk},
+    {"controls.pad_hold_a", r_controls_pad_hold_a}, {"controls.talk_hold_ff", r_controls_talk_hold_ff},
+    {"controls.touch_controls", r_controls_touch_controls}, {"controls.touch_buttons", r_controls_touch_buttons},
+    {"controls.touch_style", r_controls_touch_style}, {"controls.context_buttons", r_controls_context_buttons},
+    {"controls.item_tap", r_controls_item_tap}, {"controls.auto_put_away", r_controls_auto_put_away},
+    {"controls.zl_latch", r_controls_zl_latch}, {"controls.pinch_fov", r_controls_pinch_fov},
+    {"controls.shortcuts", r_controls_shortcuts},
+    {"picture.gamepad_view", r_picture_gamepad_view}, {"picture.show_gamepad", r_picture_show_gamepad},
+    {"picture.one_screen", r_picture_one_screen}, {"picture.gamepad_bars", r_picture_gamepad_bars},
+    {"picture.pip_position", r_picture_pip_position}, {"picture.swap_displays", r_picture_swap_displays},
+    {"picture.fullscreen", r_picture_fullscreen}, {"picture.scale_filter", r_picture_scale_filter},
+    {"picture.aspect", r_picture_aspect}, {"picture.fov", r_picture_fov}, {"picture.bloom", r_picture_bloom},
+    {"picture.depth_of_field", r_picture_depth_of_field}, {"picture.horizon_haze", r_picture_horizon_haze},
+    {"picture.cloud_style", r_picture_cloud_style}, {"picture.cloud_shadows", r_picture_cloud_shadows},
+    {"picture.ao", r_picture_ao}, {"picture.ao_hires", r_picture_ao_hires}, {"picture.full_light", r_picture_full_light},
+    {"picture.shadow_blur", r_picture_shadow_blur}, {"picture.aniso", r_picture_aniso}, {"picture.sharp_text", r_picture_sharp_text},
+    {"picture.vibrance", r_picture_vibrance}, {"picture.aa", r_picture_aa}, {"picture.sharpen", r_picture_sharpen},
+    {"picture.stereo_mode", r_picture_stereo_mode}, {"picture.stereo_depth", r_picture_stereo_depth},
+    {"picture.stereo_convergence", r_picture_stereo_convergence}, {"picture.stereo_swap", r_picture_stereo_swap},
+    {"picture.hdr", r_picture_hdr},
+    {"performance.frame_rate", r_performance_frame_rate}, {"performance.display_vrr", r_performance_display_vrr},
+    {"performance.keep_speed", r_performance_keep_speed}, {"performance.render_replay", r_performance_render_replay},
+    {"performance.heat_guard", r_performance_heat_guard}, {"performance.avoid_fastest_cores", r_performance_avoid_fastest_cores},
+    {"performance.internal_resolution", r_performance_internal_resolution},
+    {"performance.dynamic_resolution", r_performance_dynamic_resolution},
+    {"performance.grass_distance", r_performance_grass_distance}, {"performance.shader_compile", r_performance_shader_compile},
+    {"performance.shader_rebuild", r_performance_shader_rebuild}, {"performance.shader_template", r_performance_shader_template},
+    {"performance.renderer", r_performance_renderer}, {"performance.gpu", r_performance_gpu},
+    {"performance.gpu_driver", r_performance_gpu_driver}, {"performance.present_mode", r_performance_present_mode},
+    {"performance.overlay", r_performance_overlay}, {"performance.reset_averages", r_performance_reset_averages},
+    {"performance.profiling", r_performance_profiling}, {"performance.copy_report", r_performance_copy_report},
+    {"performance.record_worker", r_performance_record_worker},
+    {"sound.master", r_sound_master}, {"sound.music", r_sound_music}, {"sound.effects", r_sound_effects},
+    {"sound.voices", r_sound_voices}, {"sound.ambience", r_sound_ambience}, {"sound.gamepad_sounds", r_sound_gamepad_sounds},
+    {"sound.gamepad_volume", r_sound_gamepad_volume}, {"sound.menu_sounds", r_sound_menu_sounds},
+    {"sound.speakers", r_sound_speakers}, {"sound.test_speakers", r_sound_test_speakers},
+    {"system.language", r_system_language}, {"system.settings2", r_system_settings2}, {"system.ui_size", r_system_ui_size},
+    {"system.menu_brightness", r_system_menu_brightness}, {"system.screenshot_gamepad", r_system_screenshot_gamepad},
+    {"system.screenshot_folder", r_system_screenshot_folder}, {"system.copy_save_report", r_system_copy_save_report},
+    {"system.share_log", r_system_share_log}, {"system.log_file", r_system_log_file}, {"system.uncapped", r_system_uncapped},
+    {"system.full_states", r_system_full_states}, {"system.full_state_path", r_system_full_state_path},
+    {"system.vertex_fallback", r_system_vertex_fallback}, {"system.cpu_vertices", r_system_cpu_vertices},
+};
+// an option's row function (nullptr: part of another row, or drawn by its page), looked up once per option
+void (*row_drawer(const settings_registry::Option& o))() {
+    static const auto table = [] {
+        std::vector<void (*)()> t(settings_registry::kOptionCount, nullptr);
+        for (size_t i = 0; i < settings_registry::kOptionCount; i++)
+            for (const RowDrawer& r : kRowDrawers)
+                if (!strcmp(settings_registry::kOptions[i].id, r.id)) t[i] = r.draw;
+        return t;
+    }();
+    const size_t i = size_t(&o - settings_registry::kOptions);
+    return i < table.size() ? table[i] : nullptr;
+}
+
+// the row an option is drawn by: itself, or the row it belongs to
+const s2::Option* row_of(const s2::Option& o) {
+    if (!o.group) return &o;
+    const s2::Option* lead = s2::find(o.group);
+    return lead ? lead : &o;
+}
+
+// left out where this platform, build or host has not got it (not greyed: Settings 2.0 shows what applies)
+bool row_applies(const s2::Option& o) {
+#ifdef __ANDROID__
+    if (!(o.platform & s2::kAndroid)) return false;
+#else
+    if (!(o.platform & s2::kDesktop)) return false;
+#endif
+    if (ext::tab_hidden(o.old_tab)) return false;  // a port that hides a built-in tab: its options stay out
+    const ext::Features& f = ext::features();
+    const uint32_t n = o.needs;
+#ifndef WWHD_HAS_VULKAN
+    if (n & s2::kVulkan) return false;
+#else
+    if ((n & s2::kVulkan) && !render::vulkan()) return false;
+#endif
+#if !(defined(WWHD_HAS_VULKAN) && defined(WWHD_HDR_OUTPUT))
+    if (n & s2::kHdr) return false;
+#endif
+#if !WWHD_DECOMP
+    if (n & s2::kDecomp) return false;
+#endif
+#ifndef WWHD_DECOMP_FAST
+    if (n & s2::kDecompFast) return false;
+#endif
+#if !WWHD_LEIASR
+    if (n & s2::kLeiaSR) return false;
+#endif
+#if defined(WWHD_HAS_VULKAN) && defined(WWHD_VK_SMOOTH)
+    if ((n & s2::kSmoothDevice) && !gfxvk::smooth_defaults::device()) return false;
+#else
+    if (n & s2::kSmoothDevice) return false;
+#endif
+    if ((n & s2::kRendererChoice) && !render::can_choose()) return false;
+    if ((n & s2::kBuiltinRenderer) && render::platform()) return false;
+    if ((n & s2::kClipboard) && !f.clipboard) return false;
+    if ((n & s2::kFullStates) && !f.full_states) return false;
+    if ((n & s2::kScreenshots) && !f.screenshots) return false;
+    if ((n & s2::kRemotePad) && !remote_pad::host_supported()) return false;
+    if ((n & s2::kSpeakerChoice) && !f.speaker_choice) return false;
+    if ((n & s2::kCodeMods) && !f.code_mods) return false;
+    if ((n & s2::kModDownloads) && !f.mod_downloads) return false;
+    if ((n & s2::kFilePicker) && !f.file_picker) return false;
+    if ((n & s2::kDrcModes) && hostui::drc_modes() < 4) return false;
+    return true;
+}
+
+// the "changed from default" dot: only where the registry knows the default and the value is saved in settings.ini
+bool changed_from_default(const s2::Option& o) {
+    if (!o.def || !o.key) return false;
+    if (o.store != s2::Store::Settings && o.store != s2::Store::ModSettings && o.store != s2::Store::Graphics &&
+        o.store != s2::Store::Display)
+        return false;
+    if (o.env && getenv(o.env)) return false;  // set for this start, not the saved choice
+    std::string v;
+    if (!hostui::get(o.key, v) || v.empty()) return false;
+    if (v == o.def) return false;
+    char* end = nullptr;
+    const double a = strtod(v.c_str(), &end);
+    if (end == v.c_str() || *end) return true;
+    const double b = strtod(o.def, &end);
+    return std::fabs(a - b) > 1e-4;
+}
+
+std::atomic<int> g_settings2{-1};  // -1: not read yet
+bool settings2_on() {
+    int v = g_settings2.load(std::memory_order_relaxed);
+    if (v < 0) {
+        std::string s;
+        if (const char* e = getenv("WWHD_SETTINGS2"); e && *e) v = atoi(e) != 0;
+        else v = hostui::get("settings2", s) && s == "1";
+        g_settings2.store(v, std::memory_order_relaxed);
+    }
+    return v != 0;
+}
+// the tab bar follows the switch (render thread: settings_window, before the tab bar)
+void apply_settings2() {
+    const bool on = settings2_on();
+    static bool first = true;
+    if (first) {  // the start: the first page or tab (or WWHD_TEST_OVERLAY's)
+        first = false;
+        if (ext::pages() != on) {
+            ext::set_pages(on);
+            U.tab = 0;
+        }
+        return;
+    }
+    if (ext::pages() == on) return;
+    const std::string was = U.tab >= 0 && U.tab < int(ext::tabs().size()) ? ext::tabs()[U.tab].id : std::string();
+    ext::set_pages(on);
+    // the switch is on System (pages) and on Language / About (tabs): stay there
+    int at = ext::tab_index(on ? "system" : "about");
+    if (at < 0) at = ext::tab_index(was);
+    U.tab = std::max(0, at);
+    U.select_tab = U.tab;
+}
+void r_system_settings2() {
+    bool v;
+    if (check("Try the new Settings", settings2_on(), &v, !getenv("WWHD_SETTINGS2"))) {
+        g_settings2.store(v, std::memory_order_relaxed);
+        hostui::post([v] { hostui::set("settings2", v ? "1" : "0"); });
+    }
+    help("The options grouped by what they are for (Quick setup, Game, Controls, Picture, Performance, Sound, System, "
+         "Mods, Help), with search. Every option stays where it is saved: switching back shows the tabs as before.");
+    if (getenv("WWHD_SETTINGS2")) note("WWHD_SETTINGS2 is set for this start and takes precedence.");
+}
+
+// "Show advanced" at the foot of each page (saved per page as settings2.advanced.<page id>, off by default)
+std::string advanced_key(int page) { return std::string("settings2.advanced.") + ext::kPageTabs[page].id; }
+bool g_advanced[ext::kPageCount];
+bool g_advanced_read = false;
+bool advanced_shown(int page) {
+    if (!g_advanced_read) {
+        g_advanced_read = true;
+        for (int p = 0; p < ext::kPageCount; p++) {
+            std::string v;
+            g_advanced[p] = hostui::get(advanced_key(p).c_str(), v) && v == "1";
+        }
+    }
+    return page >= 0 && page < ext::kPageCount && g_advanced[page];
+}
+void set_advanced_shown(int page, bool on) {
+    if (page < 0 || page >= ext::kPageCount) return;
+    advanced_shown(page);  // (the saved ones read first)
+    g_advanced[page] = on;
+    hostui::post([page, on] { hostui::set(advanced_key(page).c_str(), on ? "1" : "0"); });
+}
+
+// one row: its mint dot when changed, then its own drawing (an ID scope of its own: rows share labels such as "Speed")
+void draw_row(const s2::Option& o) {
+    void (*draw)() = row_drawer(o);
+    if (!draw) return;
+    ImGui::PushID(o.id);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    if (changed_from_default(o)) {
+        const float r = ImGui::GetFontSize() * 0.18f;
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x - r * 2.2f, at.y + ImGui::GetFrameHeight() * 0.5f), r,
+                                                    ImGui::GetColorU32(ImGuiCol_CheckMark));
+        if (overlay::tooltip_hovered() && ImGui::IsMouseHoveringRect(ImVec2(at.x - r * 4, at.y), ImVec2(at.x, at.y + ImGui::GetFrameHeight())))
+            ImGui::SetTooltip("Changed from the default");
+    }
+    draw();
+    ImGui::PopID();
+}
+bool row_visible(const s2::Option& o, int page) {
+    if (o.group || (o.flags & s2::kOwnPage) || !row_applies(o)) return false;
+    if ((o.flags & s2::kAdvanced) && !advanced_shown(page)) return false;
+    return row_drawer(o) != nullptr;
+}
+
+// search: every page's rows by label, section, page and search words; a result shows where it lives and its control
+char g_search[64] = "";
+bool matches(const s2::Option& o, const std::string& q) {
+    auto has = [&q](const char* text) {
+        if (!text) return false;
+        std::string t = text;
+        for (char& c : t) c = char(std::tolower((unsigned char)c));
+        return t.find(q) != std::string::npos;
+    };
+    return has(o.label) || has(o.synonyms) || has(o.section) || has(s2::page_name(o.page));
+}
+void search_results(const std::string& query) {
+    std::string q = query;
+    for (char& c : q) c = char(std::tolower((unsigned char)c));
+    std::set<std::string> shown;
+    int count = 0;
+    for (const s2::Option& o : s2::kOptions) {
+        if (!matches(o, q) || !row_applies(o)) continue;
+        const s2::Option* row = row_of(o);
+        if (!row_applies(*row)) continue;
+        // System > Debug only with that page's Show advanced, here too
+        if ((row->flags & s2::kDebug) && !advanced_shown(int(s2::Page::System))) continue;
+        if (!shown.insert(row->id).second) continue;
+        count++;
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::Text("%s  >  %s", s2::page_name(row->page), row->section);
+        ImGui::PopStyleColor();
+        if (row->flags & s2::kOwnPage) {
+            // drawn by its page (Mods): a way there
+            std::string label = std::string(row->label) + "  (open " + s2::page_name(row->page) + ")";
+            if (ImGui::Button(label.c_str())) {
+                U.select_tab = ext::tab_index(ext::kPageTabs[int(row->page)].id);
+                g_search[0] = 0;
+            }
+        } else {
+            draw_row(*row);
+        }
+        ImGui::Separator();
+    }
+    if (!count) note("Nothing found for \"%s\".", query.c_str());
+}
+
+void draw_section_rows(int page, const char* section) {
+    for (const s2::Option& o : s2::kOptions)
+        if (int(o.page) == page && !strcmp(o.section, section) && row_visible(o, page)) draw_row(o);
+}
+
+void settings2_page(int page) {
+    // the search field above every page (a controller opens the on-screen keyboard: text_entry.h)
+    ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 20, ImGui::GetContentRegionAvail().x));
+    text_entry::field("##settings2_search", g_search, sizeof g_search, 0, "Search all settings");
+    if (g_search[0]) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear##settings2_search")) g_search[0] = 0;
+    }
+    ImGui::Spacing();
+    if (g_search[0]) {
+        search_results(g_search);
+        controls_dialogs();  // (a binding found here may ask its question)
+        return;
+    }
+    const float dot = ImGui::GetFontSize() * 0.8f;  // room for the changed dot
+    switch (page) {
+    case int(s2::Page::QuickSetup): {
+        note("The settings most people change first. Every other option is on its page, or type its name above.");
+        ImGui::Indent(dot);
+        for (const char* id : s2::kQuickSetup)
+            if (const s2::Option* o = s2::find(id); o && row_applies(*o)) {
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                ImGui::Text("%s  >  %s", s2::page_name(o->page), o->section);
+                ImGui::PopStyleColor();
+                draw_row(*o);
+                ImGui::Spacing();
+            }
+        ImGui::Unindent(dot);
+        return;
+    }
+    case int(s2::Page::Mods): tab_mods(); return;  // (without the built-in features: mods_host().hide_builtin)
+    case int(s2::Page::Help): heading("About"); help_about(); return;
+    default: break;
+    }
+    bool first = true;
+    for (const s2::Section& s : s2::kSections) {
+        if (int(s.page) != page) continue;
+        bool any = false;
+        for (const s2::Option& o : s2::kOptions)
+            any |= int(o.page) == page && !strcmp(o.section, s.name) && row_visible(o, page);
+        if (!any) continue;
+        // the first section starts open; ImGui keeps each one's state after that
+        if (ImGui::CollapsingHeader(s.name, first ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+            ImGui::Indent(dot);
+            draw_section_rows(page, s.name);
+            ImGui::Unindent(dot);
+        }
+        first = false;
+    }
+    if (first) note("Nothing to set here on this device.");
+    if (page == int(s2::Page::Controls)) controls_dialogs();
+    ImGui::Spacing();
+    ImGui::Separator();
+    bool adv = advanced_shown(page), v;
+    if (check("Show advanced", adv, &v)) set_advanced_shown(page, v);
+    help(page == int(s2::Page::System) ? "Also shows the less common options of this page, and Debug."
+                                       : "Also shows the less common options of this page.");
 }
 
 // The bottom row of the Settings window (every tab): Quit Game, and on Android Close Settings before it.
@@ -4245,6 +5146,7 @@ void settings_window() {
         U.just_opened = false;
     }
     if (ImGui::Begin("Wind Waker HD  -  Settings", &open, fl)) {
+        apply_settings2();  // the pages or the tabs (Try the new Settings)
         const std::vector<ext::ShownTab>& tabs = ext::tabs();  // built-in and added (extensions.h)
         // L / R on a controller switch tabs
         if (U.cap_action < 0 && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
@@ -4273,7 +5175,8 @@ void settings_window() {
                     U.tab = i;
                     // the page ends one row above the bottom of the window: the bottom row (quit_row)
                     ImGui::BeginChild("page", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_NavFlattened);
-                    switch (tabs[i].builtin) {
+                    if (tabs[i].page >= 0) settings2_page(tabs[i].page);  // Settings 2.0
+                    else switch (tabs[i].builtin) {
                     case kSaves: tab_saves(); break;
                     case kGraphics: tab_graphics(); break;
                     case kDisplay: tab_display(); break;

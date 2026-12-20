@@ -44,6 +44,15 @@ void check_table() {
         if (o.store == Store::Session && o.key) fail(id + ": a session option with a key");
         if ((o.flags & kDebug) && !(o.flags & kAdvanced)) fail(id + ": debug rows must be advanced too");
         if ((o.flags & kDebug) && !(o.page == Page::System && std::string(o.section) == "Debug")) fail(id + ": debug row outside System > Debug");
+        if ((o.flags & kOwnPage) && o.page != Page::Mods) fail(id + ": only the Mods page draws its rows itself");
+        if (o.def && !o.key) fail(id + ": a default without a saved key");
+        if (o.group) {
+            const Option* lead = find(o.group);
+            if (!lead) fail(id + ": group " + o.group + " is no row");
+            else if (lead->group) fail(id + ": group " + o.group + " is itself part of another row");
+            else if (lead->page != o.page) fail(id + ": group " + o.group + " is on another page");
+            else if (lead == &o) fail(id + ": its own group");
+        }
     }
     // saved keys: unique in their store, unless the rows never show on the same platform (one key, a label per platform)
     for (size_t i = 0; i < kOptionCount; i++)
@@ -73,7 +82,7 @@ std::string read(const std::string& path) {
 
 // the literal first argument of each widget call: the label as shown (ImGui's "##id" / "###id" part left out)
 std::vector<std::string> drawn_labels(const std::string& text) {
-    static const char* const calls[] = {"check(", "combo(", "slider(", "pip_percent(", "on_switch(", "ImGui::Checkbox(",
+    static const char* const calls[] = {"check(", "combo(", "slider(", "hdr_slider(", "pip_percent(", "on_switch(", "ImGui::Checkbox(",
                                         "ImGui::Combo(", "ImGui::BeginCombo(", "ImGui::SliderFloat(", "ImGui::SliderInt(",
                                         "ImGui::SliderScalar(", "ImGui::InputInt(", "text_entry::field("};
     std::vector<std::string> out;
@@ -104,11 +113,17 @@ void check_coverage(const std::string& dir) {
     for (const Option& o : kOptions) labels.insert(o.label);
     // drawn with a literal label but not an option of the registry: per-mod-package switches (the Community area
     // is drawn from each package's manifest) and the decomp build's greyed variant of a registered label
-    const std::set<std::string> not_options = {"Trust rebuilds (developer mode)",
+    const std::set<std::string> not_options = {"Trust rebuilds (developer mode)", "Show advanced",
                                                "Invert left/right (Recompiled version only for now)"};
     std::string overlay = read(dir + "/overlay.cpp");
-    // the tabs only: tab_saves .. tab_audio (the window frame, perf overlay and input code come after quit_row)
-    const size_t from = overlay.find("void tab_saves() {"), to = overlay.find("void quit_row(");
+    // Settings 2.0 draws each row with its function: every row that is no part of another and not drawn by its page
+    // has one in overlay.cpp's kRowDrawers ({"<id>", r_...})
+    for (const Option& o : kOptions) {
+        if (o.group || (o.flags & kOwnPage)) continue;
+        if (overlay.find(std::string("{\"") + o.id + "\", r_") == std::string::npos) fail(std::string(o.id) + ": no row function in kRowDrawers");
+    }
+    // the rows and tabs only: from the rows (r_<id>) to quit_row (the window frame, perf overlay and input code after it)
+    const size_t from = overlay.find("// ---- Settings rows:"), to = overlay.find("void quit_row(");
     if (from == std::string::npos || to == std::string::npos || to < from) fail("overlay.cpp: tab range not found");
     else overlay = overlay.substr(from, to - from);
     size_t found = 0, missing = 0;

@@ -67,6 +67,7 @@ struct Host {
     bool b_used = false;     // out: B answered something here (it must not also close the menu)
     bool test = false;       // isolated headless run: WWHD_TEST_* aids apply
     bool expand_all = false; // tests: every collapsed section is drawn open (the ID conflict check)
+    bool hide_builtin = false;  // Settings 2.0: no Built-in area (its features are rows of the Game and Controls pages)
 };
 
 inline constexpr const char* kDefaultCatalogue = "https://raw.githubusercontent.com/ZeldaWWHDRecomp/ZeldaWWHDMods/main/index.json";
@@ -1827,8 +1828,10 @@ inline void draw(Host& h, const std::string& restart_summary) {
         if (small_button("OK##message")) s.message.clear();
     }
     // the three areas (L / R on a controller)
+    if (h.hide_builtin && s.area == kBuiltin) { s.area = kCommunity; s.page.clear(); }
     if (ImGui::BeginTabBar("mods_areas", ImGuiTabBarFlags_FittingPolicyShrink)) {
         for (int i = 0; i < kAreas; i++) {
+            if (h.hide_builtin && i == kBuiltin) continue;
             ImGuiTabItemFlags f = s.select_area == i ? ImGuiTabItemFlags_SetSelected : 0;
             if (ImGui::BeginTabItem(kAreaNames[i], nullptr, f)) {
                 if (s.area != i && s.select_area < 0) { s.area = i; s.page.clear(); }  // clicked
