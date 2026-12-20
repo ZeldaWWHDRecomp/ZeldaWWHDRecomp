@@ -130,6 +130,10 @@ what is on `devel` and not released yet (also in the
   buttons still worked but the sticks and the D-pad did nothing. The hidden text field the keyboard types into kept
   the input focus, and stick and D-pad movement goes only to the focused view. The game view now takes the focus back
   as soon as the keyboard closes; the overlay's text fields use the same path.
+- **Android: the Anbernic RG DDS's D-pad and sticks work** (#1098). On the RG DDS's built-in controller
+  ("retrogame_joypad", USB 484B:1101) only the buttons worked with the controller layout SDL makes for it. The game
+  now gives SDL that controller's full layout itself before using it, the same one that worked as a
+  `SDL_GAMECONTROLLERCONFIG` line in env.txt, so that line is no longer needed.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture

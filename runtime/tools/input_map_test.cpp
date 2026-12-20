@@ -1301,6 +1301,18 @@ static void test_android_odin_mapping() {
     CHECK(fixed.find("back:b4,start:b6,leftx:a0,lefty:a1,") != std::string::npos);
     CHECK(fixed.find("a:b0,") == std::string::npos);
     CHECK(android_controller::mapping(0x2020, 0x111, fixed) == fixed);
+    // #1098: RG DDS (484B:1101) gets the explicit mapping, keeping SDL's GUID and name.
+    CHECK(!android_controller::corrected(0x484B, 0x1102));
+    CHECK(android_controller::corrected(0x484B, 0x1101) && android_controller::corrected(0x2020, 0x111));
+    CHECK(android_controller::mapping(0x484B, 0x1102, old) == old);
+    const std::string dds_generated = "0500f3dc4b48000001110000ffff3f00,retrogame_joypad,a:b0,b:b1,dpup:h0.1,leftx:a0,";
+    const std::string dds_explicit =
+        "0500f3dc4b48000001110000ffff3f00,retrogame_joypad,a:b0,b:b1,x:b2,y:b3,back:b4,guide:b5,start:b6,"
+        "leftstick:b7,rightstick:b8,leftshoulder:b9,rightshoulder:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,"
+        "leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,platform:Android,";
+    CHECK(android_controller::mapping(0x484B, 0x1101, dds_generated) == dds_explicit);
+    CHECK(android_controller::mapping(0x484B, 0x1101, dds_explicit) == dds_explicit);
+    CHECK(android_controller::mapping(0x484B, 0x1101, "bad") == "bad");
     Mapping repaired;
     std::string warning;
     CHECK(from_json(R"({"controller":{"A":null,"B":null,"X":null,"Y":null,"Home":null}})", repaired, &warning));
