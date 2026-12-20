@@ -5163,7 +5163,9 @@ void settings2_page(int page) {
         if (resets) {  // Reset section, at the right end of the header
             const char* label = "Reset section";
             const float bw = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
-            ImGui::SameLine(std::max(0.0f, ImGui::GetWindowContentRegionMax().x - bw));
+            // the content region's right edge (window coordinates), read at the start of the line below the header
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            ImGui::SameLine(std::max(0.0f, right - bw));
             ImGui::PushID(s.name);
             ImGui::BeginDisabled(!changed);
             if (ImGui::SmallButton(label)) reset_section(page, s.name);
