@@ -34,8 +34,88 @@ MODELS_PER_BATCH = max(1, min(8, int(os.environ.get('WWHD_SETUP_MODEL_SWEEP_BATC
 STARTUP_SECONDS = 300     # until an attempt's first progress line (the game starting up)
 MAX_PROCESSES = 4          # game processes of the models step at once on a desktop (user decision 2026-10-23)
 MAX_NOT_STARTED = 3        # attempts in a row whose sweep never began (no progress line): started again, then failed
+# the game's line when it hands over to the selected code-mod build (code_mods.cpp startup); a sweep never sees it,
+# as setup's games keep their build (WWHD_KEEP_BUILD), unless that game is older
+SWITCH_LINE = '[code mods] starting the selected build '
 STALL_SECONDS = 60         # no new line in progress.txt for this long: the attempt counts as a crash (a model, room or
                            # actor takes well under a second; a stuck game writes nothing more)
+
+
+class ProcessTree(subprocess.Popen):
+    """subprocess.Popen whose own processes end with it (end_tree()): a game that started another build and exited
+    left that build running, hidden, with setup's folders open (#1101). POSIX: the child leads a session of its own,
+    whose process group end_tree() ends; Windows: the child is in a job object that ends every process in it when it
+    is closed (end_tree(), or setup itself ending)."""
+
+    def __init__(self, args, **kwargs):
+        if os.name != 'nt':
+            kwargs.setdefault('start_new_session', True)
+        super().__init__(args, **kwargs)
+        self._job = None
+        if os.name == 'nt':
+            try:
+                self._job = _windows_job(int(self._handle))
+            except (OSError, AttributeError, ValueError):
+                self._job = None  # (no job: only the child itself is ended, as before)
+
+    def end_tree(self):
+        """Ends the child (when it still runs) and every process it started."""
+        if self.poll() is None:
+            self.terminate()
+            try:
+                self.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.kill()
+                self.wait()
+        if os.name == 'nt':
+            if self._job:
+                import ctypes
+                kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+                kernel.TerminateJobObject(ctypes.c_void_p(self._job), 1)
+                kernel.CloseHandle(ctypes.c_void_p(self._job))
+                self._job = None
+        else:
+            import signal
+            try:
+                os.killpg(self.pid, signal.SIGKILL)  # what remains of its group (nothing, normally)
+            except OSError:
+                pass
+
+
+def _windows_job(process):
+    """A job object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) holding the process (a handle) -> its handle; raises OSError."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+    class Basic(ctypes.Structure):
+        _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64), ('PerJobUserTimeLimit', ctypes.c_int64),
+                    ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+                    ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+                    ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD),
+                    ('SchedulingClass', wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [('BasicLimitInformation', Basic), ('IoInfo', ctypes.c_uint64 * 6),
+                    ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
+                    ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    info = Extended()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    # 9: JobObjectExtendedLimitInformation
+    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)) or \
+            not kernel.AssignProcessToJobObject(job, process):
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel.CloseHandle(job)
+        raise error
+    return job
 
 
 def _pack_entries(path):
@@ -159,6 +239,7 @@ def environment(base, game, cache_env, renderer, state, archives, scratch, stage
     env.update(cache_env)
     env.update(WWHD_RENDERER_RUNTIME=renderer, WWHD_NO_AUDIO='1', WWHD_HIDDEN='1', WWHD_HIDDEN_WINDOWS='1',
                WWHD_NO_HOST_INPUT='1', WWHD_NO_GAMEPAD='1', WWHD_LAST_SESSION='0',
+               WWHD_KEEP_BUILD='1',  # this executable sweeps, never the selected code-mod build (#1101)
                WWHD_SETTINGS=str(scratch / 'settings.ini'), WWHD_DISPLAY_SETTINGS=str(scratch / 'display.plist'),
                WWHD_CONTROLS=str(scratch / 'controls.json'), WWHD_STATE_DIR=str(scratch / 'states'),
                WWHD_DSWEEP='title,%d,2' % MODELS_PER_BATCH, WWHD_DSWEEP_ARCHIVES=str(archives),
@@ -193,7 +274,7 @@ def environment(base, game, cache_env, renderer, state, archives, scratch, stage
 
 
 def run(executable, game, cache_root, renderer, identity, cache_env, line=lambda text: None,
-        cancel=lambda: False, log=lambda text: None, popen=subprocess.Popen, clock=time.monotonic,
+        cancel=lambda: False, log=lambda text: None, popen=ProcessTree, clock=time.monotonic,
         sleep=time.sleep, attempts=MAX_ATTEMPTS, stall=STALL_SECONDS, processes=1):
     """Sweeps (or resumes) for one renderer, in that many game processes at once (processes()). line(text) gets the game's output (its 'WWHD-PROGRESS done total
     archive' lines carry the progress). Returns 'done' or 'failed'; raises InterruptedError when cancel()."""
@@ -272,6 +353,7 @@ def _attempts(executable, game, state, renderer, cache_env, archives, stages, vi
             child = popen([str(executable), '--game', str(game), '--save', str(scratch / 'save')], env=env,
                           stdout=output, stderr=subprocess.STDOUT, cwd=str(scratch))
             pending = b''
+            switched = []  # the game handed over to another build (SWITCH_LINE)
             last_change, last_size, started = clock(), -1, False
             try:
                 last_size = progress_file.stat().st_size  # lines of earlier attempts are not this one's start
@@ -286,6 +368,8 @@ def _attempts(executable, game, state, renderer, cache_env, archives, stages, vi
                 for part in parts:
                     text = part.decode(errors='replace').rstrip('\r')
                     if text:
+                        if text.startswith(SWITCH_LINE):
+                            switched.append(text[len(SWITCH_LINE):])
                         line(text)
             stalled = False
             try:
@@ -315,6 +399,9 @@ def _attempts(executable, game, state, renderer, cache_env, archives, stages, vi
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait()
+                end_tree = getattr(child, 'end_tree', None)
+                if end_tree:
+                    end_tree()  # and whatever it started (#1101)
         done_lines = _lines(progress_file)
         if 'sweep-done' in done_lines:
             return 'done'
@@ -322,6 +409,11 @@ def _attempts(executable, game, state, renderer, cache_env, archives, stages, vi
             began = progress_file.stat().st_size != size_before
         except OSError:
             began = False
+        if not began and switched:
+            # (#1101) it would do so on every attempt: say why instead of starting it again
+            log('Model preparation attempt %d stopped: the game started another build (%s) instead of preparing '
+                'models; giving up' % (attempt, switched[-1]))
+            return 'failed'
         if not began:
             # the sweep never began (#690: the title went to the file select before it, and the game ended the
             # attempt or stalled there): nothing of this attempt to skip; start it again, a few times
