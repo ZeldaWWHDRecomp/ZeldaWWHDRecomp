@@ -218,7 +218,7 @@ inline constexpr Option kOptions[] = {
     {.id = "game.no_text_pauses", .key = "mod.no-text-pauses.enabled", .store = Store::ModSettings, .env = "WWHD_MOD_NO_TEXT_PAUSES", .page = Page::Game, .section = "Gameplay features", .label = "No pauses in texts", .synonyms = "dialogue", .old_tab = "mods", .old_heading = "Built-in", .def = "0"},
     {.id = "game.fix_game_bugs", .key = "mod.fix-game-bugs.enabled", .store = Store::ModSettings, .env = "WWHD_MOD_FIX_GAME_BUGS", .page = Page::Game, .section = "Gameplay features", .label = "Fix original game bugs", .old_tab = "mods", .old_heading = "Built-in", .def = "1"},
     {.id = "game.camera_directed_items", .key = "mod.camera-directed-items.enabled", .store = Store::ModSettings, .env = "WWHD_MOD_CAMERA_DIRECTED_ITEMS", .page = Page::Game, .section = "Gameplay features", .label = "Camera-directed items (prototype)", .flags = kAdvanced, .old_tab = "mods", .old_heading = "Built-in", .def = "0"},
-    {.id = "game.story_system", .key = "mod.story-system.enabled", .store = Store::ModSettings, .env = "WWHD_STORY_SYSTEM", .page = Page::Game, .section = "Gameplay features", .label = "Story system", .flags = kRestart, .old_tab = "mods", .old_heading = "Built-in", .def = "0"},
+    {.id = "game.story_system", .key = "mod.story-system.enabled", .store = Store::ModSettings, .env = "WWHD_STORY_SYSTEM", .page = Page::Game, .section = "Gameplay features", .label = "Story system", .flags = kRestart, .old_tab = "mods", .old_heading = "Built-in", .def = "1"},
     // ---- HUD (today: Display > Screen (HUD); mods/hud_fade.cpp)
     {.id = "game.hud_minimal", .store = Store::Session, .env = "WWHD_HUD_FADE", .page = Page::Game, .section = "HUD", .label = "Minimal HUD", .synonyms = "clean hide interface", .old_tab = "display", .old_heading = "Screen (HUD)", .help = "Turns on all the fades below at once (hearts, rupees, magic and buttons), for a clean picture and " "against burn-in on OLED screens. The Show HUD shortcut (Settings > Shortcuts) brings everything back " "for a few seconds."},  // the four fades below at once (no key of its own)
     {.id = "game.hud_hearts", .key = "hudFadeHearts", .env = "WWHD_HUD_FADE", .page = Page::Game, .section = "HUD", .label = "Hearts only in combat", .old_tab = "display", .old_heading = "Screen (HUD)", .def = "0", .help = "The hearts fade out unless the sword is drawn, an enemy is locked on, Link was hit or healed in the " "last 5 seconds, or his life is low."},
@@ -510,13 +510,13 @@ inline constexpr PresetValue kPresetQuality[] = {
     {"picture.cloud_shadows", "1"},       {"picture.ao", "2"},                      {"picture.ao_hires", "1"},
     {"picture.full_light", "1"},          {"picture.aniso", "1"},                   {"picture.sharp_text", "1"}};
 // the game as it was: 30 fps and no built-in gameplay feature (Classic Wind Waker, a speedrun choice, stays as it is)
+// (the Story system stays on: it is what quest and letter mods run on, not a gameplay change)
 inline constexpr PresetValue kPresetOriginal[] = {
     {"performance.frame_rate", "30"}, {"game.lock_on", "0"},       {"game.wall_climb", "0"},     {"game.quick_use", "0"},
     {"game.quick_doors", "0"},        {"game.move_speed", "0"},    {"game.ladder_speed", "0"},   {"game.sidle_speed", "0"},
     {"game.ivy_speed", "0"},          {"game.hang_speed", "0"},    {"game.sail_speed", "0"},     {"game.auto_wind", "0"},
     {"game.jump_anywhere", "0"},      {"game.leaf_rise", "0"},     {"game.fast_forward", "0"},   {"game.fast_scenes", "0"},
-    {"game.instant_text", "0"},       {"game.no_text_pauses", "0"}, {"game.fix_game_bugs", "0"}, {"game.camera_directed_items", "0"},
-    {"game.story_system", "0"}};
+    {"game.instant_text", "0"},       {"game.no_text_pauses", "0"}, {"game.fix_game_bugs", "0"}, {"game.camera_directed_items", "0"}};
 inline constexpr Preset kPresets[] = {
     {"Performance", "30 fps, the resolution drops while the graphics chip is busy, shaders compile in the background",
      kPresetPerformance, sizeof kPresetPerformance / sizeof kPresetPerformance[0]},
