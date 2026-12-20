@@ -710,6 +710,12 @@ add_executable(dynres_test runtime/tools/dynres_test.cpp)
 target_include_directories(dynres_test PRIVATE runtime/src)
 target_compile_options(dynres_test PRIVATE -UNDEBUG)
 add_test(NAME dynres COMMAND dynres_test)
+# Settings 2.0's option registry (runtime/src/overlay/settings_registry.h): consistent, and a row for every label
+# the Settings window draws today
+add_executable(settings_registry_test runtime/tools/settings_registry_test.cpp)
+target_include_directories(settings_registry_test PRIVATE runtime/src)
+target_compile_options(settings_registry_test PRIVATE -UNDEBUG)
+add_test(NAME settings_registry COMMAND settings_registry_test "${CMAKE_SOURCE_DIR}/runtime/src/overlay")
 # cheapib b1's net register writes of a captured call (runtime/src/cheapib/b1_reg_net.h, #720)
 add_executable(b1_reg_net_test runtime/tools/b1_reg_net_test.cpp)
 target_include_directories(b1_reg_net_test PRIVATE runtime/src)
