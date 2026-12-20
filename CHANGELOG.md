@@ -112,6 +112,12 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Setup: "Preparing shaders: models" no longer leaves hidden games running** (#1101). With code mods on, the game
+  setup started for this step switched to the code-mod build and ended, so setup tried three times, gave up, and three
+  hidden copies of the game kept running (each with a lot of memory and CPU) and held the install's files, which could
+  make a later setup fail with "Access is denied". The games setup starts for its shader steps (and the editor's
+  background game) now keep the build they were started as, setup says so plainly should a game still switch, and
+  every process such a game started ends with it.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
