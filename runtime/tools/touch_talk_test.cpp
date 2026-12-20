@@ -4,6 +4,7 @@
 #include "tv_pointer.h"
 #include "mods/touch_talk.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -331,6 +332,79 @@ int main() {
         h.down(0, 0);
         v = h.run(talk(true), 60);
         assert(count_press(v, kBtnA) == 0);
+    }
+    // ---- #1094: a shop that opens with nothing chosen (Beedle's) and takes only some pushes from "none":
+    // a tap on any item gets an item chosen first, then steers there; a tap never presses A until then
+    {
+        // the shop: three items in a row, left to right 0, 1, 2; from "none" only `from_none` chooses
+        // (right: item 0, left: item 2, as the game's select_list_data_tbl), up / down never
+        struct Sim {
+            Driver d;
+            bool was = false;
+            float none_lx;  // the push that chooses from "none" (+1: right -> 0, -1: left -> 2)
+            explicit Sim(float lx) : none_lx(lx) {
+                Shop s;
+                s.open = true;
+                s.seen[0] = s.seen[1] = s.seen[2] = true;
+                s.x[0] = -300, s.x[1] = 0, s.x[2] = 300;
+                s.y[0] = s.y[1] = s.y[2] = -200;  // below the middle: from the middle the push would be "down"
+                d.in.shop = s;
+            }
+            std::vector<Out> run(int n) {
+                std::vector<Out> v;
+                for (int i = 0; i < n; i++) {
+                    const Out o = d.read(shop_choice());
+                    v.push_back(o);
+                    const bool is = o.stick && (o.lx != 0 || o.ly != 0);
+                    if (is && !was) {  // the shop sees a push once, at its start
+                        int& sel = d.in.shop.selected;
+                        if (sel < 0) {
+                            if (o.ly == 0 && o.lx == none_lx) sel = none_lx > 0 ? 0 : 2;
+                        } else if (o.ly == 0) {
+                            sel = std::max(0, std::min(2, sel + (o.lx > 0 ? 1 : -1)));
+                        }
+                    }
+                    was = is;
+                }
+                return v;
+            }
+            std::vector<Out> tap(float x, float y, int n) {
+                d.down(x, y);
+                std::vector<Out> v = run(1);
+                d.up(x, y);
+                std::vector<Out> w = run(n);
+                v.insert(v.end(), w.begin(), w.end());
+                return v;
+            }
+        };
+        for (float none_lx : {1.0f, -1.0f}) {
+            for (int target = 0; target < 3; target++) {
+                Sim sim(none_lx);
+                const float tx = sim.d.in.shop.x[target], ty = sim.d.in.shop.y[target];
+                auto v = sim.tap(tx, ty, 120);
+                assert(sim.d.in.shop.selected == target);
+                assert(count_press(v, kBtnA) == 0);  // reaching it never buys
+                assert(sim.d.m.shop_target() < 0 && !sim.d.m.busy());
+                // pushes are bounded
+                int pushes = 0;
+                for (float lx : {-1.0f, 0.0f, 1.0f})
+                    for (float ly : {-1.0f, 0.0f, 1.0f})
+                        if (lx != 0 || ly != 0) pushes += count_stick(v, lx, ly);
+                assert(pushes <= kShopPushes);
+                // now a tap on it asks to buy it (A)
+                v = sim.tap(tx, ty, 6);
+                assert(count_press(v, kBtnA) == 1);
+            }
+        }
+        // a shop that ignores every push: a tap never presses A, the pushes stop
+        {
+            Sim sim(0);  // (no push chooses from "none")
+            auto v = sim.tap(-300, -200, 200);
+            assert(sim.d.in.shop.selected == -1 && count_press(v, kBtnA) == 0);
+            assert(sim.d.m.shop_target() < 0 && !sim.d.m.busy());
+            v = sim.tap(-300, -200, 200);  // a second tap: still no A
+            assert(count_press(v, kBtnA) == 0);
+        }
     }
     // ---- a shop whose shelf is wider than the picture: one push towards the item out of view
     {
