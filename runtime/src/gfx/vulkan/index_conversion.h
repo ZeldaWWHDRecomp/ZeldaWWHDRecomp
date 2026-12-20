@@ -4,6 +4,9 @@
 #include <cstring>
 #include <stdexcept>
 #include <vector>
+#if defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace gfxvk::vk {
 // Emit the same uint32 stream as the original draw conversion. Native guest
@@ -64,6 +67,99 @@ void convert_index_words(const void* data, uint32_t prim, uint32_t count,
     if constexpr (Restart) if (value == marker) return UINT32_MAX;
     return value;
   };
+#if defined(__ARM_NEON) || defined(__aarch64__)
+  // NEON fast paths for direct index streams (points/lines/triangles/strips/line-loop) and quads.
+  if (prim == 1 || prim == 2 || prim == 3 || prim == 4 || prim == 6 || prim == 0x12) {
+    const size_t n = (prim == 0x12) ? size_t(count) + 1 : size_t(count);
+    out.resize(n);
+    uint32_t* dst = out.data();
+    uint32_t i = 0;
+    if constexpr (sizeof(Word) == 2) {
+      const uint32x4_t vMarker = vdupq_n_u32(marker);
+      const uint32x4_t vMax = vdupq_n_u32(UINT32_MAX);
+      for (; i + 8 <= count; i += 8) {
+        uint8x16_t raw = vld1q_u8(bytes + size_t(i) * 2);
+        if constexpr (BigEndian) raw = vrev16q_u8(raw);
+        uint16x8_t v = vreinterpretq_u16_u8(raw);
+        uint32x4_t lo = vmovl_u16(vget_low_u16(v));
+        uint32x4_t hi = vmovl_high_u16(v);
+        if constexpr (Restart) {
+          lo = vbslq_u32(vceqq_u32(lo, vMarker), vMax, lo);
+          hi = vbslq_u32(vceqq_u32(hi, vMarker), vMax, hi);
+        }
+        vst1q_u32(dst + i, lo);
+        vst1q_u32(dst + i + 4, hi);
+      }
+    } else if constexpr (sizeof(Word) == 4) {
+      if constexpr (!BigEndian && !Restart) {
+        if (count) std::memcpy(dst, bytes, size_t(count) * 4);
+        i = count;
+      } else {
+        const uint32x4_t vMarker = vdupq_n_u32(marker);
+        const uint32x4_t vMax = vdupq_n_u32(UINT32_MAX);
+        for (; i + 8 <= count; i += 8) {
+          uint8x16_t r0 = vld1q_u8(bytes + size_t(i) * 4);
+          uint8x16_t r1 = vld1q_u8(bytes + size_t(i + 4) * 4);
+          if constexpr (BigEndian) {
+            r0 = vrev32q_u8(r0);
+            r1 = vrev32q_u8(r1);
+          }
+          uint32x4_t v0 = vreinterpretq_u32_u8(r0);
+          uint32x4_t v1 = vreinterpretq_u32_u8(r1);
+          if constexpr (Restart) {
+            v0 = vbslq_u32(vceqq_u32(v0, vMarker), vMax, v0);
+            v1 = vbslq_u32(vceqq_u32(v1, vMarker), vMax, v1);
+          }
+          vst1q_u32(dst + i, v0);
+          vst1q_u32(dst + i + 4, v1);
+        }
+      }
+    }
+    for (; i < count; ++i) dst[i] = read(i);
+    if (prim == 0x12) dst[count] = read(0);
+    return;
+  }
+  if (prim == 0x13 && count >= 4) {
+    const size_t n = size_t(count / 4) * 6;
+    out.resize(n);
+    uint32_t* dst = out.data();
+    size_t o = 0;
+    uint32_t i = 0;
+    const uint32x4_t vMarker = vdupq_n_u32(marker);
+    const uint32x4_t vMax = vdupq_n_u32(UINT32_MAX);
+    auto emit_quad = [&](uint32x4_t q) {
+      if constexpr (Restart) q = vbslq_u32(vceqq_u32(q, vMarker), vMax, q);
+      const uint32_t a = vgetq_lane_u32(q, 0);
+      const uint32_t b = vgetq_lane_u32(q, 1);
+      const uint32_t c = vgetq_lane_u32(q, 2);
+      const uint32_t d = vgetq_lane_u32(q, 3);
+      dst[o + 0] = a; dst[o + 1] = b; dst[o + 2] = c;
+      dst[o + 3] = a; dst[o + 4] = c; dst[o + 5] = d;
+      o += 6;
+    };
+    if constexpr (sizeof(Word) == 2) {
+      for (; i + 8 <= count; i += 8) {
+        uint8x16_t raw = vld1q_u8(bytes + size_t(i) * 2);
+        if constexpr (BigEndian) raw = vrev16q_u8(raw);
+        uint16x8_t v = vreinterpretq_u16_u8(raw);
+        emit_quad(vmovl_u16(vget_low_u16(v)));
+        emit_quad(vmovl_high_u16(v));
+      }
+    } else if constexpr (sizeof(Word) == 4) {
+      for (; i + 4 <= count; i += 4) {
+        uint8x16_t raw = vld1q_u8(bytes + size_t(i) * 4);
+        if constexpr (BigEndian) raw = vrev32q_u8(raw);
+        emit_quad(vreinterpretq_u32_u8(raw));
+      }
+    }
+    for (; i + 3 < count; i += 4) {
+      auto a = read(i), b = read(i + 1), c = read(i + 2), d = read(i + 3);
+      dst[o++] = a; dst[o++] = b; dst[o++] = c;
+      dst[o++] = a; dst[o++] = c; dst[o++] = d;
+    }
+    return;
+  }
+#endif
   expand_indices(prim, count, true, read, out);
 }
 inline void convert_indices(const void* data, uint32_t prim, uint32_t count,

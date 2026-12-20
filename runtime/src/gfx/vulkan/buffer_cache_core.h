@@ -192,8 +192,18 @@ class Cache {
   Status lookup(const Key& key, uint32_t size, Entry*& e) {
     ++stats.lookups;
     const uint32_t epoch = epoch_.load(std::memory_order_acquire);
-    auto [it, inserted] = map_.try_emplace(key);
-    e = &it->second;
+    const size_t l1Idx = KeyHash{}(key) & kL1Mask;
+    L1Slot& l1 = l1_[l1Idx];
+    bool inserted = false;
+    if (l1.entry && l1.key == key) {
+      e = l1.entry;
+    } else {
+      auto [it, ins] = map_.try_emplace(key);
+      inserted = ins;
+      e = &it->second;
+      l1.key = key;
+      l1.entry = e;
+    }
     Entry& x = *e;
     x.lastUse = frame_;
     if (inserted) {
@@ -287,14 +297,17 @@ class Cache {
     if (!over && frame_ - lastSweep_ < 64) return;
     lastSweep_ = frame_;
     pressure_ = false;
+    bool erased = false;
     for (auto it = map_.begin(); it != map_.end();) {
       Entry& x = it->second;
       if (x.lastUse + kIdleFrames < frame_ && frame_ >= x.dynamicUntil) {
         if (x.region.valid()) ++stats.evictions;
         drop_region(x);
         it = map_.erase(it);
+        erased = true;
       } else ++it;
     }
+    if (erased) clear_l1();
     const uint64_t target = budgetBytes / 4 * 3;
     if (resident_ <= target && !over) return;
     std::vector<std::pair<uint64_t, Entry*>> lru;
@@ -311,6 +324,7 @@ class Cache {
   void clear() {
     for (auto& [k, x] : map_) drop_region(x);
     map_.clear();
+    clear_l1();
   }
 
   uint64_t resident_bytes() const { return resident_; }
@@ -350,6 +364,16 @@ class Cache {
     e.memoKey = ~uint64_t{0};
   }
 
+  void clear_l1() {
+    for (auto& slot : l1_) slot.entry = nullptr;
+  }
+  struct L1Slot {
+    Key key{};
+    Entry* entry = nullptr;
+  };
+  static constexpr size_t kL1Size = 512;
+  static constexpr size_t kL1Mask = kL1Size - 1;
+  L1Slot l1_[kL1Size]{};
   Backing& backing_;
   std::unordered_map<Key, Entry, KeyHash> map_;
   std::atomic<uint32_t> epoch_{0};
