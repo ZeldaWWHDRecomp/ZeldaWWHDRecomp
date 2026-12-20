@@ -2225,6 +2225,26 @@ def link_with_sdk_fallback(cmd, env):
                      % (os.path.basename(current or "?"), failed))
 
 
+# lld itself crashed (a signal, not a link error): on the Retroid Pocket 5 (#1115) its threads corrupted a pointer
+# and Android's pointer-tag check stopped it ("Pointer tag for 0x... was truncated"); one more link on one thread
+LLD_CRASH = re.compile(r"linker command failed due to signal|Pointer tag for 0x[0-9a-fA-F]+ was truncated")
+LLD_ONE_THREAD = "-Wl,--threads=1"
+
+
+def link_retrying_crashed_lld(command, args, env):
+    """Links with command(args); when lld crashed, links once more on one thread (slower, same result)."""
+    try:
+        link_with_sdk_fallback(command(args), env)
+        return
+    except SetupError as e:
+        text = str(e)
+        if not LLD_CRASH.search(text) or "lld" not in text or LLD_ONE_THREAD in args:
+            raise
+    say("  The linker crashed; linking again on one thread (this takes longer).")
+    LOG.write("linker crashed; linking again with %s" % LLD_ONE_THREAD)
+    link_with_sdk_fallback(command(list(args) + [LLD_ONE_THREAD]), env)
+
+
 LINK_FD_RESERVE = 128  # files the linker opens beyond its command line (zig: libc, libc++, crt objects) and stdio
 
 
@@ -2289,15 +2309,15 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=())
         args, packs = pack_link_objects(tc, args, work)
         say("  The open-file limit (%d) is below the link's %d files: linking the objects from %d archive%s."
             % (limit, n, len(packs), "" if len(packs) == 1 else "s"))
-    if tc.rsp:
+    def command(link_args):
+        if not tc.rsp:
+            return tc.cxx + link_args
         rsp = os.path.join(work, "link.rsp")
         with open(rsp, "w", encoding="utf-8") as f:
-            f.write("\n".join('"%s"' % a.replace('"', '\\"') for a in args))
-        cmd = tc.cxx + ["@" + fwd(rsp)]
-    else:
-        cmd = tc.cxx + args
+            f.write("\n".join('"%s"' % a.replace('"', '\\"') for a in link_args))
+        return tc.cxx + ["@" + fwd(rsp)]
     try:
-        link_with_sdk_fallback(cmd, tc.env)
+        link_retrying_crashed_lld(command, args, tc.env)
     except SetupError as e:
         if OPEN_FILES_ERROR.search(str(e)):
             raise SetupError(str(e) + OPEN_FILES_HINT % (open_file_limit() or "unknown"))

@@ -125,6 +125,9 @@ what is on `devel` and not released yet (also in the
   RG DDS gets about a fifth more room each way than on Small). The new **Settings › Display › UI size › Extra small**
   sets 5.5 mm yourself. The Retroid Pocket Mini and, a little, the Retroid Pocket 5 also get smaller Settings on
   Automatic; phones, tablets and 6" or larger handhelds keep their size.
+- **Setup: a linker crash is retried on one thread** (#1115). On a Retroid Pocket 5, setup failed at its last step,
+  linking the game, every time: the linker crashed and Android's pointer-tag check stopped it ("Pointer tag ... was
+  truncated"). When the linker crashes like this, setup now links once more on a single thread, which takes longer.
 - **Setup: "Preparing shaders: models" no longer leaves hidden games running** (#1101). With code mods on, the game
   setup started for this step switched to the code-mod build and ended, so setup tried three times, gave up, and three
   hidden copies of the game kept running (each with a lot of memory and CPU) and held the install's files, which could
