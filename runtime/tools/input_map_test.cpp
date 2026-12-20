@@ -1570,7 +1570,8 @@ static void test_shortcuts() {
     }
 }
 
-// Settings sizes by screen (mobile_ui.h): phones a compact layout, tablets and handhelds as before, desktop as before
+// Settings sizes by screen (mobile_ui.h): phones a compact layout, tablets and handhelds as before unless they lack
+// room (#1099), desktop as before
 static void test_screen_layouts() {
     struct Screen { const char* name; float w, h, dpi; bool phone; };
     const Screen screens[] = {
@@ -1584,6 +1585,7 @@ static void test_screen_layouts() {
         {"AYN Thor / Odin 2 6\" 16:9", 1920, 1080, 367, false},
         {"Odin 2 Portal 7\" 16:9", 1920, 1080, 315, false},
         {"Retroid Pocket Mini 3.9\" 4:3-ish", 1240, 1080, 420, false},
+        {"Anbernic RG DDS 1200x720 (#1099)", 1200, 720, 320.8f, false},
         {"tablet 11\" 16:10", 2560, 1600, 274, false},
         {"foldable inner 7.6\"", 2208, 1768, 373, false},
         {"a long tablet 10\" 21:9 (too large for a phone)", 2560, 1080, 278, false},
@@ -1607,12 +1609,21 @@ static void test_screen_layouts() {
                 last = l.scale;
             }
         } else {
-            // tablets and handhelds: today's size and padding, 8 mm controls, for every UI size
-            for (int p = 0; p < 4; ++p) {
+            // tablets and handhelds: today's padding; a chosen UI size is the same whatever the screen
+            for (int p = 1; p < mobile_ui::kPresetCount; ++p) {
                 const mobile_ui::Layout l = mobile_ui::layout(s.dpi, s.dpi / 160, p, s.w, s.h);
                 CHECK(!l.phone && l.pad_y == 16 && l.scale == mobile_ui::scale(s.dpi, s.dpi / 160, p));
             }
-            CHECK(std::fabs(a.control_mm(s.dpi) - 8.0f) < 0.01f);
+            // Automatic: 8 mm where that leaves 800 x 450 layout pixels; smaller where it doesn't (#1099), until
+            // they fit or the controls are 5.5 mm (Extra small)
+            const float lo = std::min(s.w, s.h), hi = std::max(s.w, s.h);
+            CHECK(!a.phone && a.pad_y == 16);
+            if (hi / classic >= mobile_ui::kRoomLong && lo / classic >= mobile_ui::kRoomShort)
+                CHECK(std::fabs(a.control_mm(s.dpi) - 8.0f) < 0.01f);
+            else
+                CHECK(a.scale < classic && a.control_mm(s.dpi) >= mobile_ui::kExtraSmallMm - 0.01f &&
+                      (std::fabs(a.control_mm(s.dpi) - mobile_ui::kExtraSmallMm) < 0.01f ||
+                       (hi / a.scale >= mobile_ui::kRoomLong - 0.5f && lo / a.scale >= mobile_ui::kRoomShort - 0.5f)));
         }
         std::printf("  %-48s %s: scale %.2f (was %.2f), control %.1f mm, text %.1f mm, %4.0fx%-4.0f layout px\n", s.name,
                     a.phone ? "phone   " : "handheld", a.scale, classic, a.control_mm(s.dpi), a.text_mm(s.dpi), s.w / a.scale, s.h / a.scale);

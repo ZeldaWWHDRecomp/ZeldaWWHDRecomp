@@ -304,6 +304,33 @@ void quit_dialog() {
 }
 }  // namespace
 
+// UI size (#1099): Automatic leaves room for the Settings page, down to Extra small's 5.5 mm; the other
+// screens keep their size; Extra small is 5.5 mm; the menu lists Extra small first and saves it as 4
+void ui_sizes() {
+    using namespace mobile_ui;
+    const auto lay = [](float w, float h, float dpi, int preset) { return layout(dpi, dpi / 160, preset, w, h); };
+    const auto close_to = [](float a, float b) { return std::fabs(a - b) < 0.05f; };
+    // RG DDS: 1200x720 at 320.8 DPI. Automatic was 8 mm (582 x 349 layout pixels); now 800 x 480
+    Layout dds = lay(1200, 720, 320.8f, kAutomatic);
+    assert(close_to(1200 / dds.scale, 800) && 720 / dds.scale >= kRoomShort && dds.control_mm(320.8f) >= kExtraSmallMm - 0.01f);
+    assert(close_to(lay(720, 1200, 320.8f, kAutomatic).scale, dds.scale));  // either way round
+    assert(close_to(lay(1200, 720, 320.8f, kExtraSmall).control_mm(320.8f), kExtraSmallMm));
+    assert(close_to(lay(1200, 720, 320.8f, kSmall).control_mm(320.8f), 7.0f));  // a chosen size decides
+    // never below 5.5 mm: a tiny high-DPI screen stops there
+    assert(close_to(lay(640, 360, 400, kAutomatic).control_mm(400), kExtraSmallMm));
+    // unchanged: a 6" 1080p handheld, phones either way round, a tablet
+    assert(close_to(lay(1920, 1080, 367, kAutomatic).control_mm(367), 8.0f));
+    assert(close_to(lay(2400, 1080, 400, kAutomatic).control_mm(400), kPhoneAutomaticMm));
+    assert(close_to(lay(1080, 2400, 400, kAutomatic).control_mm(400), kPhoneAutomaticMm));
+    assert(close_to(lay(2340, 1080, 416, kAutomatic).control_mm(416), kPhoneAutomaticMm));
+    assert(close_to(lay(2560, 1600, 274, kAutomatic).control_mm(274), 8.0f));
+    // the menu: Automatic, Extra small, Small, Medium, Large; saved values stay 0..3 for the old four
+    assert(kMenuOrder[menu_index(kExtraSmall)] == kExtraSmall && menu_index(kExtraSmall) == 1 && kExtraSmall == 4);
+    for (int p = 0; p < kPresetCount; ++p) assert(kMenuOrder[menu_index(p)] == p);
+    std::printf("ui sizes: RG DDS Automatic %.0fx%.0f layout pixels, control %.1f mm\n", 1200 / dds.scale, 720 / dds.scale,
+                dds.control_mm(320.8f));
+}
+
 int main(int argc, char** argv) {
     const char* dir = argc > 1 ? argv[1] : nullptr;
     // phones at a phone's density (2400x1080 and 2340x1080 at about 400 DPI: OnePlus 8 Pro, Galaxy S25),
@@ -313,10 +340,12 @@ int main(int argc, char** argv) {
         {"phone-1080x2400", 1080, 2400, 400},
         {"phone-2340x1080-s25", 2340, 1080, 416},
         {"handheld-1920x1080-6in", 1920, 1080, 367},
+        {"handheld-1200x720-rgdds", 1200, 720, 320.8f},
         {"tablet-2560x1600-11in", 2560, 1600, 274},
         {"desktop-1280x752-retina", 2560, 1504, 0},
     };
     for (const Case& c : cases) gyro_case(c, dir);
+    ui_sizes();
     list_in_dialog();
     quit_dialog();
     std::printf("settings_popup_ui: passed\n");
