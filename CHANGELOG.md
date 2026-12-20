@@ -8,6 +8,13 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
+  volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
+  engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
+  islands', dungeons' and battles' music and the cutscene and boss streams; Voices are Link's, the characters' and the
+  creatures' voices; Ambience is the sea, wind, rain, rivers, waterfalls and lava; Sound effects are everything else.
+  A sound that is already playing keeps its volume; loops and music change right away. Each is remembered; Master volume still applies
+  on top. `WWHD_AUDIO_MIX_TRACE=1` logs which kind each sound is the first time it plays.
 - **Anti-aliasing: Original, and Off is really off** (#1056). The game has an FXAA pass of its own, and it ran whatever
   **Graphics › Anti-aliasing** said: Off still showed it, and the port's FXAA, SMAA and Temporal ran on top of it. The
   setting now has a fifth choice, **Original**: only the game's own FXAA, as on the Wii U, and the default. **Off** is no
