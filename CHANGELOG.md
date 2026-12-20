@@ -134,6 +134,11 @@ what is on `devel` and not released yet (also in the
   ("retrogame_joypad", USB 484B:1101) only the buttons worked with the controller layout SDL makes for it. The game
   now gives SDL that controller's full layout itself before using it, the same one that worked as a
   `SDL_GAMECONTROLLERCONFIG` line in env.txt, so that line is no longer needed.
+- **Beedle's shop: every item can be chosen by touch** (#1094). With touch controls (Flexible layout) a tap on the
+  leftmost item in Beedle's shop did nothing. His shop opens with no item chosen, and from there it ignored the push
+  the touch controls made towards that item, so they gave up. A tap now first gets the shop to choose an item (as
+  the game's own item list does from "nothing chosen": right picks the first item, left the last) and then moves to
+  the tapped one. A tap still never buys before the item is chosen.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
