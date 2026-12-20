@@ -121,6 +121,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Mods: switching mod profiles no longer turns the story system off.** A profile that never saved the story
+  system's switch (the Default profile before any mod was switched, or a profile from before the story system) got it
+  turned off on a switch to it, and with it letters, quests and every mod built on them. Its default is on, as at start.
 - **Frame interpolation: no crash when 40 fps or more comes back on** (#1112). When interpolation paused (a phone's
   heat or frame-rate guard, or a switch to 30 fps in Settings) and came back on later, the game could crash at once,
   for example while sailing. Interpolation remembered animations it had drawn between two game frames and set them
