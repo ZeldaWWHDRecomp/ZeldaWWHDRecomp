@@ -122,8 +122,8 @@ what is on `devel` and not released yet (also in the
 - **Android: Settings fit on small high-DPI screens; new UI size Extra small** (#1099). On a small screen with a high
   DPI, such as the Anbernic RG DDS (1200x720), Settings drew so large that a page didn't fit, even on **Small**.
   **Automatic** now also makes sure the page has room and draws smaller when it doesn't, down to 5.5 mm per control (the
-  RG DDS gets about a fifth more room each way than on Small). The new **Settings › Display › UI size › Extra small** sets 5.5 mm
-  yourself. Phones, tablets and 6" handhelds keep their size.
+  RG DDS gets about a fifth more room each way than on Small). The new **Settings › Display › UI size › Extra small**
+  sets 5.5 mm yourself. Phones, tablets and 6" handhelds keep their size.
 - **Setup: "Preparing shaders: models" no longer leaves hidden games running** (#1101). With code mods on, the game
   setup started for this step switched to the code-mod build and ended, so setup tried three times, gave up, and three
   hidden copies of the game kept running (each with a lot of memory and CPU) and held the install's files, which could
