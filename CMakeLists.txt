@@ -1143,6 +1143,11 @@ add_executable(buffer_cache_test runtime/tools/buffer_cache_test.cpp runtime/src
 target_include_directories(buffer_cache_test PRIVATE runtime/src)
 target_compile_options(buffer_cache_test PRIVATE -UNDEBUG)
 target_link_libraries(buffer_cache_test PRIVATE Threads::Threads)
+# Vulkan index conversion: ARM64 NEON paths match scalar across all primitives, types, restarts and alignments
+add_executable(index_conversion_test runtime/tools/index_conversion_test.cpp)
+target_include_directories(index_conversion_test PRIVATE runtime/src)
+target_compile_options(index_conversion_test PRIVATE -UNDEBUG)
+add_test(NAME vulkan_index_conversion COMMAND index_conversion_test)
 # Vulkan snapshot reuse caches never read mapped upload memory (runtime/src/gfx/vulkan/uniform_snapshot.h,
 # vertex_snapshot_history.h)
 add_executable(interval_index_test runtime/tools/interval_index_test.cpp)
