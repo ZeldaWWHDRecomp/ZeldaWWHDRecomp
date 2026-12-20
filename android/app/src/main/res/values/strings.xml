@@ -91,6 +91,10 @@
     <string name="touch_layout_fill">Fill</string>
     <string name="touch_layout_grid">Grid</string>
     <string name="touch_layout_presets">Layouts…</string>
+    <string name="touch_layout_bar_hide">Hide bar</string>
+    <string name="touch_layout_bar_show">Show the editor bar</string>
+    <string name="touch_layout_bar_top">Bar to top</string>
+    <string name="touch_layout_bar_bottom">Bar to bottom</string>
     <string name="touch_layout_classic">Classic layout</string>
     <string name="touch_layout_flexible">Flexible layout: the sticks appear under your thumbs, so only their size and look count here.</string>
     <string name="touch_layout_flexible_title">Flexible layout</string>
