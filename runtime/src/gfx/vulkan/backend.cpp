@@ -1,3 +1,8 @@
+// first, before any header can include vulkan.h: VK_KHR_portability_subset (MoltenVK) is in vulkan_beta.h, which
+// vulkan.h only pulls in when this is defined at its first inclusion (the Windows build broke with Vulkan headers 1.4.370)
+#ifndef VK_ENABLE_BETA_EXTENSIONS
+#define VK_ENABLE_BETA_EXTENSIONS
+#endif
 #include "../gamepad_backdrop.h"
 #include "latency_test.h"
 #include "gamepad_backdrop.h"
@@ -14,9 +19,6 @@ extern "C" int __llvm_profile_write_file(void);
 #include "../../audio_out.h"
 #include "../../mods/save_folder_writes.h"
 #include "../../interp_pacing.h"
-#ifndef VK_ENABLE_BETA_EXTENSIONS
-#define VK_ENABLE_BETA_EXTENSIONS
-#endif
 #ifndef __ANDROID__
 #define WWHD_CREATE_WINDOW_SURFACE SDL_Vulkan_CreateSurface
 #else
