@@ -125,6 +125,11 @@ what is on `devel` and not released yet (also in the
   make a later setup fail with "Access is denied". The games setup starts for its shader steps (and the editor's
   background game) now keep the build they were started as, setup says so plainly should a game still switch, and
   every process such a game started ends with it.
+- **Android: controller sticks and D-pad work again after closing the keyboard without Enter** (#1096). When the
+  on-screen keyboard (for example at **Change Name**) was closed with the back button or by swiping it away, the
+  buttons still worked but the sticks and the D-pad did nothing. The hidden text field the keyboard types into kept
+  the input focus, and stick and D-pad movement goes only to the focused view. The game view now takes the focus back
+  as soon as the keyboard closes; the overlay's text fields use the same path.
 - **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
   Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
   (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
