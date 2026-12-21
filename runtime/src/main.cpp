@@ -892,13 +892,15 @@ int main(int argc, char** argv) {
     // a change made there is applied now, and the folder is checked before the game reads its save.
     if (!save_override && !warm_shaders) {
         const auto chosen = save_folder::startup(config::save_dir, save_paths.preferences, ask_player,
-                                                 [](const std::string& line) { LOG("%s", line.c_str()); }, save_policy, seed_namespace);
+                                                 [](const std::string& line) { LOG("%s", line.c_str()); }, save_policy, seed_namespace,
+                                                 [] { return std::filesystem::path(ss::states_dir()); });
         if (chosen.quit) {
             log_flush();
             fflush(stderr);
             _Exit(0);
         }
         config::save_dir = chosen.save_dir.string();
+        ss::set_cloud_states(chosen.states_dir.string(), chosen.state_sync);
     }
 #endif
     std::filesystem::path backup_dir = save_folder::safe_writes() ? save_folder::state().backups : std::filesystem::path();

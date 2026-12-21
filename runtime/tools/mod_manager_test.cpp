@@ -187,6 +187,7 @@ int main() {
     for(const auto& option:traversal_options()) env(option.startup_env,nullptr);
     env("WWHD_MOD_LOCK_ON_RANGE",nullptr);env("WWHD_MOD_LOCK_ON_CYCLING",nullptr);
     assert(find("target-letterbox") && find("target-letterbox")->default_enabled);
+    assert(find("story-system") && find("story-system")->default_enabled && find("story-system")->restart_required);  // on, as it starts
     assert(mods::letterbox_while_targeting());
     preferences["mod.target-letterbox.enabled"] = "0";
     load_saved(); assert(!mods::letterbox_while_targeting());

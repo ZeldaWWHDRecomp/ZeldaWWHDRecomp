@@ -649,6 +649,7 @@ void r_game_last_session();
 void r_game_auto_save();
 void r_game_at_start();
 void r_game_save_folder();
+void r_game_state_sync();
 void r_system_screenshot_gamepad();
 void r_system_screenshot_folder();
 void r_game_crash_recovery();
@@ -761,6 +762,9 @@ void r_system_copy_save_report() {
         note("%s", paths.c_str());
     }
     note("States folder: %s", ss::states_dir().c_str());
+    if (const std::string synced = ss::synced_states_dir(); !synced.empty())
+        note("Synced save states: %s (%s)", synced.c_str(),
+             ss::state_sync_mode() == 1 ? "manual slots 1-5" : "manual slots, Last session and auto saves");
 }
 void r_system_full_states() {
     if (ext::features().full_states) {
@@ -801,6 +805,7 @@ void tab_saves() {
 #ifndef __ANDROID__
     heading("Save folder");
     r_game_save_folder();
+    r_game_state_sync();
 #endif
     if (ext::features().screenshots) {
         heading("Screenshots");
@@ -828,6 +833,33 @@ void r_game_save_folder() {
     if (ImGui::Button("Back to default")) save_folder::choose("");
     ImGui::EndDisabled();
     help(s2::help_of("game.save_folder"));
+#endif
+}
+
+// Settings > Saves > Save folder: portable save states synced into <save folder>/states (from the next start).
+void r_game_state_sync() {
+#ifndef __ANDROID__
+    const save_folder::View v = save_folder::view();
+    const bool canSyncStates = !v.chosen.empty();
+    ImGui::BeginDisabled(!canSyncStates);
+    int stateSync = v.state_sync;
+    if (combo("Save states sync", &stateSync, "No sync\0Manual save slots only\0Manual and autosaved states\0"))
+        save_folder::set_state_sync(stateSync);
+    ImGui::EndDisabled();
+    help(s2::help_of("game.state_sync"));
+    if (v.state_sync > 0 && canSyncStates && (v.pending || ss::state_sync_mode() != v.state_sync)) {
+        std::string states_path = v.chosen;
+        while (!states_path.empty() && (states_path.back() == '/' || states_path.back() == '\\')) states_path.pop_back();
+        states_path += "/states";
+        note("From the next start: save states sync is %s in %s. Close the game and open it again to apply it and "
+             "copy your local save states there (local copies stay; a folder that already has save states is left alone; "
+             "switching to manual and autosaved states also copies the newly synced kinds).",
+             v.state_sync == 1 ? "manual save slots only" : "manual and autosaved states", states_path.c_str());
+    } else if (v.state_sync == 0 && ss::state_sync_mode() != 0) {
+        note("From the next start: save states sync is off. Close the game and open it again to apply it; synced save "
+             "states are copied back to your local states folder when they are newer (the copies they replace stay in "
+             "state-backups).");
+    }
 #endif
 }
 
@@ -4521,7 +4553,7 @@ const RowDrawer kRowDrawers[] = {
     {"game.hud_aspect", r_game_hud_aspect}, {"game.target_letterbox", r_game_target_letterbox},
     {"game.link_name", r_game_link_name}, {"game.save_states", r_game_save_states}, {"game.last_session", r_game_last_session},
     {"game.auto_save", r_game_auto_save}, {"game.at_start", r_game_at_start}, {"game.crash_recovery", r_game_crash_recovery},
-    {"game.save_folder", r_game_save_folder}, {"game.progress", r_game_progress}, {"game.achievements", r_game_achievements},
+    {"game.save_folder", r_game_save_folder}, {"game.state_sync", r_game_state_sync}, {"game.progress", r_game_progress}, {"game.achievements", r_game_achievements},
     {"controls.bindings", r_controls_bindings}, {"controls.pro_controller", r_controls_pro_controller},
     {"controls.face_buttons", r_controls_face_buttons}, {"controls.deadzone", r_controls_deadzone},
     {"controls.remote_pad", r_controls_remote_pad}, {"controls.settings_pause_page", r_controls_settings_pause_page},

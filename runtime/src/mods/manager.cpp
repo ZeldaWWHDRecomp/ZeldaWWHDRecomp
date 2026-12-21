@@ -87,7 +87,7 @@ const Entry catalogue[] = {
     {"story-system", "Story system", "Story",
      "Letters, quests, the story notebook and mod charts. It comes with the Story Notebook package, which the "
      "mod manager downloads from the mod catalogue and keeps installed while this is on.",
-     "WWHD_STORY_SYSTEM", story_system, set_story_system, true},
+     "WWHD_STORY_SYSTEM", story_system, set_story_system, true, true},  // on by default, as g_story_system starts
     {"game-progress", "Game progress", "Game",
      "How far your save file is: a percent and a checklist of what you have collected and what is still missing, and a "
      "map of where each thing is found. On the item menu's settings page (Game tab); optionally the percent on screen.",
