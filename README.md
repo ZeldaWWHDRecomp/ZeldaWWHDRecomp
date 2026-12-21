@@ -790,21 +790,34 @@ keeps it the same on all your computers. Choose the same folder on each computer
 - The change takes effect at the next start: your save is copied there then (never moved). If that
   folder already has a save, the game shows both dates and asks which one to keep; the other one is
   kept in `save-backups`.
-- Only the save (`user/cking.sav`, the pictographs and the story progress inside it) goes there. Save
-  states, settings and backups stay on the computer. The choice itself is per computer
-  (`save-folder.json` in the config folder), and **Back to default** returns to the usual folder.
+- Your save (`user/cking.sav`, the pictographs and the story progress inside it) goes there.
+  Portable save states can go there too with **Save states sync**: **No sync** (default), **Manual
+  save slots only** (slots 1-5) or **Manual and autosaved states** (also Last session and Auto save
+  1-3). They live under `states/` in the chosen folder; full debug states (`slotN.bin`), crash
+  recovery, screenshots and settings stay on the computer, and each install keeps its own
+  `save-folder.json` choice, so **Back to default** returns to the usual folder. When sync is turned
+  on for a chosen folder that has no save states yet, the local synced states are copied there (the
+  local files stay); a folder that already has save states is left alone. Changing to another chosen
+  folder copies the states from the previous chosen folder's `states/`. Turning sync off (or going
+  back to default) copies the synced states back to the local folder when they are newer, backing up
+  the replaced local files into `state-backups` first.
+- With **Save states sync** on, a cloud conflict copy (`slot1-PC.wwstate`, `slot1 (conflicted
+  copy).wwstate`, `slot1 2.wwstate`) is asked about per slot at the next start, like `cking*.sav`;
+  the other copies and the slot's mod-progress file (`*.wwstate.records`) are kept in the local
+  `state-backups` folder first. Nothing is removed without that backup or without an answer.
 - If the cloud app kept both sides of a conflict (`cking-PCNAME.sav`, `cking (conflicted copy).sav`,
   `cking 2.sav`), the next start backs up the folder and asks which save to play with.
 - While the game runs, a small `wwhd-playing.lock` in the folder names the computer. Another computer
   starting with the same folder warns first. Close the game on one computer before playing on another.
+  The same lock covers the synced save states.
 - If the save can't be read (a cloud file that isn't on this computer yet), the folder is missing
   (the cloud app signed out, a drive unplugged) or a save that was there is gone, the game asks
   first (try again, or quit) instead of starting a new, empty save there.
-- The game writes the save to a temporary file next to it and renames it into place, so the cloud app
-  never uploads half a save. If the cloud app holds the file and the rename keeps failing, the new save
-  stays next to it (`cking.sav.wwhd-part`) and the next start offers it. A write that fails (a full
-  disk) never replaces the save. Nothing is replaced or removed without a backup first, and without
-  your answer nothing is removed at all.
+- The game writes the save (and synced save states) to a temporary file next to it and renames it into
+  place, so the cloud app never uploads half a save. If the cloud app holds the file and the rename
+  keeps failing, the new save stays next to it (`cking.sav.wwhd-part`) and the next start offers it. A
+  write that fails (a full disk) never replaces the save. Nothing is replaced or removed without a
+  backup first, and without your answer nothing is removed at all.
 - A folder inside the current save folder (or the other way round) can't be chosen. Choosing a
   folder that already holds other files (such as the OneDrive folder itself) puts the save in a
   `Wind Waker HD` folder inside it.

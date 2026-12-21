@@ -84,6 +84,21 @@ int main() {
     assert(read(start.save_dir / "user/cking.sav") == "seed");
     assert(read(normal / "user/cking.sav") == "vanilla");
     assert(read(root / "data/save-backups/keep") == "normal backup");
+    // Portable state sync follows the profile's isolated save folder and backup namespace.
+    const fs::path profile_states = root / "profile-local-states";
+    write(profile_states / "slot1.wwstate", "profile slot1");
+    write(profile_states / "slot1.wwstate.records", "profile slot1 records");
+    assert(save_folder::set_state_sync(1));
+    start = save_folder::startup(paths.save, paths.preferences, {}, {}, policy, std::string(),
+                                 [&] { return profile_states; });
+    assert(!start.quit && start.state_sync == 1 && start.states_dir == start.save_dir / "states");
+    assert(read(start.save_dir / "states/slot1.wwstate") == "profile slot1");
+    assert(read(start.save_dir / "states/slot1.wwstate.records") == "profile slot1 records");
+    assert(read(profile_states / "slot1.wwstate") == "profile slot1");
+    assert(save_folder::read_choice(save_folder::choice_file(paths.preferences))->state_seed == 0);
+    assert(save_folder::state().state_backups.filename().string() ==
+           "state-backups-" + selected.namespace_key());
+    assert(!profile::contains_path(normal, start.states_dir));
     // Picking an actual vanilla save creates a sibling, not a nested save.
     const auto actual = root / "cloud-actual";
     write(actual / "user/cking.sav", "cloud vanilla");

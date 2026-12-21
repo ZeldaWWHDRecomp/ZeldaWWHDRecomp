@@ -65,11 +65,58 @@ int main() {
     assert(main_save_copy("cking-DESKTOP.sav") && main_save_copy("cking (conflicted copy 2026-10-17).sav") && main_save_copy("cking 2.sav"));
     assert(!main_save_copy("cking.sav") && !main_save_copy("cking_pic0_0-DESKTOP.sav") && !main_save_copy("cking.sav.wwhd-part"));
 
+    // portable save state conflict copies and backup folder naming
+    assert(state_conflict_copy("slot1-PC.wwstate", "slot1"));
+    assert(state_conflict_copy("slot1 (conflicted copy 2026-10-17).wwstate", "slot1"));
+    assert(state_conflict_copy("slot1 2.wwstate", "slot1"));
+    assert(state_conflict_copy("last_session-PC.wwstate", "last_session"));
+    assert(state_conflict_copy("autosave1-PC.wwstate", "autosave1"));
+    assert(!state_conflict_copy("slot1.wwstate", "slot1"));
+    assert(!state_conflict_copy("slot1.wwstate.records", "slot1"));
+    assert(!state_conflict_copy("slot1.wwstate.tmp", "slot1"));
+    assert(!state_conflict_copy("slot1.wwstate-2.wwstate", "slot1"));
+    assert(state_backup_path(root / "data/save-backups") == root / "data/state-backups");
+    assert(state_backup_path(root / "data/save-backups-mod-x") == root / "data/state-backups-mod-x");
+    assert(state_backup_path(root / "data/save-backups-randomizer-x") == root / "data/state-backups-randomizer-x");
+
+    // A cloud copy whose records file cannot be prepared leaves the canonical state untouched, and
+    // the failure message does not falsely claim that nothing changed.
+    {
+        const fs::path dir = root / "install-fail", fail_backups = root / "install-fail-backups";
+        write(dir / "slot1.wwstate", "old state");
+        write(dir / "slot1.wwstate.records", "old records");
+        write(dir / "slot1-PC.wwstate", "new state");
+        write(dir / "slot1.wwstate-PC.records", "new records");
+        fs::create_directories(dir / "slot1.wwstate.records.wwhd-choice");  // blocks the records copy
+        Asked pick{{}, {1, 0}};  // canonical is offered first, the cloud copy second; then the failure notice
+        std::string notice;
+        resolve_state_conflicts(dir, fail_backups, 1, pick.fn(), {}, [&](const std::string& line) { notice = line; });
+        assert(pick.titles.size() == 2);
+        assert(read(dir / "slot1.wwstate") == "old state");
+        assert(read(dir / "slot1.wwstate.records") == "old records");
+        assert(read(dir / "slot1-PC.wwstate") == "new state");
+        assert(fs::is_directory(fail_backups));
+        assert(!fs::exists(dir / "slot1.wwstate.wwhd-choice"));
+        assert(notice.find("nothing was changed") == std::string::npos);
+        assert(notice.find("state-backups") != std::string::npos);
+    }
+
     // the choice: written through a temporary file; an empty one is no file at all
     assert(!read_choice(choice_file(config)));
     assert(write_choice(choice_file(config), {"D:/Saves", "C:/old"}));
     auto c = read_choice(choice_file(config));
-    assert(c && c->folder == "D:/Saves" && c->copy_from == "C:/old");
+    assert(c && c->folder == "D:/Saves" && c->copy_from == "C:/old" && c->state_sync == 0 && c->state_seed == 0);
+    assert(write_choice(choice_file(config), {"D:/Saves", "", false, 2, 1}));
+    c = read_choice(choice_file(config));
+    assert(c && c->state_sync == 2 && c->state_seed == 1);
+    assert(write_choice(choice_file(config), {"", "", false, 1}));
+    c = read_choice(choice_file(config));
+    assert(c && c->folder.empty() && c->copy_from.empty() && c->state_sync == 1 && c->state_seed == 0);
+    Choice pending{"D:/Saves", "C:/old", true, 2, 3, "Y:/from/states", 1, "Z:/from/states", 2};
+    assert(write_choice(choice_file(config), pending));
+    c = read_choice(choice_file(config));
+    assert(c && c->state_seed == 3 && c->state_seed_from == "Y:/from/states" && c->state_seed_prev_mode == 1 &&
+           c->state_restore_from == "Z:/from/states" && c->state_restore_mode == 2);
     assert(write_choice(choice_file(config), {}) && !fs::exists(choice_file(config)));
     write(choice_file(config), "not json");
     assert(!read_choice(choice_file(config)));  // broken: as if nothing was chosen
@@ -402,6 +449,457 @@ int main() {
     assert(!legacy_randomizer_preflight(local, vanilla_config, false, legacy_why));
     // --save ignores remembered choices, retaining the exact requested folder.
     assert(legacy_randomizer_preflight(local, vanilla_config, true, legacy_why));
+
+    // Save states in the chosen save folder: split paths, per-slot cloud conflict resolution,
+    // state-backups, mode 1 vs mode 2, promotion of the only copy, and no changes without backup.
+    {
+        const fs::path sr = root / "statesync";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        write(sdef / "user/cking.sav", "base save");
+        Asked no_choice;
+        auto st = startup(sdef, sconfig, no_choice.fn(), {});
+        assert(!st.quit && st.state_sync == 0 && st.states_dir.empty());
+        // state sync cannot be turned on while the default save folder is selected
+        assert(!set_state_sync(1));
+        assert(view().notice.find("Choose a save folder") != std::string::npos);
+        assert(!read_choice(choice_file(sconfig)));
+        // a legacy/stale state sync setting without a chosen folder is cleared at startup
+        write_choice(choice_file(sconfig), {"", "", false, 1, 1});
+        st = startup(sdef, sconfig, no_choice.fn(), {});
+        assert(!st.quit && st.state_sync == 0 && !read_choice(choice_file(sconfig)));
+        assert(choose(scloud.string()));
+        assert(set_state_sync(1));
+        assert(view().state_sync == 1 && read_choice(choice_file(sconfig))->state_sync == 1);
+        st = startup(sdef, sconfig, no_choice.fn(), {});
+        assert(!st.quit && st.state_sync == 1 && st.states_dir == fs::absolute(scloud).lexically_normal() / "states");
+        assert(read(scloud / "user/cking.sav") == "base save");
+        release();
+
+        // mode 1: slot 1 conflict is resolved per slot; records travel with the chosen state;
+        // Last session and Auto save conflicts are ignored (they are local in this mode).
+        const fs::path cstates = scloud / "states";
+        write(cstates / "slot1.wwstate", "canonical state 1");
+        write(cstates / "slot1.wwstate.records", "records canonical");
+        write(cstates / "slot1-PC.wwstate", "laptop state 1");
+        write(cstates / "slot1.wwstate-PC.records", "records laptop");
+        fs::last_write_time(cstates / "slot1.wwstate", fs::last_write_time(cstates / "slot1.wwstate") - std::chrono::minutes(2));
+        write(cstates / "last_session.wwstate", "canonical last");
+        write(cstates / "last_session-PC.wwstate", "laptop last");
+        write(cstates / "autosave/autosave1.wwstate", "canonical auto");
+        write(cstates / "autosave/autosave1-PC.wwstate", "laptop auto");
+        Asked pick_slot{{}, {1}};
+        st = startup(sdef, sconfig, pick_slot.fn(), {});
+        assert(!st.quit && pick_slot.titles.size() == 1 && pick_slot.titles[0] == "Wind Waker HD: two save states");
+        assert(read(cstates / "slot1.wwstate") == "laptop state 1");
+        assert(read(cstates / "slot1.wwstate.records") == "records laptop");
+        assert(!fs::exists(cstates / "slot1-PC.wwstate") && !fs::exists(cstates / "slot1.wwstate-PC.records"));
+        assert(read(cstates / "last_session.wwstate") == "canonical last" && fs::exists(cstates / "last_session-PC.wwstate"));
+        assert(read(cstates / "autosave/autosave1.wwstate") == "canonical auto" && fs::exists(cstates / "autosave/autosave1-PC.wwstate"));
+        assert(fs::is_directory(sr / "data/state-backups") && !fs::exists(scloud / "state-backups"));
+        assert(backups_with(sr / "data/state-backups", "cloud-conflict") == 1);
+        assert(view().notice.find("Slot 1") != std::string::npos);
+        release();
+
+        // mode 2: Last session and Auto save 1 conflicts are resolved too (canonical chosen)
+        assert(set_state_sync(2));
+        Asked pick_convenience{{}, {0, 0}};
+        st = startup(sdef, sconfig, pick_convenience.fn(), {});
+        assert(!st.quit && st.state_sync == 2 && pick_convenience.titles.size() == 2);
+        assert(read(cstates / "last_session.wwstate") == "canonical last" && !fs::exists(cstates / "last_session-PC.wwstate"));
+        assert(read(cstates / "autosave/autosave1.wwstate") == "canonical auto" && !fs::exists(cstates / "autosave/autosave1-PC.wwstate"));
+        release();
+
+        // the only copy (no canonical file) becomes the slot without a question, with its records
+        write(cstates / "slot2 2.wwstate", "only copy 2");
+        write(cstates / "slot2.wwstate 2.records", "only records 2");
+        Asked silent_state;
+        st = startup(sdef, sconfig, silent_state.fn(), {});
+        assert(!st.quit && silent_state.titles.empty());
+        assert(read(cstates / "slot2.wwstate") == "only copy 2");
+        assert(read(cstates / "slot2.wwstate.records") == "only records 2");
+        assert(!fs::exists(cstates / "slot2 2.wwstate") && !fs::exists(cstates / "slot2.wwstate 2.records"));
+        release();
+
+        // no way to ask: nothing is removed, the canonical file stays, the notice says so
+        write(cstates / "slot3.wwstate", "canonical state 3");
+        write(cstates / "slot3-PC.wwstate", "laptop state 3");
+        st = startup(sdef, sconfig, nullptr, {});
+        assert(!st.quit && read(cstates / "slot3.wwstate") == "canonical state 3");
+        assert(read(cstates / "slot3-PC.wwstate") == "laptop state 3");
+        assert(view().notice.find("Slot 3") != std::string::npos && view().notice.find("Nothing was removed") != std::string::npos);
+        release();
+        fs::remove(cstates / "slot3-PC.wwstate");
+
+        // a failed backup changes nothing
+        const fs::path bad = sr / "bad-states", bad_backups = sr / "bad-backups-file";
+        write(bad / "slot1.wwstate", "bad canonical");
+        write(bad / "slot1-PC.wwstate", "bad copy");
+        write(bad_backups, "not a folder");
+        std::string bad_notice;
+        Asked bad_ask;
+        resolve_state_conflicts(bad, bad_backups, 1, bad_ask.fn(), {}, [&](const std::string& line) { bad_notice = line; });
+        assert(bad_ask.titles.size() == 1 && bad_ask.titles[0] == "Wind Waker HD: two save states");  // the "OK" notice
+        assert(read(bad / "slot1.wwstate") == "bad canonical" && read(bad / "slot1-PC.wwstate") == "bad copy");
+        assert(bad_notice.find("nothing was changed") != std::string::npos);
+
+        // a save folder change copies the save but leaves its states folder alone
+        const fs::path copy_from = sr / "copy-from", copy_to = sr / "copy-to";
+        write(copy_from / "user/cking.sav", "copied save");
+        write(copy_from / "states/slot1.wwstate", "cloud state stays");
+        std::string copy_error;
+        assert(copy_save(copy_from, copy_to, false, copy_error));
+        assert(read(copy_to / "user/cking.sav") == "copied save");
+        assert(!fs::exists(copy_to / "states"));
+    }
+
+    // Seeding: enabling state sync for an already chosen empty cloud states folder copies local
+    // synced portable states (including one made during the enabling session) and their records;
+    // local files stay; unsynced kinds stay local; metadata files do not count as states.
+    {
+        const fs::path sr = root / "seed1";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        assert(!st.quit);
+        release();
+        assert(choose(scloud.string()));
+        st = startup(sdef, sconfig, none.fn(), {});
+        assert(!st.quit);
+        release();
+        write(local_states / "slot1.wwstate", "local slot1");
+        write(local_states / "slot1.wwstate.records", "records slot1");
+        write(local_states / "slot4.wwstate", "local slot4");
+        write(local_states / "slot1.bin", "full state");
+        write(local_states / "slot1.png", "picture");
+        write(local_states / "save_options.cfg", "cfg");
+        write(local_states / "last_session.wwstate", "local last");
+        write(local_states / "autosave/autosave1.wwstate", "local auto1");
+        write(scloud / "states/.DS_Store", "metadata");
+        assert(set_state_sync(1));
+        write(local_states / "slot2.wwstate", "slot made while enabling");
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 1);
+        const fs::path cstates = scloud / "states";
+        assert(read(cstates / "slot1.wwstate") == "local slot1");
+        assert(read(cstates / "slot1.wwstate.records") == "records slot1");
+        assert(read(cstates / "slot2.wwstate") == "slot made while enabling");
+        assert(read(cstates / "slot4.wwstate") == "local slot4");
+        assert(!fs::exists(cstates / "last_session.wwstate"));  // mode 1: local only
+        assert(!fs::exists(cstates / "autosave/autosave1.wwstate"));
+        assert(!fs::exists(cstates / "slot1.bin") && !fs::exists(cstates / "slot1.png"));
+        assert(!fs::exists(cstates / "save_options.cfg"));
+        assert(read(local_states / "slot1.wwstate") == "local slot1");  // copy, never move
+        assert(read_choice(choice_file(sconfig))->state_seed == 0);
+        assert(view().notice.find("Copied your local save states") != std::string::npos);
+        release();
+        // once seeded, a later local state is not copied again on an ordinary startup
+        write(local_states / "slot5.wwstate", "later local slot5");
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && !fs::exists(cstates / "slot5.wwstate"));
+        release();
+        // choosing a new empty folder while sync is already on seeds it from the previous chosen
+        // folder's states, not from the stale local copies
+        write(cstates / "slot5.wwstate", "later synced slot5");
+        write(local_states / "slot3.wwstate", "stale local slot3");
+        const fs::path scloud2 = sr / "cloud2";
+        assert(choose(scloud2.string()));
+        assert(read_choice(choice_file(sconfig))->state_seed == 1);
+        assert(read_choice(choice_file(sconfig))->state_sync == 1);
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && read(scloud2 / "states/slot5.wwstate") == "later synced slot5");
+        assert(!fs::exists(scloud2 / "states/slot3.wwstate"));  // stale local is not mixed in
+        assert(read(scloud2 / "states/slot1.wwstate") == "local slot1");
+        release();
+        // returning to the default folder schedules a copy-back of the synced states
+        assert(choose(""));
+        auto back = read_choice(choice_file(sconfig));
+        assert(back && back->state_sync == 0 && back->state_seed == 0 && back->folder.empty());
+        assert(!back->state_restore_from.empty() && back->state_restore_mode == 1);
+    }
+
+    // Seeding mode 2 copies Last session and Auto save 1-3 with their records.
+    {
+        const fs::path sr = root / "seed2";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        assert(!st.quit);
+        release();
+        assert(choose(scloud.string()));
+        write(local_states / "slot1.wwstate", "slot1");
+        write(local_states / "last_session.wwstate", "last");
+        write(local_states / "last_session.wwstate.records", "last records");
+        write(local_states / "autosave/autosave2.wwstate", "auto2");
+        write(local_states / "autosave/autosave2.wwstate.records", "auto2 records");
+        assert(set_state_sync(2));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 2);
+        const fs::path cstates = scloud / "states";
+        assert(read(cstates / "slot1.wwstate") == "slot1");
+        assert(read(cstates / "last_session.wwstate") == "last");
+        assert(read(cstates / "last_session.wwstate.records") == "last records");
+        assert(read(cstates / "autosave/autosave2.wwstate") == "auto2");
+        assert(read(cstates / "autosave/autosave2.wwstate.records") == "auto2 records");
+        assert(read(local_states / "last_session.wwstate") == "last");
+        release();
+    }
+
+    // A chosen folder that already has save states is never mixed with local states.
+    {
+        const fs::path sr = root / "seed3";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        write(local_states / "slot1.wwstate", "local slot1");
+        write(local_states / "slot2.wwstate", "local slot2");
+        write(scloud / "states/slot1.wwstate", "existing cloud slot1");
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 1);
+        assert(read(scloud / "states/slot1.wwstate") == "existing cloud slot1");
+        assert(!fs::exists(scloud / "states/slot2.wwstate"));
+        assert(read(local_states / "slot2.wwstate") == "local slot2");
+        assert(read_choice(choice_file(sconfig))->state_seed == 0);
+        assert(view().notice.find("already has save states") != std::string::npos);
+        release();
+    }
+
+    // A partially failed seed keeps the pending marker, keeps the local files, and resumes missing
+    // slots at the next start without overwriting copies that already succeeded.
+    {
+        const fs::path sr = root / "seedfail";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        write(local_states / "slot1.wwstate", "local slot1");
+        write(local_states / "slot2.wwstate", "local slot2");
+        write(local_states / "slot2.wwstate.records", "local slot2 records");
+        fs::create_directories(scloud / "states/slot2.wwstate.wwhd-choice");  // blocks slot2's temp file
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        const fs::path cstates = scloud / "states";
+        assert(read(cstates / "slot1.wwstate") == "local slot1");
+        assert(!fs::exists(cstates / "slot2.wwstate"));
+        assert(!fs::exists(cstates / "slot2.wwstate.records"));
+        assert(read(local_states / "slot2.wwstate") == "local slot2");
+        assert(read_choice(choice_file(sconfig))->state_seed == 2);
+        assert(view().notice.find("could not be copied") != std::string::npos);
+        release();
+        fs::remove_all(cstates / "slot2.wwstate.wwhd-choice");
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        assert(read(cstates / "slot2.wwstate") == "local slot2");
+        assert(read(cstates / "slot2.wwstate.records") == "local slot2 records");
+        assert(read_choice(choice_file(sconfig))->state_seed == 0);
+        release();
+    }
+
+    // Turning sync off copies newer synced slots back to the local folder, leaves newer local
+    // files alone, drops stale local records, and backs up the local files it replaces.
+    {
+        const fs::path sr = root / "copyback";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        write(local_states / "slot1.wwstate", "old local slot1");
+        write(local_states / "slot1.wwstate.records", "old local records");
+        write(local_states / "slot2.wwstate", "newer local slot2");
+        write(local_states / "slot4.wwstate", "old local slot4");
+        write(local_states / "slot4.wwstate.records", "old local records 4");
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 1);
+        const fs::path cstates = scloud / "states";
+        write(cstates / "slot1.wwstate", "new cloud slot1");
+        write(cstates / "slot1.wwstate.records", "new cloud records");
+        write(cstates / "slot2.wwstate", "older cloud slot2");
+        write(cstates / "slot3.wwstate", "cloud-only slot3");
+        fs::remove(cstates / "slot4.wwstate.records");
+        write(cstates / "slot4.wwstate", "new cloud slot4");
+        const auto m = fs::last_write_time(local_states / "slot1.wwstate");
+        fs::last_write_time(cstates / "slot1.wwstate", m + std::chrono::minutes(2));
+        fs::last_write_time(cstates / "slot1.wwstate.records", m + std::chrono::minutes(2));
+        const auto m2 = fs::last_write_time(local_states / "slot2.wwstate");
+        fs::last_write_time(cstates / "slot2.wwstate", m2 - std::chrono::minutes(2));
+        const auto m4 = fs::last_write_time(local_states / "slot4.wwstate");
+        fs::last_write_time(cstates / "slot4.wwstate", m4 + std::chrono::minutes(2));
+        assert(set_state_sync(0));
+        auto pending = read_choice(choice_file(sconfig));
+        assert(pending && pending->state_sync == 0 && pending->state_restore_mode == 1 &&
+               !pending->state_restore_from.empty());
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 0 && st.states_dir.empty());
+        assert(read(local_states / "slot1.wwstate") == "new cloud slot1");
+        assert(read(local_states / "slot1.wwstate.records") == "new cloud records");
+        assert(read(local_states / "slot2.wwstate") == "newer local slot2");  // cloud copy was older
+        assert(read(local_states / "slot3.wwstate") == "cloud-only slot3");   // missing locally
+        assert(read(local_states / "slot4.wwstate") == "new cloud slot4");
+        assert(!fs::exists(local_states / "slot4.wwstate.records"));  // old records dropped with the old state
+        assert(read_choice(choice_file(sconfig))->state_restore_from.empty());
+        assert(view().notice.find("Copied your synced save states back") != std::string::npos);
+        assert(backups_with(sr / "data/state-backups", "cloud-conflict") >= 1);
+        bool backed_up = false;
+        for (const auto& e : fs::directory_iterator(sr / "data/state-backups"))
+            if (fs::is_directory(e.path()) && read(e.path() / "save/slot1.wwstate") == "old local slot1") backed_up = true;
+        assert(backed_up);
+        release();
+    }
+
+    // A failed copy-back keeps the local files, leaves the pending marker, and retries next start.
+    {
+        const fs::path sr = root / "copybackfail";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        write(local_states / "slot1.wwstate", "old local slot1");
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        const fs::path cstates = scloud / "states";
+        write(cstates / "slot1.wwstate", "new cloud slot1");
+        fs::last_write_time(cstates / "slot1.wwstate", fs::last_write_time(local_states / "slot1.wwstate") + std::chrono::minutes(2));
+        assert(set_state_sync(0));
+        const fs::path state_backups = sr / "data/state-backups";
+        write(state_backups, "not a folder");  // blocks the backup
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        assert(read(local_states / "slot1.wwstate") == "old local slot1");
+        assert(!read_choice(choice_file(sconfig))->state_restore_from.empty());
+        assert(view().notice.find("could not be copied back") != std::string::npos);
+        release();
+        fs::remove(state_backups);
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        assert(read(local_states / "slot1.wwstate") == "new cloud slot1");
+        assert(read_choice(choice_file(sconfig))->state_restore_from.empty());
+        release();
+    }
+
+    // Going back to the default save folder copies the newer synced states back too.
+    {
+        const fs::path sr = root / "backdefault";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        write(local_states / "slot1.wwstate", "old local slot1");
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit);
+        const fs::path cstates = scloud / "states";
+        write(cstates / "slot1.wwstate", "new cloud slot1");
+        fs::last_write_time(cstates / "slot1.wwstate", fs::last_write_time(local_states / "slot1.wwstate") + std::chrono::minutes(2));
+        assert(choose(""));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 0 && st.states_dir.empty());
+        assert(read(local_states / "slot1.wwstate") == "new cloud slot1");
+        assert(!read_choice(choice_file(sconfig)));
+        release();
+    }
+
+    // Widening the mode copies the newly synced kinds from local; narrowing copies them back.
+    {
+        const fs::path sr = root / "modechange";
+        const fs::path sdef = sr / "data/save", sconfig = sr / "config", scloud = sr / "cloud";
+        const fs::path local_states = sr / "local-states";
+        write(sdef / "user/cking.sav", "save");
+        Asked none;
+        auto st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        assert(choose(scloud.string()));
+        st = startup(sdef, sconfig, none.fn(), {});
+        release();
+        write(local_states / "slot1.wwstate", "local slot1");
+        write(local_states / "last_session.wwstate", "old local last");
+        write(local_states / "autosave/autosave1.wwstate", "old local auto1");
+        assert(set_state_sync(1));
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 1);
+        const fs::path cstates = scloud / "states";
+        assert(!fs::exists(cstates / "last_session.wwstate"));
+        write(local_states / "last_session.wwstate", "latest local last");
+        write(local_states / "autosave/autosave1.wwstate", "latest local auto1");
+        assert(set_state_sync(2));
+        auto widened = read_choice(choice_file(sconfig));
+        assert(widened && widened->state_seed == 3 && widened->state_seed_prev_mode == 1 &&
+               !widened->state_seed_from.empty());
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 2);
+        assert(read(cstates / "slot1.wwstate") == "local slot1");
+        assert(read(cstates / "last_session.wwstate") == "latest local last");
+        assert(read(cstates / "autosave/autosave1.wwstate") == "latest local auto1");
+        assert(read_choice(choice_file(sconfig))->state_seed == 0);
+        release();
+        // narrowing 2 -> 1 copies Last session and Auto saves back, keeps manual slots in the cloud
+        write(cstates / "slot1.wwstate", "new cloud slot1");
+        write(cstates / "last_session.wwstate", "new cloud last");
+        write(local_states / "autosave/autosave1.wwstate", "old local auto1");
+        fs::last_write_time(cstates / "slot1.wwstate", fs::last_write_time(local_states / "slot1.wwstate") + std::chrono::minutes(2));
+        fs::last_write_time(cstates / "last_session.wwstate",
+                            fs::last_write_time(local_states / "last_session.wwstate") + std::chrono::minutes(2));
+        fs::last_write_time(cstates / "autosave/autosave1.wwstate",
+                            fs::last_write_time(local_states / "autosave/autosave1.wwstate") + std::chrono::minutes(2));
+        assert(set_state_sync(1));
+        auto narrowed = read_choice(choice_file(sconfig));
+        assert(narrowed && narrowed->state_sync == 1 && narrowed->state_restore_mode == 2 &&
+               !narrowed->state_restore_from.empty());
+        st = startup(sdef, sconfig, none.fn(), {}, Policy{}, std::string(), [&] { return local_states; });
+        assert(!st.quit && st.state_sync == 1);
+        assert(read(local_states / "slot1.wwstate") == "local slot1");  // still synced: not copied back
+        assert(read(local_states / "last_session.wwstate") == "new cloud last");
+        assert(read(local_states / "autosave/autosave1.wwstate") == "latest local auto1");  // cloud copy was newer
+        assert(read_choice(choice_file(sconfig))->state_restore_from.empty());
+        release();
+    }
+
+    // Records conflict copies without a matching state copy are backed up and cleaned up.
+    {
+        const fs::path dir = root / "orphan-records", backups = root / "orphan-backups";
+        write(dir / "slot1.wwstate", "canonical");
+        write(dir / "slot1.wwstate-PC.records", "orphan one");
+        write(dir / "slot1-PC.wwstate.records", "orphan two");
+        write(dir / "slot2.wwstate", "canonical two");
+        write(dir / "slot2.wwstate.records", "canonical records two");
+        write(dir / "slot2.wwstate 2.records", "orphan three");
+        Asked silent;
+        resolve_state_conflicts(dir, backups, 1, silent.fn(), {}, {});
+        assert(silent.titles.empty());
+        assert(read(dir / "slot1.wwstate") == "canonical");
+        assert(!fs::exists(dir / "slot1.wwstate-PC.records") && !fs::exists(dir / "slot1-PC.wwstate.records"));
+        assert(read(dir / "slot2.wwstate.records") == "canonical records two");
+        assert(!fs::exists(dir / "slot2.wwstate 2.records"));
+        assert(backups_with(backups, "cloud-conflict") == 1);
+    }
 
     fs::remove_all(root);
     std::puts("save_folder_test: ok");
