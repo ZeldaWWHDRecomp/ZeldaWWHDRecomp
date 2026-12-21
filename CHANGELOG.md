@@ -8,6 +8,12 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Save states can sync with your save folder** (#1124, thanks keton). With a folder chosen under **Settings › Saves ›
+  Save folder**, the new **Save states sync** keeps your save states in it too, under `states/`, so a cloud app carries
+  them to your other computers: **Manual save slots only** (slots 1-5), or **Manual and autosaved states** (also Last
+  session and Auto save 1-3). Off by default, desktop only, and it takes effect at the next start. Full save states,
+  crash recovery, screenshots and settings stay on the computer. Local states are copied, not moved; if the cloud app
+  kept two copies of a state, you are asked which to use, and the others are kept in `state-backups`.
 - **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
   volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
   engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
