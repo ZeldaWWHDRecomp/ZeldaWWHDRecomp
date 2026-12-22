@@ -1,4 +1,5 @@
 #include "manager.h"
+#include "cutscene_skip_host.h"
 #include "packages.h"
 #include "mods.h"
 #include "camera_mouse.h"
@@ -84,6 +85,9 @@ const Entry catalogue[] = {
     {"fast-forward", "Fast forward cutscenes and dialogue", "Gameplay",
      "Hold the selected button during events to play faster. Choices still wait for input.",
      "WWHD_MOD_FAST_FORWARD", fast_forward, set_fast_forward},
+    {"cutscene-skip", "Skip cutscenes", "Gameplay",
+     "Hold + during a cutscene to skip the rest of it. Questions to you and parts you play stop the skip.",
+     "WWHD_MOD_CUTSCENE_SKIP", cutscene_skip, set_cutscene_skip},
     {"story-system", "Story system", "Story",
      "Letters, quests, the story notebook and mod charts. It comes with the Story Notebook package, which the "
      "mod manager downloads from the mod catalogue and keeps installed while this is on.",

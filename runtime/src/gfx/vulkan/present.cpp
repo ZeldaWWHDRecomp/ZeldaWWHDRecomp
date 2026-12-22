@@ -23,6 +23,8 @@
 #include "shaders.h"
 #include "settings.h"
 #include "mods/climb.h"
+#include "mods/cutscene_race.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/mods.h"  // MoveHud: the run/swim boost's bar (draw_mod_overlay)
 #include "overlay/guest_hud.h"
 #include "gfx/display_modes.h"
@@ -206,6 +208,13 @@ enum Kind : uint32_t { kImage, kImageBlend, kSolid, kHud, kMoveHud, kBackdrop,
 struct ScreenResources {
  bool drawable=false,captureTransfer=false; std::vector<VkImageView> views;
  Surface hdrTarget{}; // HDR10 output: the linear FP16 composition before PQ encoding
+};
+struct RunningPicture {  // a skipped cutscene's painted frames, blended (mods/cutscene_race.h)
+ Surface pictures[2]{};
+ unsigned current=0;
+ uint64_t frame=0;
+ bool shown=false;
+ std::chrono::steady_clock::time_point time{};
 };
 struct PresentCapture {
  std::string path;
@@ -435,6 +444,7 @@ void prepare_present_screen(Screen& screen,bool colorAttachmentSupported,bool ca
 // ---------------------------------------------------------------- composition
 namespace {
 const gfx::PresentPlan* currentPlan=nullptr;
+RunningPicture runningPicture;
 GamepadBackdropDemand backdropDemand;
 bool linear_filtering(VkFormat format) {
  const auto& properties=format_properties(format);
@@ -923,9 +933,46 @@ static void add_gamepad_backdrop(std::vector<ComposeQuad>& quads,VkExtent2D targ
  }
  insert_backdrop_bars(quads,index,bars);
 }
+// The game's picture among the quads becomes the running picture while a cutscene is skipped: once per frame the new
+// picture is blended over the last one.
+static void show_running_picture(std::vector<ComposeQuad>& quads) {
+ const auto view=mods::cutscene_skip_view();
+ if(!mods::cutrace::blends(view.since_begin,view.since_end)) { runningPicture.shown=false;return; }
+ const auto main=std::max_element(quads.begin(),quads.end(),[](const ComposeQuad& a,const ComposeQuad& b) {
+  const auto area=[](const ComposeQuad& q) { return q.solid||!q.image?-1.f:q.box.w*q.box.h; };
+  return area(a)<area(b);
+ });
+ if(main==quads.end()||main->solid||!main->image||!linear_filtering(main->image->fmt.pixel))return;
+ auto& running=runningPicture;
+ if(!running.shown||running.frame!=R.frame) {
+  const VkExtent2D extent{main->image->extent.width,main->image->extent.height};
+  const Surface& last=running.pictures[running.current];
+  const bool keep=running.shown&&last.image&&last.extent.width==extent.width&&last.extent.height==extent.height;
+  const unsigned next=1-running.current;
+  auto& picture=running.pictures[next];
+  if(picture.image&&(picture.extent.width!=extent.width||picture.extent.height!=extent.height))destroy_surface_image(&picture);
+  if(!picture.image) {
+   picture.width=picture.pitch=extent.width;picture.height=extent.height;picture.slices=picture.mips=1;picture.dim=1;
+   picture.format=0x820;picture.fmt=format_info(0x820,false); // GX2 FLOAT_R16_G16_B16_A16
+   create_surface_image(&picture,true,VkExtent3D{extent.width,extent.height,1});
+  }
+  const auto now=std::chrono::steady_clock::now();
+  std::vector<ComposeQuad> layers;
+  ComposeQuad layer;layer.box={0,0,float(extent.width),float(extent.height)};
+  if(keep) { layer.image=&running.pictures[running.current];layers.push_back(layer); }
+  layer.image=main->image;layer.sourceLinear=main->sourceLinear;
+  if(keep)layer.alpha=float(mods::cutrace::share(std::chrono::duration<double>(now-running.time).count()));
+  layers.push_back(layer);
+  compose(picture.image,picture.view,picture.layout,extent,picture.fmt.pixel,layers,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,0,false,nullptr,&picture.use);
+  running.current=next;running.frame=R.frame;running.time=now;running.shown=true;
+ }
+ main->image=&running.pictures[running.current];main->sourceLinear=false;
+}
 std::vector<ComposeQuad> screen_quads(Screen& screen,VkExtent2D target,int& filter) {
  if (&screen != &R.tv || !eyes_packed()) {
-  auto quads=screen_quads_mono(screen,target,filter);add_gamepad_backdrop(quads,target);return quads;
+  auto quads=screen_quads_mono(screen,target,filter);
+  if(&screen==&R.tv)show_running_picture(quads);
+  add_gamepad_backdrop(quads,target);return quads;
  }
  // A selected stereo mode must never silently present a mono frame.
  // Wait for both eye scan buffers to be available.

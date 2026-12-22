@@ -118,6 +118,7 @@ void set(const char *key, const std::string &value) {
 } // namespace hostui
 namespace mods {
 bool fast_forward_mute() { return false; }
+bool fast_forward_skipping() { return false; }
 } // namespace mods
 void log_msg(const char *, ...) {}
 int main(int argc, char **argv) {

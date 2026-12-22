@@ -36,6 +36,7 @@
 #include <thread>
 #include <unordered_map>
 
+#include "cutscene_skip_host.h"
 #include "guest_addr.h"
 #include "mods.h"
 #include "msbt_waits.h"
@@ -161,7 +162,8 @@ void set_no_text_pauses(bool on) {
 // interp.cpp's fpcEx_Handler hook, before and after the processes' execute (full logic passes only)
 void instant_text_step() {
     const bool instant = instant_text(), pauses = no_text_pauses();
-    if (!instant && !pauses && !kLog) return;  // (the log also reports an unchanged game)
+    const bool at_once = instant || cutscene_skipping();
+    if (!at_once && !pauses && !kLog) return;  // (the log also reports an unchanged game)
     const uint32_t manager = ld32(GD(0x101F4B5C));  // the message manager (hdMsgManager_l)
     if (!guest_ptr(manager)) return;
     // a switch went on (or the game started with it): the message files now, not at the next message's start, so
@@ -189,7 +191,7 @@ void instant_text_step() {
             LOG("[instant-text] message %u after %u steps: %u characters, typed up to %u, draw type %u", number, steps,
                 ld32(msg + 0x63C), ld32(msg + 0x654), ld8(msg + kDrawType));  // HdMsgText mCharacterIndex, mLayoutLimit
     }
-    if (instant && ld8(msg + kDrawType) != 1) st8(msg + kDrawType, 1);
+    if (at_once && ld8(msg + kDrawType) != 1) st8(msg + kDrawType, 1);
     // a new message (not every step of a long talk) may come from files loaded since the last scan
     static uint32_t scanned_for = ~0u;
     const uint32_t number = ld32(msg + 0x11C);

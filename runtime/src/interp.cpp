@@ -13,6 +13,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include "countdown.h"
 #include "mods/guest_mods.h"
 #include "mods/mods.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/packages.h"
 // Frame interpolation (60, 120 or 240 fps output, game logic unchanged at 30 steps per second).
 //
@@ -44,6 +45,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include <initializer_list>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -119,6 +121,12 @@ void f_02728A74_orig(Cpu* c);
 void f_02039834_orig(Cpu* c);
 
 void f_025D42EC(Cpu* c);       // fapGm_Execute
+void f_025F03C4(Cpu* c);       // mDoGph_BeforeOfDraw: empties the draw lists
+void f_027F9AC0(Cpu* c);       // PipelineFrameQueue::submitWork
+void f_027601BC(Cpu* c);       // lock
+void f_027601F0(Cpu* c);       // unlock
+void f_027F9A10(Cpu* c);       // PipelineFrameQueue::flushModels: waits for the update_ubo thread
+void f_027F9A7C(Cpu* c);       // PipelineFrameQueue::resetWork
 void f_025DE788_orig(Cpu* c);  // fpcEx_Handler
 void f_025DE024_orig(Cpu* c);  // fpcDt_Handler
 void f_025E0EE4_orig(Cpu* c);  // fpcPi_Handler
@@ -136,6 +144,7 @@ void f_025E1A40_orig(Cpu* c);
 void f_025E1A7C_orig(Cpu* c);
 void f_025E1AA4_orig(Cpu* c);
 void f_027F55FC_orig(Cpu* c);  // J3DModel::viewCalc
+void f_027F9994_orig(Cpu* c);  // PipelineFrameQueue: wait for the jobs
 void f_027F5018_orig(Cpu* c);  // J3DModel UBO update
 
 }
@@ -1849,9 +1858,27 @@ extern "C" void hook_025A4204(Cpu* c) {
 #ifdef WWHD_DECOMP_FAST
 #include "cheapib/cheapib_models.h"  // cheapib stage 1: replayed passes re-run the logic pass's viewCalcs
 #endif
+// PipelineFrameQueue's wait for the update_ubo thread: submit the work, then wait until it is done. The game checks the
+// flag with the queue's lock in a loop; a host thread that takes a lock again at once keeps the other out, and the
+// job needs the same lock to set the flag. While a cutscene is skipped, where this wait is most of a step, the flag is
+// read without it.
+extern "C" void hook_027F9994(Cpu* c) {
+    if (!mods::cutscene_skip_view().skipping) return f_027F9994_orig(c);
+    constexpr uint32_t kLock = 0x1C, kSignal = 0x2E0, kWork = 0x368, kDone = 0x388;
+    const uint32_t queue = c->r[3], signal = ld32(queue + kSignal);
+    guest_call(c, ld32(ld32(signal + 0xC) + 0x1C), {signal, queue + kWork, 0});
+    const std::atomic_ref<uint8_t> done(*mem::ptr(queue + kDone));
+    while (!done.load(std::memory_order_acquire)) {
+        PPC_ENTER(0x027F9994u);  // the job's thread may share this one's core
+        std::this_thread::yield();
+    }
+    for (auto* step : {f_027601BC, f_027601F0}) c->r[3] = queue + kLock, step(c);  // the job has left the lock
+}
+
 // J3DModel::viewCalc(J3DModel*)
 extern "C" void hook_027F55FC(Cpu* c) {
     using namespace interp;
+    if (mods::unpainted_step()) return;  // it only fills the model's GPU buffers
     static const bool off = getenv("WWHD_INTERP_MODELS") && !atoi(getenv("WWHD_INTERP_MODELS"));  // debug
     if (!enabled() || off || g_ptcl_model_draw || (!g_hold && !g_record_logic && g_exact_step)) {
         passlog::viewcalc(c), f_027F55FC_orig(c);
@@ -2639,6 +2666,7 @@ extern "C" void hook_0203593C(Cpu* c) {
     mods::context_touch_service();  // tests: the context buttons' assets export (WWHD_CONTEXT_ASSETS)
     mods::hud_service(c);  // the boost bar and climb wheel fade out over the game's menus, events, messages; the
                            // item menu's focus watch and #336 stop-gap (hud_gate.cpp)
+    mods::cutscene_skip_frame();
     const bool was_fast_forward = mods::fast_forward_active();
     mods::fast_forward_service();
     const bool ff_transition = was_fast_forward != mods::fast_forward_active();
@@ -2674,19 +2702,20 @@ extern "C" void hook_0203593C(Cpu* c) {
         fx_ss_reset();
         reticle_reset();
     }
-    if (!enabled() || !g_hold_next) {
+    const auto count_step = [&] {
         threads::sync_loads_wait(g_logic_steps + 1);  // (test aid WWHD_TEST_SYNC_LOADS: loads complete between frames)
         g_logic_steps++;
         test_aids::logic_step(g_logic_steps);
         mods::play_context_step();  // once per full logic step (the context buttons' reading)
         game_progress::service(c);  // built-in Game progress: the count of the save in play (off: nothing read)
         achievements::service(c);   // built-in Achievements: the check once a second, the pop-up (off: nothing read)
-    }
+    };
+    if (!enabled() || !g_hold_next) count_step();
     if (!enabled()) {
         g_hold_next = false;
         g_phase = 0;
         g_step_n = 1;
-        {
+        const auto exact_pass = [&] {
             PassTimer timer(0);
 #if WWHD_DECOMP
             t60::pass_begin(false, false, 0, 1, g_logic_steps);
@@ -2700,7 +2729,24 @@ extern "C" void hook_0203593C(Cpu* c) {
             DRAWOFF(frame_end());
             g_in_frame = false;
             passlog::end_pass(g_passes, g_logic_steps, false, 0, 1, pass_t(), (double)g_logic_steps - 1.0 + pass_t());
+        };
+        // a cutscene skip: whole steps nobody sees, before the one that is shown. Nothing paints them, so what painting
+        // ends is ended here: the models' jobs on the update_ubo thread (0272AD80) and the draw lists. A model or packet
+        // the next step deletes would still be used otherwise.
+        while (mods::cutscene_skip_more_steps()) {
+            const uint32_t r3 = c->r[3], lr = c->lr;
+            mods::set_unpainted_step(true);
+            exact_pass();
+            mods::set_unpainted_step(false);
+            if (const uint32_t queue = ld32(GD(0x101F997C)))
+                for (auto* end : {f_027F9AC0, f_027F9A10, f_027F9A7C}) c->r[3] = queue, end(c);
+            f_025F03C4(c);  // mDoGph_BeforeOfDraw
+            c->r[3] = r3, c->lr = lr;
+            threads::loads_wait(200);
+            game_hooks::new_pass();
+            count_step();
         }
+        exact_pass();
         static unsigned stats_steps = 0;
         if (pass_stats() && ++stats_steps % 300 == 0) LOG("[interp]%s", pass_cpu_report().c_str());
         return;

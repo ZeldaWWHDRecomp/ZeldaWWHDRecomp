@@ -30,7 +30,7 @@ inline constexpr std::string_view kNames[] = {
     "N_Frame_00", "N_SlideInput_00",
     // the play context's panes (mods/play_context.h classify_pane)
     "L_BtnSeqenceL_00", "L_BtnSeqenceR_00", "L_BtnSeqenceC_00", "L_KeyIcon_00", "W_Choise2_00", "W_Choise3_00",
-    "W_Cursor_00", "P_SelNumber_00", "P_MsgWindow_00", "P_Paper_00", "P_Stone_00", "P_Wood_00",
+    "W_Cursor_00", "P_SelNumber_00", "P_MsgWindow_00", "N_Msg_00", "P_Paper_00", "P_Stone_00", "P_Wood_00",
     "P_WindDirectionBase_00", "N_Finder_00", "N_PictographAll_00", "N_Zoom_00", "P_Bar_00", "P_TelescopeBar_00",
     // button prompts (button_glyphs.cpp / button_glyphs.h): face groups, plates, letters, the cluster
     "N_All_00", "N_Center_01", "P_L_00", "P_R_00", "P_ZL_00", "P_ZR_00",

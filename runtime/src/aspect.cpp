@@ -32,6 +32,7 @@
 #include "aspect_picto.h"
 #include "pane_name_filter.h"
 #include "mods/cemu_pack.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/play_context.h"
 #include "mods/mods.h"
 
@@ -672,6 +673,10 @@ extern "C" void hook_028766CC(Cpu* c) {
     // HUD fades (mods/hud_fade.h): the hearts, rupees and magic bar fade by their own alpha (+0x45), which
     // the calculation passes on to the children that inherit alpha; set only for the call
     const uint32_t pane = c->r[3];
+    if (mods::unpainted_step() && !ld32(pane + aspect::kPaneParent)) {  // the layout stays marked for the next painted step
+        if (c->r[5]) st8(pane + aspect::kPaneFlags, ld8(pane + aspect::kPaneFlags) | aspect::kPaneMtxDirty);
+        return;
+    }
     // a pane no fade or prompt check is about (pane_name_filter.h)
     if (pane_name_filter::skip((const char*)mem::ptr(pane + kPaneName))) return calculate_aspect_pane(c);
     const float fade = mods::hud_fade_alpha_of(pane);
