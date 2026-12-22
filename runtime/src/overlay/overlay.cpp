@@ -104,6 +104,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../motion/motion.h"
 #include "../platform/keycodes.h"
 #include "../rumble.h"
+#include "../remote_pad/host_video.h"
 #include "../remote_pad/remote_pad.h"
 #ifdef __ANDROID__
 #include "../platform/phone_rumble.h"
@@ -3041,8 +3042,11 @@ void remote_pad_section() {
                  ? "The phone shows the GamePad picture only with Metal: the game uses Metal from the next start."
                  : "The phone shows the GamePad picture only with Metal (Graphics > Renderer); controls and sound work with Vulkan.");
     const remote_pad::Status st = remote_pad::status();
+    const remote_pad::HostVideo video = remote_pad::host_video();  // (Linux: remote_pad/host_video.h)
+    if (st.connected && st.video && !video.problem.empty())
+        note("No picture on the phone: %s. Controls and sound work without it.", video.problem.c_str());
     if (st.connected) {
-        std::string what = st.video ? "the GamePad screen" : "no picture";
+        std::string what = st.video && video.problem.empty() ? "the GamePad screen" : "no picture";
         what += st.audio ? " and sound" : "";
         note("Connected: %s%s%s (%s).", st.device.c_str(), st.controller.empty() ? "" : " with ",
              st.controller.c_str(), what.c_str());
