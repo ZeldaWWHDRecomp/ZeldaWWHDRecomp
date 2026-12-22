@@ -57,7 +57,7 @@ what is on `devel` and not released yet (also in the
 - **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
   GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
   (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
-  with the code the game shows; on Linux it plays without the picture.
+  with the code the game shows.
 - **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
   GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
   its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
@@ -101,9 +101,11 @@ what is on `devel` and not released yet (also in the
   resolution that fits, and the Settings window says so (this also helps 3x at wide aspect ratios on phones and tablets
   whose graphics allow smaller images).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
-- **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
-  Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
-  computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
+- **Phone GamePad on Linux** (#1053). Settings > Controls > Phone GamePad is now offered on Linux too: the phone's
+  controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the computer's address (no Bonjour
+  on Linux yet). The game also sends the GamePad picture, to the phone apps and the Linux GamePad, through the
+  system's FFmpeg (4.4 to 9; nothing is bundled): encoded by the graphics card (VA-API or NVENC) where it can, else by
+  the processor. Without a usable FFmpeg the rest works, and the settings say why there is no picture.
 - **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
   installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
   letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
