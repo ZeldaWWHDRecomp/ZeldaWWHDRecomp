@@ -1194,6 +1194,40 @@ std::vector<uint8_t> compose_offscreen(Screen& screen,uint32_t width,uint32_t he
  return rgba;
 }
 
+// an 8-bit image of the TV window's format: its pipeline exists (the GamePad window may have none)
+static void create_readback_target(Surface& target,uint32_t width,uint32_t height,bool srgb) {
+ target.width=width;target.height=height;target.format=srgb?0x41a:0x1a;target.fmt=format_info(target.format,false);
+ const VkFormat sf=R.tv.swapchain?R.tv.swapFormat:VK_FORMAT_UNDEFINED;
+ if(sf==VK_FORMAT_B8G8R8A8_UNORM||sf==VK_FORMAT_B8G8R8A8_SRGB||sf==VK_FORMAT_R8G8B8A8_UNORM||sf==VK_FORMAT_R8G8B8A8_SRGB)
+  target.fmt.pixel=sf;
+ create_surface_image(&target,true,VkExtent3D{width,height,1});
+}
+static bool bgra_target(const Surface& target) {
+ return target.fmt.pixel==VK_FORMAT_B8G8R8A8_UNORM||target.fmt.pixel==VK_FORMAT_B8G8R8A8_SRGB;
+}
+static void record_readback(Surface& target,const std::vector<ComposeQuad>& quads,int filter,Buffer& buffer) {
+ const VkExtent2D extent{target.extent.width,target.extent.height};
+ compose(target.image,target.view,target.layout,extent,target.fmt.pixel,quads,
+         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,filter,fxaa_enabled(),nullptr,&target.use);
+ if(!buffer.buffer)buffer=create_readback_buffer(VkDeviceSize(extent.width)*extent.height*4);
+ transition_image(&target,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+ transition_buffer(buffer,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+ auto cmd=command_buffer();
+ VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={extent.width,extent.height,1};
+ record::vkCmdCopyImageToBuffer(cmd,target.image,target.layout,buffer.buffer,1,&region);
+ transition_buffer(buffer,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+}
+
+bool record_gamepad_picture(Surface& target,Buffer& buffer,uint32_t width,uint32_t height,bool& bgra) {
+ const Screen& drc=R.drc;
+ if(!drc.scan||!drc.scan->image||!sampleable(*drc.scan))return false;
+ if(!target.image)create_readback_target(target,width,height,drc.scanSrgb);
+ bgra=bgra_target(target);
+ ComposeQuad q;q.image=drc.scan.get();q.sourceLinear=drc.scanSrgb;q.box={0,0,float(width),float(height)};
+ record_readback(target,{q},0,buffer);
+ return true;
+}
+
 bool record_screenshot(Screen& screen,Buffer& buffer,uint32_t& width,uint32_t& height,bool& bgra) {
  if(!screen.scan||!screen.scan->image||!sampleable(*screen.scan))return false;
  const auto display=scan_display_extent(screen);
@@ -1202,28 +1236,15 @@ bool record_screenshot(Screen& screen,Buffer& buffer,uint32_t& width,uint32_t& h
  LeiaPair both;
  if(&screen==&R.tv&&(stereo::frame.mode==stereo::FullSBS||stereo::frame.mode==stereo::LeiaSR))width*=2;
  if(!width||!height)return false;
- const bool srgb=screen.scanSrgb;
- Surface target;target.width=width;target.height=height;target.format=srgb?0x41a:0x1a;target.fmt=format_info(target.format,false);
- // the TV window's format for both pictures: its pipeline exists (the GamePad window may have none)
- const VkFormat sf=R.tv.swapchain?R.tv.swapFormat:VK_FORMAT_UNDEFINED;
- if(sf==VK_FORMAT_B8G8R8A8_UNORM||sf==VK_FORMAT_B8G8R8A8_SRGB||sf==VK_FORMAT_R8G8B8A8_UNORM||sf==VK_FORMAT_R8G8B8A8_SRGB)
-  target.fmt.pixel=sf;
- bgra=target.fmt.pixel==VK_FORMAT_B8G8R8A8_UNORM||target.fmt.pixel==VK_FORMAT_B8G8R8A8_SRGB;
- create_surface_image(&target,true,VkExtent3D{width,height,1});
+ Surface target;
+ create_readback_target(target,width,height,screen.scanSrgb);
+ bgra=bgra_target(target);
  try {
   int filter=0;
   ComposeQuad q;q.image=screen.scan.get();q.sourceLinear=screen.scanSrgb;q.box={0,0,float(width),float(height)};
   auto quads=&screen==&R.tv&&stereo::frame.mode!=stereo::Off
       ? screen_quads(screen,{width,height},filter) : std::vector<ComposeQuad>{q};
-  compose(target.image,target.view,target.layout,VkExtent2D{width,height},target.fmt.pixel,quads,
-          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,0,fxaa_enabled(),nullptr,&target.use);
-  buffer=create_readback_buffer(VkDeviceSize(width)*height*4);
-  transition_image(&target,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
-  auto cmd=command_buffer();
-  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={width,height,1};
-  record::vkCmdCopyImageToBuffer(cmd,target.image,target.layout,buffer.buffer,1,&region);
-  derive_dependency(buffer.use,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-  transition_buffer(buffer,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+  record_readback(target,quads,0,buffer);
  }catch(...){destroy_surface_image(&target);if(buffer.buffer){defer_buffer(buffer);buffer={};}throw;}
  destroy_surface_image(&target);  // deferred: freed when this submission retired
  return true;

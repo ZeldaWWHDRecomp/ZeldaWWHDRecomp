@@ -87,6 +87,7 @@ runtime/src/platform/process_peak_rss.h
 runtime/src/platform/touch_options.h
 runtime/src/platform/touch_style.h
 runtime/src/platform/wayland_startup.h
+runtime/src/remote_pad/host_video.h
 runtime/src/render_objects.h
 runtime/src/render_prof.h
 runtime/src/report_header.h
