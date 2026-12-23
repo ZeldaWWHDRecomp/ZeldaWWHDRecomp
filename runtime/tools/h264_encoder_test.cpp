@@ -104,6 +104,14 @@ static void test_size() {
     assert(!host_video_size(1e9f, 480, &w, &h) && !host_video_size(4000, 2, &w, &h) && !host_video_size(2, 16000, &w, &h));
 }
 
+static void test_bits() {
+    assert(host_video_bits(854, 480, nullptr) == 854 * 480 * 5 && host_video_bits(1280, 720, "") == 1280 * 720 * 5);
+    assert(host_video_bits(64, 64, "0") == 1'500'000 && host_video_bits(1280, 4096, "x") == 6'000'000);
+    assert(host_video_bits(854, 480, "3000") == 3'000'000 && host_video_bits(854, 480, "1") == 100'000);
+    for (const char* huge : {"100001", "9223372036854775807", "99999999999999999999999"})
+        assert(host_video_bits(854, 480, huge) == 100'000'000);
+}
+
 static void test_boot_image() {
     const auto dir = std::filesystem::temp_directory_path() / ("wwhd-boot-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directory(dir);
@@ -144,6 +152,7 @@ int main() {
     test_access_unit();
     test_yuv();
     test_size();
+    test_bits();
     test_boot_image();
     assert(!host_video_wanted() && !host_video_frame({}));
     puts("h264_encoder_test: ok");

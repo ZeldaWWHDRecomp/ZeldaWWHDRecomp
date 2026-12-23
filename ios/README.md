@@ -126,7 +126,7 @@ of it, and after a lost piece it drops frames and asks for a keyframe (at most e
 On Linux the Vulkan renderer draws the same picture into a small image and reads it back without waiting;
 `remote_pad/host_video.cpp` encodes it on a thread of its own (`h264_encoder.cpp`) and skips pictures when the
 encoder is behind. `WWHD_REMOTE_VIDEO_ENCODER=libx264` (or `h264_vaapi`, `h264_nvenc`, `libopenh264`) allows only
-that encoder, `WWHD_REMOTE_VIDEO_KBPS` sets the bit rate; the log has the picture rate and times every 10 s.
+that encoder, `WWHD_REMOTE_VIDEO_KBPS` sets the bit rate (100 to 100000); the log has the picture rate and times every 10 s.
 
 Motion is sent in the phone's natural axes with the screen's rotation. The game turns it into
 controller axes the same way it does the Android device gyro (`motion::device_to_sdl`).

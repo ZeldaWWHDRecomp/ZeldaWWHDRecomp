@@ -20,6 +20,8 @@ struct HostPicture {
 bool host_video_wanted();
 // the size to draw the picture at: its own shape, at most 1280 wide, even sides; false: no usable picture
 bool host_video_size(float picture_w, float picture_h, int* width, int* height);
+// bits a second for that size, or WWHD_REMOTE_VIDEO_KBPS's (null: not set), from 100 to 100000
+int64_t host_video_bits(int width, int height, const char* kbps);
 // Never waits: with the encoder behind, the newest picture replaces the one waiting. false: not wanted
 bool host_video_frame(HostPicture p);
 void host_video_stop();  // joins the thread; the next picture starts it again

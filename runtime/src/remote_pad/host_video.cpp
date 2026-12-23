@@ -51,11 +51,6 @@ Out& out() {
     return o;
 }
 
-int64_t bit_rate(int w, int h) {  // remote_video.mm's
-    static const int64_t kbps = getenv("WWHD_REMOTE_VIDEO_KBPS") ? atoll(getenv("WWHD_REMOTE_VIDEO_KBPS")) : 0;
-    return kbps > 0 ? kbps * 1000 : std::clamp<int64_t>(int64_t(w) * h * 5, 1'500'000, 6'000'000);
-}
-
 struct Stats {  // the log, every 10 s
     Clock::time_point at = Clock::now();
     int frames = 0;
@@ -88,7 +83,7 @@ void run() {
         lk.unlock();
         if (enc.width() != p.width || enc.height() != p.height || !enc.ready()) {
             std::string why;
-            const int64_t bits = bit_rate(p.width, p.height);
+            const int64_t bits = host_video_bits(p.width, p.height, getenv("WWHD_REMOTE_VIDEO_KBPS"));
             const bool ok = enc.open(p.width, p.height, bits, &why);
             if (ok) log_msg("[remote video] GamePad screen to the phone: %s, H.264 %dx%d, %.1f Mbit/s", enc.name().c_str(),
                             p.width, p.height, double(bits) / 1e6);
@@ -142,6 +137,12 @@ bool host_video_size(float pw, float ph, int* w, int* h) {
     *w = std::min(int(std::lround(pw / 2)) * 2, 1280);
     *h = int(std::lround(float(*w) * ph / pw / 2)) * 2;
     return *h >= 2 && *h <= 4096;
+}
+
+int64_t host_video_bits(int w, int h, const char* kbps) {
+    const int64_t asked = kbps ? strtoll(kbps, nullptr, 10) : 0;
+    return asked > 0 ? std::clamp<int64_t>(asked, 100, 100'000) * 1000
+                     : std::clamp<int64_t>(int64_t(w) * h * 5, 1'500'000, 6'000'000);  // remote_video.mm's
 }
 
 bool host_video_frame(HostPicture p) {
