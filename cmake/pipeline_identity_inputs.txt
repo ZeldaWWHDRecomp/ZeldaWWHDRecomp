@@ -57,6 +57,8 @@ runtime/src/main_profile.h
 runtime/src/menu_pointer.h
 runtime/src/mods/camera_swipe.h
 runtime/src/mods/climb.h
+runtime/src/mods/cutscene_race.h
+runtime/src/mods/cutscene_skip_host.h
 runtime/src/mods/fast_forward.h
 runtime/src/mods/mod_archive.h
 runtime/src/mods/mod_json.h

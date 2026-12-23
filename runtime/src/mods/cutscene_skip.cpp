@@ -66,8 +66,8 @@ uint64_t progress() {
         }
     }
     add(ld32(GD(0x101D5FE4) + 0x24));
-    add(ld8(info + 0x5BB2));
-    add(ld8(info + 0x5BD2));
+    add(ld8(info + GI(0x5BB2)));
+    add(ld8(info + GI(0x5BD2)));
     add(ld32(info + GI(0x5C30)));
     return h;
 }
@@ -107,9 +107,9 @@ CutsceneSkipView cutscene_skip_view() {
 }
 
 void cutscene_skip_pad(input::PadState& p, bool repeat) {
-    static const bool wanted = (play_context_want(true), true);  // (the reading starts with the next step)
-    (void)wanted;
     const bool was = g_machine.skipping();
+    static bool wanted = false;  // the play context is read only while the option is on or a skip ends
+    if (const bool want = cutscene_skip() || was; want != wanted) wanted = want, play_context_want(want);
     if (was && !fast_forward_skipping()) g_machine.cancel();  // a state was loaded, the focus went, the option is off
     const double now = seconds();
     static uint32_t press = 0;
@@ -162,9 +162,9 @@ bool cutscene_skip_more_steps() {
     // a press of A is one plain frame, so what it opens never sees it held
     if (!g_machine.skipping() || g_machine.pressing()) return false;
     const uint32_t info = GD(0x1046F0B0);
-    if (!ld32(info + kPlayer)) return false;  // a stage loads: its steps only wait for the loader and audio threads
+    if (!ld32(info + GI(kPlayer))) return false;  // a stage loads: its steps only wait for the loader and audio threads
     // the event is over and no stage change follows: the player's first steps are shown ones
-    if (!ld8(info + kEventMode) && !ld8(info + kNextStageEnable)) return false;
+    if (!ld8(info + GI(kEventMode)) && !ld8(info + GI(kNextStageEnable))) return false;
     if (!g_machine.may_run_unpainted(play_context(), step())) return false;
     if (g_frame_steps && clk::now() - g_frame_start >= kFrameBudget) return false;
     g_frame_steps++;

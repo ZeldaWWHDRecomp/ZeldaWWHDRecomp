@@ -1869,7 +1869,7 @@ extern "C" void hook_027F9994(Cpu* c) {
     guest_call(c, ld32(ld32(signal + 0xC) + 0x1C), {signal, queue + kWork, 0});
     const std::atomic_ref<uint8_t> done(*mem::ptr(queue + kDone));
     while (!done.load(std::memory_order_acquire)) {
-        PPC_ENTER(0x027F9994u);  // the job's thread may share this one's core
+        PPC_ENTER(GC(0x027F9994u));  // the job's thread may share this one's core
         std::this_thread::yield();
     }
     for (auto* step : {f_027601BC, f_027601F0}) c->r[3] = queue + kLock, step(c);  // the job has left the lock

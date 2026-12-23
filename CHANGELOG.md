@@ -10,7 +10,7 @@ what is on `devel` and not released yet (also in the
 ### New
 - **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
   Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
-  watched; most scenes take 1 to 6 seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
+  watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
   play stop the skip, and a scene that cannot be skipped says so. Off by default (docs/cutscene-skip.md).
 - **Save states can sync with your save folder** (#1124, thanks keton). With a folder chosen under **Settings › Saves ›
   Save folder**, the new **Save states sync** keeps your save states in it too, under `states/`, so a cloud app carries
