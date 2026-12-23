@@ -213,9 +213,12 @@ struct H264Encoder::Impl {
         Frame* f = sw;
         if (hw) {
             if (lib.av_hwframe_get_buffer(frames, hw, 0) < 0) return std::nullopt;
+            if (lib.av_hwframe_transfer_data(hw, sw, 0) < 0) {
+                lib.av_frame_unref(hw);  // get_buffer overwrites what a frame still holds
+                return std::nullopt;
+            }
             f = hw;
         }
-        if (hw && lib.av_hwframe_transfer_data(hw, sw, 0) < 0) return std::nullopt;  // (unreferenced by close)
         f->pict[ffmpeg::pict_type(lib.major)] = key ? 1 : 0;  // AV_PICTURE_TYPE_I, _NONE
         f->pts = pts++;
         const int sent = lib.avcodec_send_frame(ctx, f);
