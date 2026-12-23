@@ -138,7 +138,9 @@ static void test_greedy_phone(const Bytes16& id, const Bytes16& token) {
         }
     };
     out(encode_hello(hello));
-    assert(until([&] { in(); return session != 0; }) && until(host_video_wanted));
+    assert(until([&] { in(); return session != 0; }));
+    out(encode_controller_info(session, {}));  // as the apps do once they have the Welcome
+    assert(until(host_video_wanted));
     const auto t0 = Clock::now();
     for (int i = 0; i < 100; i++) {
         out(encode_keyframe_request(session));
