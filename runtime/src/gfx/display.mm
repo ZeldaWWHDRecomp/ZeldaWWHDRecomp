@@ -72,6 +72,7 @@
 #include "../screenshot.h"
 #include "../dsweep.h"
 #include "hidden_presentation.h"
+#include "render_prof.h"
 
 // The game's own icon in the Dock: meta/iconTex.tga of the game folder (uncompressed 32-bit TGA,
 // 128x128 in Wind Waker HD), as the SDL host does for its windows. Nothing happens without it.
@@ -1412,7 +1413,12 @@ static void present_to_layer(Screen& scr, void (^draw)(id<MTLTexture>)) {
         scr.layer.displaySyncEnabled = sync;
         if (&scr == &R.tv) interp::set_present_vsync(sync);
     }
-    id<CAMetalDrawable> drawable = scr.visible ? [scr.layer nextDrawable] : nil;
+    id<CAMetalDrawable> drawable = nil;
+    if (scr.visible) {
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
+        drawable = [scr.layer nextDrawable];
+        if (t0) rprof::add_wait(rprof::kWaitAcquire, rprof::now_ns() - t0);
+    }
     if (!drawable) return;
     draw(drawable.texture);
     const double minimum = &scr == &R.tv && sync ? tv_minimum_duration() : 0;

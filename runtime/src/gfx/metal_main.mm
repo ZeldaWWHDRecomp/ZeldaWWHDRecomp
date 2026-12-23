@@ -41,7 +41,9 @@ void peek_retire() {
     auto pending = std::move(g_pending_peeks);
     g_pending_peeks.clear();
     for (auto& p : pending) {
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [p.cmd waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
         p.answer(p.cmd.status == MTLCommandBufferStatusCompleted);  // once: the handler may have done it
     }
 }
@@ -263,7 +265,9 @@ void wait_idle() {
         dynres_time(c);
         [c commit];
         R.cmd = nil;
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [c waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
     }
 }
 
