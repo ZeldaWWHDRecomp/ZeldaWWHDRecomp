@@ -4,6 +4,7 @@
 #include "remote_pad/host_video.h"
 #include "remote_pad/remote_pad.h"
 #include "remote_pad/pairing.h"
+#include "remote_pad/protocol.h"
 #include "decoder.h"
 #include "link.h"
 
@@ -15,9 +16,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dlfcn.h>
-#include <unistd.h>
 #include <deque>
+#include <dlfcn.h>
+#include <netinet/in.h>
+#include <set>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace mods { double game_time() { return 0; } }  // (motion.cpp)
 static std::mutex g_log_mu;
@@ -107,6 +111,49 @@ static bool has_software_encoder() {
     return false;
 }
 
+// a phone that asks for a keyframe before every picture: one at most every 250 ms, and still some
+static void test_greedy_phone(const Bytes16& id, const Bytes16& token) {
+    const int s = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(26993);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(s >= 0 && connect(s, reinterpret_cast<sockaddr*>(&to), sizeof to) == 0);
+    Hello hello;
+    hello.nonce = 77;
+    hello.id = id;
+    hello.token = token;
+    hello.video = true;
+    auto out = [&](const std::vector<uint8_t>& b) { assert(::send(s, b.data(), b.size(), 0) == ssize_t(b.size())); };
+    uint32_t session = 0;
+    std::set<uint32_t> frames, keys;
+    auto in = [&] {
+        uint8_t b[2048];
+        for (ssize_t n; (n = recv(s, b, sizeof b, MSG_DONTWAIT)) > 0;) {
+            const auto h = parse_header(b, size_t(n));
+            if (h && h->type == kWelcome) session = h->session;
+            const auto v = h && h->type == kVideo ? parse_video(b, size_t(n)) : std::nullopt;
+            if (v) frames.insert(v->frame);
+            if (v && v->key) keys.insert(v->frame);
+        }
+    };
+    out(encode_hello(hello));
+    assert(until([&] { in(); return session != 0; }) && until(host_video_wanted));
+    const auto t0 = Clock::now();
+    for (int i = 0; i < 100; i++) {
+        out(encode_keyframe_request(session));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        assert(show(854, 480, uint8_t(i), 0, 0));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        in();
+    }
+    const double s250 = std::chrono::duration<double>(Clock::now() - t0).count() / 0.25;
+    printf("%zu pictures, a keyframe asked for each: %zu keyframes\n", frames.size(), keys.size());
+    assert(frames.size() > 20 && keys.size() >= 2 && double(keys.size()) <= s250 + 2);
+    out(encode_bye(session));
+    close(s);
+}
+
 int main() {
     assert(!host_video_wanted() && !show(64, 64, 0, 0, 0) && g_alive == 0);  // nobody asks: nothing kept
     std::string why;
@@ -167,7 +214,7 @@ int main() {
     assert(show(854, 480, 0, 255, 0) && (f = screen.next()) && !f->key && decode(*f) && shown(0, 255, 0));
     // a lost piece: the next frame is a keyframe
     link.request_keyframe();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // (at most one every 250 ms)
     assert(show(854, 480, 0, 0, 255) && (f = screen.next()) && f->key && decode(*f) && shown(0, 0, 255));
     // another size: a keyframe of that size, for a phone that decodes only from there
     dec.flush();
@@ -230,6 +277,8 @@ int main() {
     link.connect(o);
     assert(until(host_video_wanted) && show(854, 480, 255, 0, 0) && (f = screen.next()) && f->key);
     link.disconnect();
+    assert(until([] { return !video_wanted(); }));
+    test_greedy_phone(id, token);
     host_video_stop();
     stop();
     puts("host_video_test: ok");

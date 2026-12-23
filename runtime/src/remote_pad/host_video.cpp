@@ -71,6 +71,7 @@ void run() {
     H264Encoder enc;
     Stats stats;
     bool key = true;
+    Clock::time_point key_at{};
     std::unique_lock lk(o.mu);
     while (!o.stop && video_wanted()) {
         if (!o.next || o.failed) {
@@ -100,11 +101,13 @@ void run() {
             lk.unlock();
         }
         const auto t0 = Clock::now();
-        if (take_keyframe_request()) key = true;
+        // (a phone that asks all the time still gets mostly small pictures)
+        if (t0 - key_at >= std::chrono::milliseconds(250) && take_keyframe_request()) key = true;
         const std::string name = enc.name();
         if (const auto au = enc.encode(p.pixels, p.bgra, key)) {
             const auto t1 = Clock::now();
             send_video(au->avcc.data(), au->avcc.size(), au->key, p.time_ns, uint16_t(p.width), uint16_t(p.height));
+            if (au->key) key_at = t0;
             key = false;
             const auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
             stats.add(ms(t1 - t0), ms(t1.time_since_epoch()) - double(p.time_ns) / 1e6, au->avcc.size());
