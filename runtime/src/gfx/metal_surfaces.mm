@@ -18,6 +18,7 @@
 #include "gfx/artistic_mips.h"
 #include "gx2_texture_regs.h"
 #include "metal.h"
+#include "metal_memo.h"
 #include "runtime.h"
 #include "dynres.h"
 #include "write_watch.h"
@@ -28,6 +29,23 @@ Latte::E_GX2SURFFMT LatteTexture_ReconstructGX2Format(const Latte::LATTE_SQ_TEX_
 
 namespace gfx {
 
+// Per-frame target memos; WWHD_MTL_CPU_MEMO=0 disables all (metal_memo.h).
+static const bool g_memo_target = mtlmemo::memo_on("WWHD_MTL_MEMO_TARGET");
+// s is borrowed from R.surfaces and dropped when a surface is added.
+struct TargetMemo {
+    uint64_t frame = ~0ull; size_t surfaces = 0;
+    uint32_t words[6] = {};
+    gfx::SizeRequest req{};
+    Surface* s = nullptr; uint32_t slice = 0; bool valid = false;
+    bool hit(const uint32_t* kw, const gfx::SizeRequest& r) const {
+        return valid && frame == R.frame && surfaces == R.surfaces.size() && s && !memcmp(words, kw, sizeof words) &&
+               req.claim == r.claim && req.renews == r.renews && req.keeps == r.keeps;
+    }
+    void store(const uint32_t* kw, const gfx::SizeRequest& r, Surface* out, uint32_t sl) {
+        frame = R.frame; surfaces = R.surfaces.size(); memcpy(words, kw, sizeof words);
+        req = r; s = out; slice = sl; valid = true;
+    }
+};
 
 static MTLTextureType texture_type(uint32_t dim, uint32_t slices) {
     switch ((Latte::E_DIM)dim) {
@@ -488,6 +506,7 @@ Surface* find_or_create_surface(const SurfaceDesc& d, bool forRendering) {
             s->isDepth ? " depth" : "", (unsigned long)s->tex.width, (unsigned long)s->tex.height);
     Surface* raw = s.get();
     R.surfaces.emplace(d.addr, std::move(s));
+    if (!forRendering) R.cpuSurfaces.push_back(raw);
     // format views of one guest surface (adopt_newer_alias): flag them once, so lookups stay cheap
     if (!raw->isDepth && !raw->fmt.compressed && raw->fmt.convert == Convert::NONE) {
         auto views = R.surfaces.equal_range(d.addr);
@@ -509,6 +528,15 @@ constexpr uint32_t kDim2D = 1, kDim3D = 2, kDim2DArray = 5;
 Surface* color_target(const uint32_t* regs, int i, uint32_t* slice, gfx::SizeRequest claim) {
     uint32_t base = regs[mmCB_COLOR0_BASE + i];
     if (!base) return nullptr;
+    static TargetMemo memo[8];
+    const uint32_t kw[6] = {base, regs[mmCB_COLOR0_SIZE + i], regs[mmCB_COLOR0_INFO + i], regs[mmCB_COLOR0_TILE + i],
+                           regs[mmCB_COLOR0_FRAG + i], regs[mmCB_COLOR0_VIEW + i]};
+    if (g_memo_target && i >= 0 && i < 8 && memo[i].hit(kw, claim)) {
+        auto& m = memo[i];
+        m.s->sizeClaim.request(claim, R.frame);
+        if (slice) *slice = m.slice;
+        return m.s;
+    }
     uint32_t size = regs[mmCB_COLOR0_SIZE + i], info = regs[mmCB_COLOR0_INFO + i];
     uint32_t pitch = ((size & 0x3FF) + 1) * 8;
     uint32_t height = (((size >> 10) & 0xFFFFF) + 1) * 64 / pitch;
@@ -529,12 +557,21 @@ Surface* color_target(const uint32_t* regs, int i, uint32_t* slice, gfx::SizeReq
     d.slices = slices;
     d.dim = volume ? kDim3D : slices > 1 ? kDim2DArray : kDim2D;
     d.sizeRequest = claim;
-    return find_or_create_surface(d, true);
+    Surface* out = find_or_create_surface(d, true);
+    if (g_memo_target && i >= 0 && i < 8 && out) memo[i].store(kw, claim, out, slice ? *slice : 0);
+    return out;
 }
 
 Surface* depth_target(const uint32_t* regs, uint32_t* slice) {
     uint32_t base = regs[mmDB_DEPTH_BASE];
     if (!base) return nullptr;
+    static TargetMemo memo;
+    const uint32_t kw[6] = {base, regs[gx2::kDepthSlicesReg], regs[mmDB_DEPTH_VIEW], regs[mmDB_DEPTH_SIZE],
+                           regs[mmDB_DEPTH_INFO], regs[mmDB_HTILE_DATA_BASE]};
+    if (g_memo_target && memo.hit(kw, {})) {
+        if (slice) *slice = memo.slice;
+        return memo.s;
+    }
     uint32_t slices = std::max<uint32_t>(regs[gx2::kDepthSlicesReg], 1);
     if (slice) *slice = slices > 1 ? std::min<uint32_t>(regs[mmDB_DEPTH_VIEW] & 0x7FF, slices - 1) : 0;
     uint32_t size = regs[mmDB_DEPTH_SIZE], info = regs[mmDB_DEPTH_INFO];
@@ -551,7 +588,9 @@ Surface* depth_target(const uint32_t* regs, uint32_t* slice) {
     d.isDepth = true;
     d.slices = slices;
     d.dim = slices > 1 ? kDim2DArray : kDim2D;
-    return find_or_create_surface(d, true);
+    Surface* out = find_or_create_surface(d, true);
+    if (g_memo_target && out) memo.store(kw, {}, out, slice ? *slice : 0);
+    return out;
 }
 
 Surface* surface_from_color_buffer(uint32_t addr, uint32_t* firstSlice, uint32_t* numSlices) {

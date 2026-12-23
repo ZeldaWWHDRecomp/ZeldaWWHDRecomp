@@ -654,9 +654,10 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (addr < (uint64_t)b + n && b < end) return true;
         return false;
     };
-    for (auto& [a, s] : R.surfaces)
+    for (Surface* s : R.cpuSurfaces) {
+        const uint32_t a = s->addr;
         // MEM1 holds render targets; CPU-side surfaces there are views of GPU data, not CPU uploads
-        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s.get())) {
+        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s)) {
             s->lastCheckedFrame = ~0ull;
             s->dirty = true;
             g_stat_invalidated_surfaces++;
@@ -664,6 +665,7 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (getenv("WWHD_LOG_INVALIDATE") && lg++ < 300)
                 LOG("[inval]   marks %08X %ux%u fmt %X size %X (range %08X+%X)", a, s->width, s->height, s->format, s->dataSize, addr, size);
         }
+    }
 }
 
 }  // namespace gfx
