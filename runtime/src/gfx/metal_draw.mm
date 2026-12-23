@@ -254,7 +254,7 @@ static Upload submitted_upload(uint32_t addr, uint32_t size, const uint8_t* byte
 // draws while the range is unchanged and its upload chunk is current. Without write tracking: as
 // before. (Uniform blocks of display lists use their submitted bytes, gx2/submitted_uniforms.h.)
 // WWHD_METAL_VB_COPY=0 / WWHD_METAL_UBO_COPY=0 bind those from guest memory again (comparisons).
-enum GuestRangeKind { kRangeVertex, kRangeUniform, kRangeKinds };
+enum GuestRangeKind { kRangeVertex, kRangeUniform, kRangeIndex, kRangeKinds };
 struct GuestRange {
     uint64_t stamp = 0;          // write stamp when armed (static) or when copied (dynamic)
     uint64_t checkedFrame = ~0ull, seq = 0;
@@ -267,7 +267,8 @@ static uint64_t g_range_copy_bytes[kRangeKinds], g_range_copies[kRangeKinds];
 static bool rewritten_copy(GuestRangeKind kind, uint32_t addr, uint32_t size, Upload& out) {
     static const bool off[kRangeKinds] = {
         getenv("WWHD_METAL_VB_COPY") && !atoi(getenv("WWHD_METAL_VB_COPY")),
-        getenv("WWHD_METAL_UBO_COPY") && !atoi(getenv("WWHD_METAL_UBO_COPY"))};
+        getenv("WWHD_METAL_UBO_COPY") && !atoi(getenv("WWHD_METAL_UBO_COPY")),
+        false};
     if (off[kind] || !wwatch::active() || !size) return false;
     GuestRange& r = g_guest_ranges[kind][(uint64_t)addr << 32 | size];
     if (!r.dynamic) {
@@ -2236,6 +2237,17 @@ static bool expand_indices(uint32_t prim, uint32_t count, bool indexed, Idx idx,
     return true;
 }
 
+static bool native_prim(uint32_t prim, MTLPrimitiveType& type) {
+    switch (prim) {
+    case 1: type = MTLPrimitiveTypePoint; return true;
+    case 2: type = MTLPrimitiveTypeLine; return true;
+    case 3: type = MTLPrimitiveTypeLineStrip; return true;
+    case 4: type = MTLPrimitiveTypeTriangle; return true;
+    case 6: type = MTLPrimitiveTypeTriangleStrip; return true;
+    default: return false;
+    }
+}
+
 static bool build_indices(uint32_t prim, uint32_t count, uint32_t indexType, uint32_t indexAddr, std::vector<uint32_t>& out,
                           MTLPrimitiveType& type) {
     if (!indexAddr) return expand_indices(prim, count, false, [](uint32_t i) { return i; }, out, type);
@@ -2701,7 +2713,7 @@ void report_skips(bool log) {  // (log: rprof::stats_logs(); the counters are re
         size_t dynamicRanges = 0;
         for (auto& [key, r] : g_guest_ranges[k]) dynamicRanges += r.dynamic;
         if (log) LOG("[gfx] last 300 frames: %llu rewritten %s copies (%.1f MiB); %zu of %zu ranges rewritten by the CPU",
-            (unsigned long long)g_range_copies[k], k == kRangeVertex ? "vertex buffer" : "uniform block",
+            (unsigned long long)g_range_copies[k], k == kRangeVertex ? "vertex buffer" : k == kRangeIndex ? "index buffer" : "uniform block",
             g_range_copy_bytes[k] / 1048576.0, dynamicRanges, g_guest_ranges[k].size());
         g_range_copies[k] = g_range_copy_bytes[k] = 0;
     }
@@ -3063,9 +3075,54 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
 
     // textures must be uploaded before the render encoder opens
     static std::vector<uint32_t> indices;  // render thread only; keeps its capacity between draws
-    MTLPrimitiveType ptype;
+    static std::vector<uint16_t> indices16;
+    MTLPrimitiveType ptype{};
+    // Native primitives/little-endian indices bind the guest index buffer directly;
+    // 16-bit big-endian indices are swapped into a u16 upload. WWHD_MTL_NATIVE_INDICES=0 disables.
+    static const bool nativeIndices = mtlmemo::env_on(getenv("WWHD_MTL_NATIVE_INDICES"));
+    bool directIndex = false;
+    MTLIndexType directIndexType = MTLIndexTypeUInt32;
+    __unsafe_unretained id<MTLBuffer> directIndexBuffer = nil;
+    NSUInteger directIndexOffset = 0;
+    uint32_t directIndexCount = 0;
     if (backdropReplay) { indices = backdropBindings->indices; ptype = backdropBindings->primitive; }
-    else if (!build_indices(prim, count, indexType, indexAddr, indices, ptype)) { g_skip[SK_PRIM]++; return; }
+    else if (nativeIndices && !captureDraw && indexAddr && (indexType == 0 || indexType == 1) &&
+             native_prim(prim, ptype)) {
+        const uint32_t elem = indexType == 0 ? 2 : 4;
+        const uint64_t bytes = uint64_t(count) * elem;
+        __unsafe_unretained id<MTLBuffer> gb = nil;
+        uint32_t goff = 0;
+        if (bytes <= 0xFFFFFFFFu) {
+            for (auto& g : R.guest) {
+                const uint64_t o = uint64_t(indexAddr) - g.base;
+                if (o < g.size && o + bytes <= g.size) { gb = g.buf; goff = (uint32_t)o; break; }
+            }
+        }
+        if (gb && (goff % elem) == 0) {
+            Upload u{nil, 0};
+            const bool copied = rewritten_copy(kRangeIndex, indexAddr, uint32_t(bytes), u);
+            directIndex = true;
+            directIndexType = indexType == 0 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
+            directIndexCount = count;
+            directIndexBuffer = copied ? u.buf : gb;
+            directIndexOffset = copied ? u.offset : goff;
+        } else if (!build_indices(prim, count, indexType, indexAddr, indices, ptype)) { g_skip[SK_PRIM]++; return; }
+    } else if (nativeIndices && !captureDraw && indexAddr && indexType == 4 && native_prim(prim, ptype)) {
+        // 16-bit big-endian: swap to u16 instead of expanding to u32.
+        const uint8_t* p = mem::ptr(indexAddr);
+        indices16.resize(count);
+        for (uint32_t i = 0; i < count; i++) {
+            uint16_t v; memcpy(&v, p + 2 * i, 2);
+            indices16[i] = __builtin_bswap16(v);
+        }
+        rprof::UploadKind uploads(rprof::kUpIndex);
+        Upload u = upload(indices16.data(), uint32_t(indices16.size() * 2));
+        directIndex = true;
+        directIndexType = MTLIndexTypeUInt16;
+        directIndexCount = count;
+        directIndexBuffer = u.buf;
+        directIndexOffset = u.offset;
+    } else if (!build_indices(prim, count, indexType, indexAddr, indices, ptype)) { g_skip[SK_PRIM]++; return; }
     if (captureDraw) {
         capturedBindings->indices = indices; capturedBindings->primitive = ptype;
         capturedBindings->vertex = vs; capturedBindings->pixel = ps;
@@ -3249,7 +3306,16 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
     DLOG("[draw]   -> target %ux%u fmt %lu depth %d (slice %u of %u) vp %.0f,%.0f %.0fx%.0f", w, h,
          colors[0] ? (unsigned long)colors[0]->fmt.pixel : 0, depth != nullptr, depthSlice, depth ? depth->slices : 0, vp.originX,
          vp.originY, vp.width, vp.height);
-    if (indices.empty()) {
+    if (directIndex) {
+        [enc drawIndexedPrimitives:ptype
+                        indexCount:directIndexCount
+                         indexType:directIndexType
+                       indexBuffer:directIndexBuffer
+                 indexBufferOffset:directIndexOffset
+                     instanceCount:instances
+                        baseVertex:baseVertex
+                      baseInstance:0];
+    } else if (indices.empty()) {
         [enc drawPrimitives:ptype vertexStart:baseVertex vertexCount:count instanceCount:instances];
     } else {
         rprof::UploadKind uploads(rprof::kUpIndex);
