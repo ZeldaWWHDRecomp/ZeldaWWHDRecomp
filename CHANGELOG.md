@@ -133,6 +133,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
+  Mode the built-in gyro could stay silent until the Steam menu was opened. The game now switches the sensors on itself
+  while the Controller gyro source uses them. `WWHD_DECK_IMU=0` turns this off.
 - **Phone GamePad: nothing is streamed until the phone answers** (#1132, thanks Pyronewbic). A connection request with
   a forged sender address could make the game send the GamePad picture and sound to a device that never asked. Now only
   the welcome reply goes out until the phone shows it received it. The phone apps need no update.
