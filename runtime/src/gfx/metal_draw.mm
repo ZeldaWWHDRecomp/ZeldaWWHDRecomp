@@ -264,7 +264,7 @@ struct GuestRange {
 };
 static std::unordered_map<uint64_t, GuestRange> g_guest_ranges[kRangeKinds];
 static uint64_t g_range_copy_bytes[kRangeKinds], g_range_copies[kRangeKinds];
-static bool rewritten_copy(GuestRangeKind kind, uint32_t addr, uint32_t size, Upload& out) {
+static bool rewritten_copy(GuestRangeKind kind, uint32_t addr, uint32_t size, Upload& out, bool snapshotNow = false) {
     static const bool off[kRangeKinds] = {
         getenv("WWHD_METAL_VB_COPY") && !atoi(getenv("WWHD_METAL_VB_COPY")),
         getenv("WWHD_METAL_UBO_COPY") && !atoi(getenv("WWHD_METAL_UBO_COPY")),
@@ -272,10 +272,15 @@ static bool rewritten_copy(GuestRangeKind kind, uint32_t addr, uint32_t size, Up
     if (off[kind] || !wwatch::active() || !size) return false;
     GuestRange& r = g_guest_ranges[kind][(uint64_t)addr << 32 | size];
     if (!r.dynamic) {
-        if (r.checkedFrame == ~0ull) { r.stamp = wwatch::arm(addr, size); r.checkedFrame = R.frame; return false; }
-        if (r.checkedFrame == R.frame) return false;  // checked this frame
-        r.checkedFrame = R.frame;
-        if (!wwatch::written_since(addr, size, r.stamp)) return false;
+        if (r.checkedFrame == ~0ull) {
+            r.stamp = wwatch::arm(addr, size);
+            r.checkedFrame = R.frame;
+            if (!snapshotNow) return false;
+        } else {
+            if (r.checkedFrame == R.frame) return false;  // checked this frame
+            r.checkedFrame = R.frame;
+            if (!wwatch::written_since(addr, size, r.stamp)) return false;
+        }
         r.dynamic = true;
         r.copy = Upload{nil, 0};
     }
@@ -1821,7 +1826,7 @@ static inline void bind_support_bytes(__unsafe_unretained id<MTLRenderCommandEnc
             return;
         }
         setBytes();
-        s.buf = nil; s.off = 0; s.bytes = true; s.data.swap(scratch);
+        s.buf = nil; s.off = 0; s.bytes = true; s.data = scratch;
         return;
     }
     setBytes();
@@ -1988,6 +1993,9 @@ static void bind_stage(__unsafe_unretained id<MTLRenderCommandEncoder> enc, cons
         if (!g_support_reuse || sc.dec != dec || sc.buf.size() != allocSize) {
             sc.buf.assign(allocSize, 0);
             sc.dec = dec;
+        } else {
+            // padding / remapped blocks whose address is 0 are not written below: clear before reusing
+            std::fill(sc.buf.begin(), sc.buf.end(), 0);
         }
         std::vector<uint8_t>& buf = sc.buf;
         float* f = (float*)buf.data();
@@ -3077,8 +3085,8 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
     static std::vector<uint32_t> indices;  // render thread only; keeps its capacity between draws
     static std::vector<uint16_t> indices16;
     MTLPrimitiveType ptype{};
-    // Native primitives/little-endian indices bind the guest index buffer directly;
-    // 16-bit big-endian indices are swapped into a u16 upload. WWHD_MTL_NATIVE_INDICES=0 disables.
+    // Native primitives and raw 16/32-bit little-endian index snapshots (no u32 expansion; a cached copy
+    // when write tracking can reuse it) and swapped 16-bit big-endian u16 uploads. WWHD_MTL_NATIVE_INDICES=0 disables.
     static const bool nativeIndices = mtlmemo::env_on(getenv("WWHD_MTL_NATIVE_INDICES"));
     bool directIndex = false;
     MTLIndexType directIndexType = MTLIndexTypeUInt32;
@@ -3090,22 +3098,27 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
              native_prim(prim, ptype)) {
         const uint32_t elem = indexType == 0 ? 2 : 4;
         const uint64_t bytes = uint64_t(count) * elem;
-        __unsafe_unretained id<MTLBuffer> gb = nil;
-        uint32_t goff = 0;
+        bool inGuest = false;
         if (bytes <= 0xFFFFFFFFu) {
             for (auto& g : R.guest) {
                 const uint64_t o = uint64_t(indexAddr) - g.base;
-                if (o < g.size && o + bytes <= g.size) { gb = g.buf; goff = (uint32_t)o; break; }
+                if (o < g.size && o + bytes <= g.size) { inGuest = true; break; }
             }
         }
-        if (gb && (goff % elem) == 0) {
+        if (inGuest) {
             Upload u{nil, 0};
-            const bool copied = rewritten_copy(kRangeIndex, indexAddr, uint32_t(bytes), u);
+            bool copied = false;
+            if (!g_snapshot && wwatch::active())
+                copied = rewritten_copy(kRangeIndex, indexAddr, uint32_t(bytes), u, true);
+            if (!copied) {
+                rprof::UploadKind uploads(rprof::kUpIndex);
+                u = upload(mem::ptr(indexAddr), uint32_t(bytes));
+            }
             directIndex = true;
             directIndexType = indexType == 0 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32;
             directIndexCount = count;
-            directIndexBuffer = copied ? u.buf : gb;
-            directIndexOffset = copied ? u.offset : goff;
+            directIndexBuffer = u.buf;
+            directIndexOffset = u.offset;
         } else if (!build_indices(prim, count, indexType, indexAddr, indices, ptype)) { g_skip[SK_PRIM]++; return; }
     } else if (nativeIndices && !captureDraw && indexAddr && indexType == 4 && native_prim(prim, ptype)) {
         // 16-bit big-endian: swap to u16 instead of expanding to u32.

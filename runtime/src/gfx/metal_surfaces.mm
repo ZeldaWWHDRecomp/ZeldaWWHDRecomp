@@ -38,8 +38,8 @@ struct TargetMemo {
     gfx::SizeRequest req{};
     Surface* s = nullptr; uint32_t slice = 0; bool valid = false;
     bool hit(const uint32_t* kw, const gfx::SizeRequest& r) const {
-        return valid && frame == R.frame && surfaces == R.surfaces.size() && s && !memcmp(words, kw, sizeof words) &&
-               req.claim == r.claim && req.renews == r.renews && req.keeps == r.keeps;
+        return valid && frame == R.frame && surfaces == R.surfaces.size() && s && !s->formatViews &&
+               !memcmp(words, kw, sizeof words) && req.claim == r.claim && req.renews == r.renews && req.keeps == r.keeps;
     }
     void store(const uint32_t* kw, const gfx::SizeRequest& r, Surface* out, uint32_t sl) {
         frame = R.frame; surfaces = R.surfaces.size(); memcpy(words, kw, sizeof words);

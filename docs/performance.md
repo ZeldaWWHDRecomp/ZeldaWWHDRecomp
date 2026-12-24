@@ -785,7 +785,7 @@ Flags default on unless noted; unset, empty or nonzero enables, `0` disables.
 | `WWHD_MTL_MEMO_PIPELINE` | on | last pipeline entry | rehash pipeline state per draw |
 | `WWHD_MTL_MEMO_RESERVE` | on | reserve lookup maps at cache load | leave growth to insertion |
 | `WWHD_MTL_FUSE_SMALL_REGS` | on | per-word path for writes up to 16 words | use the bulk path |
-| `WWHD_MTL_NATIVE_INDICES` | on | native primitives, direct LE index buffers, swapped u16 BE indices | expand all indices to u32 |
+| `WWHD_MTL_NATIVE_INDICES` | on | native primitives, raw LE 16/32-bit index snapshots, swapped u16 BE indices | expand all indices to u32 |
 | `WWHD_MTL_TEXTURE_STAGING` | unset (own buffers) | `pool`: stage levels through the upload pool within the next budget | force own buffers |
 | `WWHD_MTL_TEXTURE_STAGING_MB` | 16 | MiB of pool staging per command buffer | cap or expand staging |
 | `WWHD_MTL_SHADER_KEY_VERIFY` | off | `1`: re-translate each new wide key and compare MSL/bindings | diagnostic only; leave off |
