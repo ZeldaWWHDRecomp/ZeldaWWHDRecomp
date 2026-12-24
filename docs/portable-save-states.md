@@ -32,8 +32,8 @@ states in `<save folder>/states/` too. The choice is per install and applies at 
   (`autosave/autosaveN.wwstate`), with their `.records`.
 
 Only the portable kinds above move to the chosen folder. Full states (`slotN.bin`), Crash Recovery,
-screenshots (`slotN.png`) and settings (`save_options.cfg`, `full_save_states.cfg`,
-`full_save_path.cfg`) stay in the local states folder; with **Manual save slots only**, Last session
+screenshots (`slotN.png`), slot names (`slot_names.cfg`) and settings (`save_options.cfg`,
+`full_save_states.cfg`, `full_save_path.cfg`) stay in the local states folder; with **Manual save slots only**, Last session
 and Auto saves stay local as well. A chosen save folder's sync uses the same `wwhd-playing.lock` as
 the save files.
 
@@ -78,6 +78,18 @@ newer one; when a portable state is the newer one and an older full state (`slot
 there, the Saves tab says so under the slot ("also holds an older full state (slotN.bin, 273 MB)")
 and the log notes it when saving, so the large file is not forgotten (delete it in the states
 folder if you no longer need it).
+
+## Slot names
+
+**Rename**, left of **Save** in the Saves tab, gives slot 1-5 a name of up to 32 characters (emoji count as
+two; an empty name removes it). An empty slot can't be renamed; Last session, auto saves and Crash Recovery have no names.
+
+A name belongs to the slot, not to the state in it: saving over the slot keeps the name, and it shows for
+whichever kind the slot holds. The names are in one text file, `slot_names.cfg` (`slot1=Before the fight`), in the
+local states folder. The state files are unchanged, so older versions load them as before, and a
+missing or damaged names file only means no names. The names stay on this computer: **Save states sync**
+does not copy them, and a state shared for a bug report does not carry its slot's name
+(`runtime/src/state_names.h`, tested by `runtime/tools/state_names_test.cpp`).
 
 ## When a portable state can be saved
 

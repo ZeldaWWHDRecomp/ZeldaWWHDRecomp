@@ -103,6 +103,7 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "portable_state.h"
 #include "portable_restart.h"
 #include "state_files.h"
+#include "state_names.h"
 #include "fixed_seed.h"
 #include "hle/os_time.h"
 #include "state_memory.h"
@@ -1887,6 +1888,20 @@ int full_env() {  // 1 / 0 forced by the environment, -1 not forced
     return v;
 }
 
+// the player's names for slots 1..5 (state_names.h), read once
+std::mutex g_names_mu;
+bool g_names_read = false;
+state_names::Names g_names;
+std::string names_path() { return state_dir() + "/" + state_names::kFile; }
+const state_names::Names& slot_names() {  // (under g_names_mu)
+    if (!g_names_read) {
+        g_names_read = true;
+        std::string text, why;
+        if (read_text(names_path(), text, why)) g_names = state_names::parse(text);
+    }
+    return g_names;
+}
+
 // which file of a slot to load: the newer one
 bool newer_is_portable(int slot) {
     struct stat a{}, b{};
@@ -2017,7 +2032,27 @@ SlotInfo slot_info(int slot) {
         info.older_other = true;
         info.older_bytes = (uint64_t)st.st_size;
     }
+    if (info.used && slot >= 1 && slot <= kSlots) {
+        std::lock_guard<std::mutex> lk(g_names_mu);
+        info.name = slot_names()[size_t(slot)];
+    }
     return info;
+}
+
+bool set_slot_name(int slot, const std::string& name) {
+    if (slot < 1 || slot > kSlots) return false;
+    std::lock_guard<std::mutex> lk(g_names_mu);
+    state_names::Names names = slot_names();
+    names[size_t(slot)] = state_names::clean(name);
+    if (names == g_names) return true;
+    const std::string path = names_path(), tmp = path + ".tmp";
+    if (!write_text(tmp, state_names::format(names)) || !host::replace_file(tmp, path)) {
+        remove(tmp.c_str());
+        LOG("[savestate] %s could not be written: the names stay as they were", path.c_str());
+        return false;
+    }
+    g_names = names;
+    return true;
 }
 
 void request_save_full(int slot) {

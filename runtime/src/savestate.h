@@ -75,6 +75,7 @@ struct SlotInfo {
     bool used = false;
     bool compatible = true;
     bool portable = false;  // the slot's (newer) file is a portable state
+    std::string name;  // the player's name for the slot (slots 1..5, state_names.h; "" none)
     std::string when;  // local time of the save
     std::string controller; // empty for legacy states
     std::string area;  // stage name, if known
@@ -84,6 +85,9 @@ struct SlotInfo {
 };
 SlotInfo slot_info(int slot);           // 1..5 (101..103: crash recovery's automatic states, crashrec.h;
                                         //  110: last session, 111..113: auto saves, save_convenience.h)
+// The player's name for slot 1..5, kept on this computer (state_names.h); cleaned up first, "" removes it. False:
+// it could not be stored and the old name stays.
+bool set_slot_name(int slot, const std::string& name);
 void request_save(int slot);            // the kind full_states() selects (automatic states: always full)
 // request_save, and `done` once the slot file is written (ok) or the save gave up (message in `why`;
 // a portable state is refused while Link is not under the player's control); it runs on a background
