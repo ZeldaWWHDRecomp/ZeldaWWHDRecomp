@@ -45,6 +45,10 @@ void dump_hdr_curves(Screen& screen,const std::string& path);
 // `buffer` (a new readback buffer) in the current command buffer; read it once that submission
 // completed. False: nothing recorded
 bool record_screenshot(Screen& screen,Buffer& buffer,uint32_t& width,uint32_t& height,bool& bgra);
+// a phone's GamePad screen (remote_pad/host_video.h): the same for the GamePad picture alone, scaled to the size of
+// `target` and `buffer`, which the caller keeps (made by the first call, `target` empty). False: nothing recorded
+int phone_pictures_kept();  // (the smoke test)
+bool record_gamepad_picture(Surface& target,Buffer& buffer,uint32_t width,uint32_t height,bool& bgra);
 // the gameplay mod HUDs (climb's stamina wheel, the run/swim boost's bar), drawn into the TV scan
 // image (as mods/mod_hud.mm does on Metal)
 void draw_mod_overlay(Surface& scan, VkExtent2D displayExtent);

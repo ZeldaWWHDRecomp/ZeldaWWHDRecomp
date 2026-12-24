@@ -42,7 +42,10 @@ Graphics > Renderer (then the phone gets no picture, and its settings say so).
    list must be listed again, a typed address must answer, within 5 seconds. After **Disconnect** the
    app stays on the list.
 
-**On Linux** the same steps work without the picture (not there yet), and without Bonjour the game is
+**On Linux** the same steps work. The picture needs the system's FFmpeg (libavcodec 58 to 63, FFmpeg 4.4 to 9;
+nothing is bundled) with an H.264 encoder that works: VA-API (AMD, Intel) or NVENC on the graphics card, else
+libx264 or OpenH264 on the processor. Without one, everything but the picture works, and Settings > Controls >
+Phone GamePad and the log say why. Without Bonjour the game is
 never listed: enter the computer's address on the phone. `ip -4 addr` shows it (the `inet` line of the
 Wi-Fi or Ethernet interface, such as `inet 192.168.1.20/24`: enter `192.168.1.20`, without the `/24`).
 Allow UDP port 26770 (or your `WWHD_REMOTE_PAD` port) in the firewall: `sudo ufw allow 26770/udp` with
@@ -117,9 +120,13 @@ game, 3 s on the phone, which then says Hello again.
 
 Video: each present, the game draws the GamePad picture as it does for its GamePad window into an
 IOSurface (854 x 480, or that shape up to 1280 wide when the picture is rendered larger), and the
-hardware encoder turns it into H.264 without frame reordering (about 6 Mbit/s). Frames go out in pieces
+hardware encoder turns it into H.264 without frame reordering (about 2 Mbit/s, up to 6 for a larger picture). Frames go out in pieces
 of at most 1400 bytes; a keyframe carries its SPS and PPS. The phone shows a frame as soon as it has all
 of it, and after a lost piece it drops frames and asks for a keyframe (at most every 250 ms).
+On Linux the Vulkan renderer draws the same picture into a small image and reads it back without waiting;
+`remote_pad/host_video.cpp` encodes it on a thread of its own (`h264_encoder.cpp`) and skips pictures when the
+encoder is behind. `WWHD_REMOTE_VIDEO_ENCODER=libx264` (or `h264_vaapi`, `h264_nvenc`, `libopenh264`) allows only
+that encoder, `WWHD_REMOTE_VIDEO_KBPS` sets the bit rate (100 to 100000); the log has the picture rate and times every 10 s.
 
 Motion is sent in the phone's natural axes with the screen's rotation. The game turns it into
 controller axes the same way it does the Android device gyro (`motion::device_to_sdl`).
@@ -127,9 +134,8 @@ controller axes the same way it does the Android device gyro (`motion::device_to
 ## Roadmap
 
 1. ~~Input: controller, touch, gyro~~
-2. ~~The GamePad picture on the phone~~ (Metal renderer; the Vulkan renderer later)
+2. ~~The GamePad picture on the phone~~ (macOS: the Metal renderer; Linux: Vulkan)
 3. ~~Rumble~~ (Core Haptics on the controller, else the phone); ~~GamePad sound~~ (48 kHz PCM, 40 ms jitter buffer)
 4. ~~A setting in the game, pairing with a code~~, ~~an app icon~~, ~~the phone's keyboard for the game's text~~
-5. ~~Linux (the SDL host): input, touch, gyro, rumble, sound and the keyboard~~. No picture there yet:
-   Linux and Windows have no system video encoder like VideoToolbox, so it would need a third-party
-   encoder library. No Bonjour on Linux either: enter the computer's address on the phone. Windows: not yet.
+5. ~~Linux (the SDL host): input, touch, gyro, rumble, sound, the keyboard and the picture~~ (through the
+   system's FFmpeg). No Bonjour on Linux: enter the computer's address on the phone. Windows: not yet.

@@ -5,14 +5,14 @@
 //   - its motion sensors are the GamePad's gyro under Settings > Controls > Gyro > "Device gyro";
 //   - its keyboard answers the game's text prompts (the name of a new file; overlay/text_entry.cpp);
 //   - it shows the GamePad screen: the renderer encodes the picture it draws for the GamePad window
-//     (gfx/remote_video.mm, Metal) and sends it here.
+//     (macOS: gfx/remote_video.mm, Metal; Linux: host_video.h, Vulkan) and sends it here.
 //
 // Off by default: Settings > Controls > Phone GamePad (saved as "remotePad"), or WWHD_REMOTE_PAD=1
 // (or =<port>), which keeps it on whatever the setting says. While on, the game listens on UDP port 26770
 // (remote_pad::kDefaultPort) and advertises itself over Bonjour (macOS) so the phone finds it. A phone must be
 // paired first: Settings opens with a code to type on the phone (pairing.h).
 //
-// Hosts: the macOS AppKit host (gfx/input.mm) and the Linux SDL host (platform/input_sdl.cpp, no picture) read it. Threads: all functions are safe from any thread.
+// Hosts: the macOS AppKit host (gfx/input.mm) and the Linux SDL host (platform/input_sdl.cpp) read it. Threads: all functions are safe from any thread.
 #pragma once
 #include "protocol.h"
 

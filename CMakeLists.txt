@@ -1380,6 +1380,39 @@ option(WWHD_GAMEPAD_CLIENT "build linux-gamepad's wwhd-gamepad and its tests" ${
 if(WWHD_GAMEPAD_CLIENT AND NOT WIN32 AND NOT ANDROID)
   add_subdirectory(linux-gamepad)
 endif()
+# the Linux game's GamePad picture (remote_pad/host_video.h): what needs no FFmpeg, then end to end over loopback
+# with linux-gamepad's decoder and this machine's FFmpeg
+if(NOT WIN32)
+  add_executable(h264_encoder_test runtime/tools/h264_encoder_test.cpp runtime/src/remote_pad/h264_encoder.cpp
+                 runtime/src/remote_pad/host_video.cpp)
+  target_include_directories(h264_encoder_test PRIVATE runtime/src)
+  target_compile_options(h264_encoder_test PRIVATE -UNDEBUG)
+  target_link_libraries(h264_encoder_test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+  if(TARGET gamepad_core AND WWHD_AVCODEC_FOUND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(h264_encoder_test PRIVATE WWHD_HAVE_AVCODEC_HEADERS)
+    target_include_directories(h264_encoder_test PRIVATE ${WWHD_AVCODEC_INCLUDE_DIRS})
+  endif()
+  add_test(NAME h264_encoder COMMAND h264_encoder_test)
+  set_tests_properties(h264_encoder PROPERTIES TIMEOUT 60)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  add_executable(h264_encoder_fail_test runtime/tools/h264_encoder_fail_test.cpp runtime/src/remote_pad/h264_encoder.cpp)
+  target_include_directories(h264_encoder_fail_test PRIVATE runtime/src)
+  target_compile_options(h264_encoder_fail_test PRIVATE -UNDEBUG)
+  target_link_libraries(h264_encoder_fail_test PRIVATE ${CMAKE_DL_LIBS})
+  set_target_properties(h264_encoder_fail_test PROPERTIES ENABLE_EXPORTS ON)  # (the encoder finds its FFmpeg in it)
+  add_test(NAME h264_encoder_fail COMMAND h264_encoder_fail_test)
+  set_tests_properties(h264_encoder_fail PROPERTIES TIMEOUT 60)
+endif()
+if(TARGET gamepad_core AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(host_video_test runtime/tools/host_video_test.cpp runtime/src/remote_pad/h264_encoder.cpp
+                 runtime/src/remote_pad/host_video.cpp runtime/src/remote_pad/remote_pad.cpp runtime/src/remote_pad/server.cpp
+                 ${MOTION_SOURCES})
+  target_compile_options(host_video_test PRIVATE -UNDEBUG)
+  target_link_libraries(host_video_test PRIVATE gamepad_core Threads::Threads ${CMAKE_DL_LIBS})
+  add_test(NAME host_video COMMAND host_video_test)
+  set_tests_properties(host_video PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+endif()
 if(WWHD_HAS_METAL)
   # the iPhone GamePad's screen end to end: Metal frames -> H.264 -> loopback UDP -> decoded colours
   add_executable(remote_video_test runtime/tools/remote_video_test.mm runtime/src/gfx/remote_video.mm
