@@ -10,7 +10,7 @@
 
 namespace game_args {
 
-inline const char* const kGameFlags[] = {"--editor", "--trace", "--warm-shaders"};
+inline const char* const kGameFlags[] = {"--editor", "--trace", "--warm-shaders", "--fullscreen", "--windowed"};
 inline const char* const kGameValueOptions[] = {"--renderer"};
 
 // the game options among args (a launcher's arguments, its own options already removed), in their order

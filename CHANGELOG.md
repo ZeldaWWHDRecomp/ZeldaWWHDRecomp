@@ -8,6 +8,10 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **RecompLauncher support** (#1126). Releases include `recomplauncher.json`, so RecompLauncher can set the game up from
+  your own copy (asking for the disc keys a `.wux` or `.wud` needs), start it, choose full screen or a window, and back
+  up your save. The game also takes `--fullscreen` and `--windowed` for one start (docs/recomplauncher.md). Not tried in
+  RecompLauncher yet.
 - **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
   Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
   watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
