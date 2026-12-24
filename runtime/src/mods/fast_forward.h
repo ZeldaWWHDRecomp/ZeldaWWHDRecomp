@@ -26,4 +26,9 @@ void fast_forward_reset();                 // release required after save/load, 
 // with the same gates as the button (events only, no menu, overlay or scene change), also when the
 // Fast forward mod itself is off. Game thread, each pad read.
 void fast_forward_hold(bool on);
+// a cutscene skip (cutscene_skip.cpp): the clock runs at this rate, silent and without display waits, until 0.
+// fast_forward_reset ends it too, and a rate given afterwards is not taken (false)
+void fast_forward_skip(unsigned rate);
+bool fast_forward_skip_rate(unsigned rate);
+bool fast_forward_skipping();
 }

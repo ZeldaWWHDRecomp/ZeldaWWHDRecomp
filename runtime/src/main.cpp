@@ -76,6 +76,7 @@ extern "C" unsigned g_mod_hook_count;  // mods/guest_mods.cpp: set by a game-cod
 #include "mods/save_folder.h"
 #include "runtime.h"
 #include "mods/story_world_arrival.h"
+#include "overlay/cutscene_cover.h"
 #include "overlay/editor_panel.h"
 #include "overlay/randomizer_tab.h"
 #include "editor/editor_game.h"
@@ -991,6 +992,7 @@ int main(int argc, char** argv) {
     editor_mcp::launch(start_mcp);  // --mcp still requires --editor
     // mods skipped because a requirement can't be met (the GameCube game for mods is gone, ...): the rest started
     for (const auto& line : mods::packages::startup_problems()) LOG("[mods] skipped: %s", line.c_str());
+    overlay::add_cutscene_cover();  // the cutscene skip's hint and cover (overlay/cutscene_cover.h)
     // the island arrival notice (story_world_arrival.h): an overlay layer only when a loaded package
     // declares an arrival, or with --editor (a live edit can add one); the overlay seals at its first
     // frame, after this point

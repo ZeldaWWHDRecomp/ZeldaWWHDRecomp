@@ -25,6 +25,8 @@
 #include <mutex>
 #include <string>
 
+#include "cutscene_race.h"
+#include "cutscene_skip_host.h"
 #include "guest_addr.h"
 #include "mods.h"
 #include "play_context.h"
@@ -183,6 +185,12 @@ int hud_pane_hide(uint32_t pane) {
     const char* n = reinterpret_cast<const char*>(mem::ptr(pane + kPaneName));
     if (const int e = element_of(pane, n); e >= 0) return g_alpha[e].load(std::memory_order_relaxed) <= 0.f ? 1 : 0;
     if (one_screen_hidden_pane(n)) return 1;
+    // a scene racing by (cutscene_race.h) shows no text: pages nobody can read would blend into each other
+    if ((n[0] == 'P' && !strncmp(n, "P_MsgWindow_00", 24)) || (n[0] == 'N' && !strncmp(n, "N_Msg_00", 24)) ||
+        (n[0] == 'L' && !strncmp(n, "L_KeyIcon_00", 24))) {
+        const auto skip = cutscene_skip_view();
+        if (cutrace::blends(skip.since_begin, skip.since_end)) return 1;
+    }
     if (n[0] == 'N' && !strncmp(n, "N_Frame_00", 24) && g_picto_frame_hidden.load(std::memory_order_relaxed)) return 1;
     if (!context_touch_hide_cluster()) return 0;
     if (n[0] != 'N' && n[0] != 'P' && n[0] != 'L' && n[0] != 'W') return 0;

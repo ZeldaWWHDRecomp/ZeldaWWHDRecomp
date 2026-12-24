@@ -8,7 +8,7 @@ int main() {
     // Exact old clock when disabled, including fractional-vsync nanoseconds.
     for (int64_t t = 0; t < 1000000000; t += 123457) assert(clock.now(t) == t);
     int64_t host = 16683333 / 3;
-    for (unsigned rate : {2u, 3u, 4u, 1u, 4u, 2u, 1u}) {
+    for (unsigned rate : {2u, 3u, 4u, 1u, game_clock::kMaxRate, 2u, 1u}) {
         auto before = clock.now(host);
         clock.set_rate(host, rate);
         assert(clock.now(host) == before);
@@ -18,7 +18,7 @@ int main() {
         host += 1001;
     }
     auto before = clock.now(host);
-    clock.set_rate(host, 0); clock.set_rate(host, 5);
+    clock.set_rate(host, 0); clock.set_rate(host, game_clock::kMaxRate + 1);
     assert(clock.rate() == 1 && clock.now(host) == before);
     // Ten thousand changes at non-vsync boundaries: no cumulative phase loss.
     for (unsigned i = 0; i < 10000; ++i) {

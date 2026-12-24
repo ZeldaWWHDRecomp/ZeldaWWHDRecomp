@@ -419,7 +419,7 @@ void push(const int16_t *stereo, int frames) {
     if (rate > 1) {
         const int count = frames / rate;
         accelerated.resize(count * channels);
-        const bool silent = mods::fast_forward_mute();
+        const bool silent = mods::fast_forward_mute() || mods::fast_forward_skipping();
         for (int i = 0; i < count; ++i) {
             for (int ch = 0; ch < channels; ++ch) {
                 int sum = 0;
