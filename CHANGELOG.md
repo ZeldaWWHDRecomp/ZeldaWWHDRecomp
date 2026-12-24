@@ -12,6 +12,10 @@ what is on `devel` and not released yet (also in the
   person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
   the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
   Flexible while the others follow the context. Saved layouts load as before.
+- **RecompLauncher support** (#1126). Releases include `recomplauncher.json`, so RecompLauncher can set the game up from
+  your own copy (asking for the disc keys a `.wux` or `.wud` needs), start it, choose full screen or a window, and back
+  up your save. The game also takes `--fullscreen` and `--windowed` for one start (docs/recomplauncher.md). Not tried in
+  RecompLauncher yet.
 - **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
   Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
   watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
@@ -137,6 +141,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
+  Mode the built-in gyro could stay silent until the Steam menu was opened. The game now switches the sensors on itself
+  while the Controller gyro source uses them. `WWHD_DECK_IMU=0` turns this off.
 - **Phone GamePad: nothing is streamed until the phone answers** (#1132, thanks Pyronewbic). A connection request with
   a forged sender address could make the game send the GamePad picture and sound to a device that never asked. Now only
   the welcome reply goes out until the phone shows it received it. The phone apps need no update.

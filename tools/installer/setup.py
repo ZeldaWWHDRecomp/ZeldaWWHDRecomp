@@ -327,6 +327,8 @@ def step(n, total, text, sid=""):
         return
     say("")
     say("[%d/%d] %s" % (n, total, text))
+    if os.environ.get("RECOMPLAUNCHER") == "1":  # its setup screen reads "progress <0-1> <text>"
+        say("progress %.2f %s" % ((n - 1) / total, text))
 
 
 class Progress:
@@ -770,6 +772,19 @@ def legacy_data_dir():
         return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), "WWHD")
     base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
     return os.path.join(base, "wwhd")
+
+
+def launcher_portable(pkg, environ):
+    """RecompLauncher (recomplauncher.json, docs/recomplauncher.md) unpacks the AppImage into a folder of its own
+    and backs up <folder>/data: that release is used like a portable one. Not when the game was already set up in
+    the per-user folder and not here: the player's saves stay where they are."""
+    return (environ.get("RECOMPLAUNCHER") == "1" and not environ.get("APPIMAGE")
+            and os.path.isfile(os.path.join(pkg, "sdk", "manifest.json"))
+            and (os.path.isfile(os.path.join(pkg, "data", "install.json"))
+                 or not os.path.isfile(os.path.join(legacy_data_dir(), "install.json"))))
+
+
+PORTABLE = PORTABLE or launcher_portable(PKG, os.environ)
 
 
 def free_space(path):
@@ -2745,7 +2760,7 @@ def windows_shortcuts(data_dir, exe):
 
 # Game options (issue #266): the launcher (Wind Waker HD.exe, Wind Waker HD.app, wind-waker-hd) and setup pass
 # them on to the game; setup's own argparse never sees them. The same rule is in tools/installer/gui/game_args.h.
-GAME_FLAGS = ("--editor", "--trace", "--warm-shaders")
+GAME_FLAGS = ("--editor", "--trace", "--warm-shaders", "--fullscreen", "--windowed")
 GAME_VALUE_OPTIONS = ("--renderer",)  # --renderer NAME or --renderer=NAME
 GAME_ARGS = []  # this run's game options (main)
 
@@ -3944,6 +3959,11 @@ def main():
     ap.add_argument("--game-dir", help="an extracted game folder (or its code/cking.rpx) of the game as it is; a randomized "
                     "folder is refused: add a seed from the official randomizer with --import-seed PATH")
     ap.add_argument("--gen-dir", help="use this generated code instead of recompiling (build checks)")
+    ap.add_argument("--source", metavar="PATH", help="your disc image, Cemu archive (.wua) or extracted game folder "
+                    "(as --image, --archive or --game-dir, told apart by what PATH is)")
+    # recomplauncher.json: Windows starts this through "Wind Waker HD.exe" --console-setup, which passes it on only
+    # to the setup.py it runs; the same arguments reach setup.py directly on macOS and Linux
+    ap.add_argument("--console-setup", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--data-dir", help="where the game is installed (default: %s)" % default_data_dir())
     ap.add_argument("--app-dir", help="macOS: where the app goes (default: ~/Applications)")
     ap.add_argument("--code-mods", choices=("0", "1"), help="build PowerPC mod support (new installs default off; skips the question; overrides WWHD_CODE_MODS)")
@@ -4018,6 +4038,11 @@ def main():
                     help="machine interface for the graphical installer (JSON lines; see tools/installer/README.md)")
     own, GAME_ARGS[:] = split_game_args(sys.argv[1:])
     args = ap.parse_args(own)
+    if args.source:
+        if os.path.isdir(args.source):
+            args.game_dir = args.source
+        else:
+            args.image = args.source
     if args.decomp_plain:
         if args.decomp is False:
             ap.error("--decomp-plain and --no-decomp: one at a time")
