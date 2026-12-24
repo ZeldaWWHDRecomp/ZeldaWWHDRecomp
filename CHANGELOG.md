@@ -133,6 +133,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Phone GamePad: nothing is streamed until the phone answers** (#1132, thanks Pyronewbic). A connection request with
+  a forged sender address could make the game send the GamePad picture and sound to a device that never asked. Now only
+  the welcome reply goes out until the phone shows it received it. The phone apps need no update.
 - **Mods: switching mod profiles no longer turns the story system off.** A profile that never saved the story
   system's switch (the Default profile before any mod was switched, or a profile from before the story system) got it
   turned off on a switch to it, and with it letters, quests and every mod built on them. Its default is on, as at start.
