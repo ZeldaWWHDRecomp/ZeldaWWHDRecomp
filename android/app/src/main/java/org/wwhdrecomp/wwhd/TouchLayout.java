@@ -7,6 +7,8 @@ import java.util.Set;
 /** User overrides only: untouched controls retain the existing layout exactly.
  *  Format 2 ("2;key=x,y,radius,shape,opacity,filled;...") adds each control's shape, opacity and fill;
  *  format 1 ("1;key=x,y,radius;...", before) still loads, with the default look.
+ *  A control's switches (pinned, added, removed; #1129) are entries of their own, "!key=bits;", written only
+ *  when set: a version without them skips the key it does not know and keeps the rest of the layout.
  *  Pure Java (no Android): tools/android/TouchLayoutTest.java checks it.
  *  Per-control look and the mirrored grid: idea from the GreenNaugahyde Android fork (MPL-2.0); reimplemented. */
 final class TouchLayout {
@@ -21,7 +23,16 @@ final class TouchLayout {
     static final String KEY_LEFT_STICK = "1:0", KEY_RIGHT_STICK = "1:1",
             KEY_A = "4:0", KEY_B = "4:1", KEY_X = "4:2", KEY_Y = "4:3",
             KEY_UP = "0:11", KEY_DOWN = "0:12", KEY_LEFT = "0:13", KEY_RIGHT = "0:14",
-            KEY_ZL = "2:0", KEY_L = "0:9", KEY_R = "0:10", KEY_ZR = "2:1", KEY_MINUS = "0:4", KEY_PLUS = "0:6";
+            KEY_ZL = "2:0", KEY_L = "0:9", KEY_R = "0:10", KEY_ZR = "2:1", KEY_MINUS = "0:4", KEY_PLUS = "0:6",
+            KEY_L3 = "0:7", KEY_R3 = "0:8", KEY_HUD = "10:0";
+    // a control's switches: stays on screen whatever the context; added by the player; removed by the player
+    static final int PINNED = 1, ADDED = 2, REMOVED = 4;
+
+    /** The controls the player can add and remove (the rest are always part of the layout). */
+    static boolean optional(String key) { return KEY_L3.equals(key) || KEY_R3.equals(key) || KEY_HUD.equals(key); }
+    /** Whether a control is part of an untouched layout: R3 is (first person has no other touch way), L3 and
+     *  Show HUD are not. */
+    static boolean onByDefault(String key) { return !KEY_L3.equals(key) && !KEY_HUD.equals(key); }
 
     static final class Placement {
         final float x, y, radius;
@@ -36,10 +47,34 @@ final class TouchLayout {
     }
     private final Set<String> keys;
     private final Map<String, Placement> overrides = new LinkedHashMap<>();
+    private final Map<String, Integer> switches = new LinkedHashMap<>();
     TouchLayout(Set<String> keys) { this.keys = Set.copyOf(keys); }
     Placement get(String key) { return overrides.get(key); }
-    boolean isEmpty() { return overrides.isEmpty(); }
-    void reset() { overrides.clear(); }
+    boolean isEmpty() { return overrides.isEmpty() && switches.isEmpty(); }
+    void reset() { overrides.clear(); switches.clear(); }
+
+    private int switches(String key) { Integer v = switches.get(key); return v == null ? 0 : v; }
+    private void setSwitches(String key, int bits) {
+        if (bits == 0) switches.remove(key); else switches.put(key, bits);
+    }
+    /** Whether the control is part of this layout (not: it neither shows nor takes touches in play). */
+    boolean on(String key) {
+        final int s = switches(key);
+        return (s & ADDED) != 0 || ((s & REMOVED) == 0 && onByDefault(key));
+    }
+    /** Adds or removes an optional control; false for the others. */
+    boolean setOn(String key, boolean on) {
+        if (!keys.contains(key) || !optional(key)) return false;
+        final int rest = switches(key) & ~(ADDED | REMOVED);
+        setSwitches(key, on == onByDefault(key) ? rest : rest | (on ? ADDED : REMOVED));
+        return true;
+    }
+    boolean pinned(String key) { return (switches(key) & PINNED) != 0; }
+    boolean setPinned(String key, boolean pinned) {
+        if (!keys.contains(key)) return false;
+        setSwitches(key, pinned ? switches(key) | PINNED : switches(key) & ~PINNED);
+        return true;
+    }
     /** Moves or resizes a control, keeping its look. */
     boolean put(String key, float x, float y, float radius) {
         Placement old = overrides.get(key);
@@ -59,6 +94,8 @@ final class TouchLayout {
             out.append(e.getKey()).append('=').append(p.x).append(',').append(p.y).append(',').append(p.radius)
                .append(',').append(p.shape).append(',').append(p.opacity).append(',').append(p.filled ? 1 : 0).append(';');
         }
+        for (Map.Entry<String, Integer> e : switches.entrySet())
+            out.append('!').append(e.getKey()).append('=').append(e.getValue().intValue()).append(';');
         return out.toString();
     }
     /** Format 1 or 2; anything else (or too long) is the default layout. Invalid entries use their defaults. */
@@ -68,6 +105,10 @@ final class TouchLayout {
         final boolean v2 = text.startsWith("2;");
         for (String entry : text.substring(2).split(";")) {
             String[] pair = entry.split("=", -1);
+            if (v2 && pair.length == 2 && pair[0].startsWith("!")) {
+                decodeSwitches(pair[0].substring(1), pair[1]);
+                continue;
+            }
             if (pair.length != 2 || !keys.contains(pair[0]) || overrides.containsKey(pair[0])) continue;
             String[] values = pair[1].split(",", -1);
             if (values.length != (v2 ? 6 : 3)) continue;
@@ -78,6 +119,14 @@ final class TouchLayout {
                 put(pair[0], new Placement(x, y, r, shape, opacity, filled != 0));
             } catch (NumberFormatException ignored) { /* Invalid saved entries use their defaults. */ }
         }
+    }
+    private void decodeSwitches(String key, String value) {
+        if (!keys.contains(key) || switches.containsKey(key)) return;
+        try {
+            int bits = Integer.parseInt(value) & (PINNED | ADDED | REMOVED);
+            if (!optional(key)) bits &= PINNED;
+            setSwitches(key, bits);
+        } catch (NumberFormatException ignored) { /* the defaults */ }
     }
     /** A layout text this class reads (format 1 or 2, within the size limit). */
     static boolean valid(String text) {

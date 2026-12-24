@@ -15,7 +15,7 @@
 // Options (settings.ini hudFadeHearts, hudFadeRupees, hudFadeMagic, hudFadeButtons; all off by default; Minimal
 // HUD is all four at once; tests: WWHD_HUD_FADE=hearts,rupees,magic,buttons or =minimal, not saved).
 // WWHD_HUD_FADE_LOG=1 logs what each wants on change. The Show HUD shortcut (input_map::kShowHud) calls
-// hud_show_all(): everything back for 5 s.
+// hud_show_all(): everything back for 5 s; Android's Show HUD touch button (TouchControls) calls it too.
 #include "hud_fade.h"
 
 #include <atomic>
@@ -32,6 +32,9 @@
 #include "play_context.h"
 #include "../overlay/hostui.h"
 #include "../runtime.h"
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 namespace mods {
 namespace {
@@ -199,3 +202,15 @@ int hud_pane_hide(uint32_t pane) {
     return 0;
 }
 }  // namespace mods
+
+#ifdef __ANDROID__
+// the Show HUD touch button (#1129): it shows only while some part of the HUD fades
+extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_TouchControls_nativeShowHud(JNIEnv*, jclass) {
+    mods::hud_show_all();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_wwhdrecomp_wwhd_TouchControls_nativeHudFades(JNIEnv*, jclass) {
+    for (int e = 0; e < mods::hudfade::kCount; e++)
+        if (mods::hud_fade_on(e)) return JNI_TRUE;
+    return JNI_FALSE;
+}
+#endif

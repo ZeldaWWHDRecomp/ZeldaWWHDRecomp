@@ -10,6 +10,40 @@ public final class TouchLayoutTest {
     static boolean near(float a, float b) { return Math.abs(a - b) < 1e-5f; }
     static boolean px(float a, float b) { return Math.abs(a - b) < .01f; }
 
+    // #1129: "Always visible", and the buttons the player adds or removes (L3, R3, Show HUD)
+    static void switchesAndNewButtons() {
+        Set<String> keys = new HashSet<>();
+        for (String k : new String[] {TouchLayout.KEY_A, TouchLayout.KEY_DOWN, TouchLayout.KEY_L3, TouchLayout.KEY_R3,
+                TouchLayout.KEY_HUD}) keys.add(k);
+        TouchLayout a = new TouchLayout(keys);
+        check(a.on(TouchLayout.KEY_A) && a.on(TouchLayout.KEY_R3) && !a.on(TouchLayout.KEY_L3) && !a.on(TouchLayout.KEY_HUD),
+                "defaults: R3 on, L3 and HUD off");
+        // a layout saved before loads with the defaults and saves back as it was
+        final String before = "2;4:0=0.91,0.62,0.11,0,100,1;";
+        a.decode(before);
+        check(a.encode().equals(before) && !a.pinned(TouchLayout.KEY_A), "old layout unchanged");
+        check(!a.setOn(TouchLayout.KEY_A, false) && a.on(TouchLayout.KEY_A), "A cannot be removed");
+        check(a.setPinned(TouchLayout.KEY_DOWN, true) && a.setOn(TouchLayout.KEY_L3, true)
+                && a.setOn(TouchLayout.KEY_R3, false) && a.setOn(TouchLayout.KEY_HUD, true), "set");
+        final String text = a.encode();
+        check(text.equals(before + "!0:12=1;!0:7=2;!0:8=4;!10:0=2;"), "switches: " + text);
+        TouchLayout b = new TouchLayout(keys);
+        b.decode(text);
+        check(b.pinned(TouchLayout.KEY_DOWN) && !b.pinned(TouchLayout.KEY_A) && b.on(TouchLayout.KEY_L3)
+                && !b.on(TouchLayout.KEY_R3) && b.on(TouchLayout.KEY_HUD) && b.encode().equals(text), "round trip");
+        check(b.get(TouchLayout.KEY_DOWN) == null, "a switch is no placement");
+        // back to the defaults: nothing is written
+        b.setPinned(TouchLayout.KEY_DOWN, false);
+        b.setOn(TouchLayout.KEY_L3, false);
+        b.setOn(TouchLayout.KEY_R3, true);
+        b.setOn(TouchLayout.KEY_HUD, false);
+        check(b.encode().equals(before), "defaults write nothing: " + b.encode());
+        b.decode("2;!4:0=6;!0:12=x;!9:9=1;!0:7=2;");
+        check(b.on(TouchLayout.KEY_A) && !b.pinned(TouchLayout.KEY_DOWN) && b.on(TouchLayout.KEY_L3), "invalid switches");
+        b.reset();
+        check(b.isEmpty() && !b.on(TouchLayout.KEY_L3), "reset");
+    }
+
     public static void main(String[] args) {
         Set<String> keys = new HashSet<>();
         for (String k : new String[] {TouchLayout.KEY_A, TouchLayout.KEY_B, TouchLayout.KEY_LEFT_STICK, TouchLayout.KEY_ZR}) keys.add(k);
@@ -128,6 +162,7 @@ public final class TouchLayoutTest {
             check(qx >= qr - .5f && qx <= BW - qr + .5f && qy >= qr - .5f && qy <= BH - qr + .5f, "on screen");
             check(!(qx + qr > hl + .5f && qx - qr < hr - .5f && qy + qr > .5f && qy - qr < y0 - .5f), "off the box " + qx + "," + qy + " " + y0);
         }
+        switchesAndNewButtons();
         System.out.println("TouchLayout: v2 round trip, v1 migration, invalid input, size 75-130 %, opacity, mirrored grid, editor bar box PASS");
     }
 }

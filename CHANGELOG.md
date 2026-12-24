@@ -8,6 +8,10 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first
+  person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
+  the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
+  Flexible while the others follow the context. Saved layouts load as before.
 - **RecompLauncher support** (#1126). Releases include `recomplauncher.json`, so RecompLauncher can set the game up from
   your own copy (asking for the disc keys a `.wux` or `.wud` needs), start it, choose full screen or a window, and back
   up your save. The game also takes `--fullscreen` and `--windowed` for one start (docs/recomplauncher.md). Not tried in
