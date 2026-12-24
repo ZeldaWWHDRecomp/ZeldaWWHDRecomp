@@ -48,8 +48,10 @@ Box) and the mouse camera. It is applied where the game's camera reads the right
 stick, so the stick itself is not changed: the Wind Waker baton, the Nintendo
 Gallery figure viewer's zoom and any other right-stick control keep their normal
 directions. The game also has its own setting for the vertical direction of
-first-person aiming; it still works, and with both inverted they cancel out in
-first person.
+first-person aiming. With **Invert camera up/down** off, the game's setting works
+as on the Wii U; with it on, first person and aiming are inverted whichever way
+the game's setting is, so the two no longer cancel out (issue #1029). To invert
+first person alone, use the game's setting only.
 
 **Invert camera left/right** (issue #604) does the same for left and right, for
 the same views and readers (the game's calls of `CPad_GET_SUBSTICK_POS_X`;

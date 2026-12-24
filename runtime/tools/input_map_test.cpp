@@ -944,6 +944,14 @@ static void test_camera_invert() {
         CHECK(camera_invert::inverts(site.use) == (site.use == Use::kCamera));
     }
     CHECK(camera == 5 && baton == 1);
+    // issue #1029: CalcSubjectAngle multiplies the stick by +1 with the game's own aiming inversion on, by -1 with it
+    // off (> 0: the view goes down). With the setting on, stick up looks down either way; off, the game decides.
+    for (bool inv : {false, true}) {
+        for (bool game : {false, true}) {
+            const float down = camera_invert::aim_stick_y(1.0f, inv, game) * (game ? 1.0f : -1.0f);
+            CHECK(down == (inv || game ? 1.0f : -1.0f));
+        }
+    }
     // The guest helper flips its delta for descending endpoints. Both input paths
     // must have the same final direction, independent of the live style order.
     const Mapping previous_mapping = current();

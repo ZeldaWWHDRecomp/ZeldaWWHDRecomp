@@ -69,6 +69,7 @@
 //   follows: in first person through the sign of its degrees (filter_pad), in the follow camera through the
 //   sign of its pitch rate (site_0251053C). The game's own aiming inversion (its options) is for the
 //   stick and, as with the gyro, does not apply to the mouse: the mouse looks the same way in every view.
+//   With both on the stick is inverted once in first person, by the game (issue #1029; aim_stick_y).
 //   Manual styles can have descending latitude limits: limited_range_addition then reverses its
 //   delta. @02510DEC cancels that reversal for both inputs at the latitude call only, without
 //   changing the style's limits or its centre-height, radius and field-of-view input.
@@ -775,18 +776,23 @@ extern "C" void site_02510DEC(Cpu* c) {
 }
 
 // ---- Invert camera up/down: right after the camera's CPad_GET_SUBSTICK_POS_Y calls (f1 = stick y)
-static void camera_stick_y(Cpu* c, const char* site) {
+static void camera_stick_y(Cpu* c, const char* site, bool game_inverts = false) {
     if (!input_map::invert_camera_y()) return;
-    const float y = (float)c->f[1].ps0;
-    c->f[1].ps0 = camera_invert::stick_y(y, true, camera_invert::Use::kCamera);
-    c->f[1].ps1 = c->f[1].ps0;  // lfs result: both halves
+    const float y = (float)c->f[1].ps0, seen = camera_invert::aim_stick_y(y, true, game_inverts);
+    c->f[1].ps0 = c->f[1].ps1 = seen;  // lfs result: both halves
     static uint64_t n = 0;
-    if (y != 0.0f && trace_on() && (n++ % 30) == 0) trace("invert camera: %s stick y %.2f -> %.2f", site, y, -y);
+    if (y != 0.0f && trace_on() && (n++ % 30) == 0) trace("invert camera: %s stick y %.2f -> %.2f", site, y, seen);
+}
+// dCamera_c::CalcSubjectAngle's Y (issue #1029). The game's aiming option is read where the game reads it (the byte at
+// +2 of SaveMgr's options, 027200D0), not told from the site: the decomp build has one point for both branches.
+static void subject_stick_y(Cpu* c, const char* site) {
+    constexpr uint32_t kAimInverted = 0x12C0 + 0x30 + 2;  // from the save area (SaveMgr at +0x12C0)
+    camera_stick_y(c, site, ld8(ld32(GD(0x101F84DC)) + kAimInverted) != 0);
 }
 extern "C" void site_024F9DA4(Cpu* c) { camera_stick_y(c, "024F9DA4"); }  // dCamera_c::updatePad
 extern "C" void site_0250074C(Cpu* c) { camera_stick_y(c, "0250074C"); }  // dCamera_c::initPad
-extern "C" void site_02506C68(Cpu* c) { camera_stick_y(c, "02506C68"); }  // dCamera_c::CalcSubjectAngle (first person, aiming)
-extern "C" void site_02506C80(Cpu* c) { camera_stick_y(c, "02506C80"); }  // the same, with the game's inverted-aiming option
+extern "C" void site_02506C68(Cpu* c) { subject_stick_y(c, "02506C68"); }  // dCamera_c::CalcSubjectAngle (first person, aiming)
+extern "C" void site_02506C80(Cpu* c) { subject_stick_y(c, "02506C80"); }  // the same, with the game's inverted-aiming option
 extern "C" void site_02171B1C(Cpu* c) { camera_stick_y(c, "02171B1C"); }  // new_himo2_move: rope-swing event camera
 
 // ---- Invert camera left/right (issue #604): right after the camera's CPad_GET_SUBSTICK_POS_X calls (f1 = stick x)
