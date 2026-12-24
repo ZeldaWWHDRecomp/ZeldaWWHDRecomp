@@ -14,12 +14,21 @@ int main() {
     assert(clean("").empty() && clean("  \n\t ").empty() && clean("\xE3\x80\x80").empty());
     assert(clean(std::string("a\0b", 3)) == "a b");
     assert(clean("a\x7F\xC2\x85\xE2\x80\xA8z") == "a   z");  // DEL, C1, U+2028
-    // the length is in characters, and a cut never splits one
+    // nor wide or no-break ones, before or after; inside they stay
+    const std::string nbsp = "\xC2\xA0", wide = "\xE3\x80\x80";
+    assert(clean(wide + nbsp + "a" + nbsp + wide + "b" + wide + nbsp + " ") == "a" + nbsp + wide + "b");
+    assert(clean("a" + nbsp) == "a" && clean("a" + wide) == "a");
+    assert(clean(std::string(31, 'x') + wide + "y") == std::string(31, 'x'));  // the cut leaves a space at the end
+    // the length is in the text prompt's UTF-16 units, and a cut never splits a character: what is kept fits the prompt
     assert(clean(std::string(200, 'x')) == std::string(size_t(kMaxLen), 'x'));
     std::string kana, boats;
     for (int i = 0; i < 40; i++) kana += "\xE3\x81\x82", boats += "\xE2\x9B\xB5\xF0\x9F\x8C\x8A";
     assert(clean(kana) == kana.substr(0, size_t(kMaxLen) * 3));
-    assert(clean(boats) == boats.substr(0, size_t(kMaxLen) / 2 * 7));
+    assert(clean(boats) == boats.substr(0, 10 * 7 + 3));  // 1 + 2 units a pair: ten pairs, one more boat, no half wave
+    std::string waves;
+    for (int i = 0; i < 40; i++) waves += "\xF0\x9F\x8C\x8A";
+    assert(clean(waves) == waves.substr(0, size_t(kMaxLen) / 2 * 4));
+    for (const std::string& s : {kana, boats, waves}) assert(utf16(clean(s)).size() <= size_t(kMaxLen));
     assert(clean(clean(boats)) == clean(boats));
     // invalid UTF-8 is left out: stray and cut bytes, overlong forms, surrogates, values that are no character
     assert(clean("a\x80" "b\xE3\x81") == "ab");

@@ -1,6 +1,7 @@
 // The save state slots of Settings > Saves (overlay/slot_row.h) with a controller, real ImGui frames, no window:
 //  - Up and Down between the slots, and into them from what is above and below, arrive at Save, never at Rename,
 //    also from another row's Rename; Left from Save reaches Rename, and A there chooses it;
+//  - from Load they stay on Load, as before there was a Rename, and go to Save where a slot has no Load;
 //  - the page opened again after a Rename selects that slot's Rename, not the first slot's Save;
 //  - an empty slot has no Rename or Load;
 //  - the mouse reaches every button;
@@ -141,6 +142,23 @@ int main() {
         ui.press(kPadDRight);
         ui.press(kPadA);
         assert(ui.slot == 2 && ui.action == RowAction::Save);
+    }
+    {  // from Load: the next slot's Load, and Save (never Rename) at an empty slot
+        Ui ui;
+        ui.used[4] = false;
+        for (int i = 0; i < 3; i++) ui.frame(Values{});
+        ui.focus(ui.save[1]);
+        ui.press(kPadDRight);
+        assert(ui.at() == ui.load[1]);
+        ui.press(kPadDDown);
+        assert(ui.at() == ui.load[2]);
+        ui.press(kPadDDown);
+        assert(ui.at() == ui.load[3]);
+        ui.press(kPadDUp);
+        assert(ui.at() == ui.load[2]);
+        ui.press(kPadDDown);
+        ui.press(kPadDDown);
+        assert(ui.at() == ui.save[4]);
     }
     {  // back from the prompt (the window was gone meanwhile): the renamed slot is selected, for one frame's request
         Ui ui;

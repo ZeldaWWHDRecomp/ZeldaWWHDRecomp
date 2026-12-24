@@ -81,8 +81,8 @@ folder if you no longer need it).
 
 ## Slot names
 
-**Rename**, left of **Save** in the Saves tab, gives slot 1-5 a name of up to 32 characters (an empty name
-removes it). An empty slot can't be renamed; Last session, auto saves and Crash Recovery have no names.
+**Rename**, left of **Save** in the Saves tab, gives slot 1-5 a name of up to 32 characters (emoji count as
+two; an empty name removes it). An empty slot can't be renamed; Last session, auto saves and Crash Recovery have no names.
 
 A name belongs to the slot, not to the state in it: saving over the slot keeps the name, and it shows for
 whichever kind the slot holds. The names are in one text file, `slot_names.cfg` (`slot1=Before the fight`), in the

@@ -14,7 +14,7 @@
 namespace state_names {
 
 inline constexpr const char* kFile = "slot_names.cfg";
-inline constexpr int kMaxLen = 32;  // characters
+inline constexpr int kMaxLen = 32;  // UTF-16 units, as the text prompt counts: an emoji and other rare characters take two
 
 using Names = std::array<std::string, state_files::kManualSlots + 1>;  // [1..5]; "" none
 
@@ -35,22 +35,26 @@ inline bool next_char(const std::string& s, size_t& at, uint32_t& c) {
     return ok;
 }
 
-// A name as it is kept and shown: valid UTF-8 on one line, at most kMaxLen whole characters, no spaces around it.
+// A name as it is kept and shown: valid UTF-8 on one line, at most kMaxLen long without splitting a character, no
+// spaces (of any width) around it.
 // Control characters and line breaks become spaces, invalid bytes are left out. "" removes the name.
 inline std::string clean(const std::string& text) {
     std::string out;
+    size_t end = 0;  // after the last character that is no space
     int count = 0;
-    for (size_t at = 0; at < text.size() && count < kMaxLen;) {
+    for (size_t at = 0; at < text.size();) {
         const size_t from = at;
         uint32_t c = 0;
         if (!next_char(text, at, c)) continue;
         const bool space = c <= 0x20 || (c >= 0x7F && c <= 0xA0) || c == 0x2028 || c == 0x2029 || c == 0x3000;
         if (space && out.empty()) continue;
+        count += c >= 0x10000 ? 2 : 1;
+        if (count > kMaxLen) break;
         if (c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x2028 || c == 0x2029) out += ' ';
         else out.append(text, from, at - from);
-        count++;
+        if (!space) end = out.size();
     }
-    while (!out.empty() && out.back() == ' ') out.pop_back();
+    out.resize(end);
     return out;
 }
 

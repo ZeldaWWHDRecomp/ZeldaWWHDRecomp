@@ -22,8 +22,9 @@ inline void label(const std::string& name, const std::string& details) {
 
 enum class Action { None, Rename, Save, Load };
 
-// The buttons, inside the row's ImGui ID. Up and Down on a controller or keyboard always arrive at Save, as before
-// there was a Rename: Rename can only be reached from its own row (Left from Save). `renamed`: Settings opens again
+// The buttons, inside the row's ImGui ID. Up and Down on a controller or keyboard never arrive at Rename, which can
+// only be reached from its own row (Left from Save): they go where they went before there was a Rename, to Save, and
+// from Load to the Load of a slot that has one (not to Save, where A would overwrite). `renamed`: Settings opens again
 // after this slot's Rename, whose button is then selected instead of the page's first one, another slot's Save.
 inline Action buttons(bool can_rename, bool can_load, bool renamed = false) {
     Action action = Action::None;
