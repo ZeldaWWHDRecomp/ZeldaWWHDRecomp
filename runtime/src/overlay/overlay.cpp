@@ -34,6 +34,7 @@
 #include "controller_details.h"
 #include "popup.h"
 #include "widgets.h"
+#include "slot_row.h"
 #include "gamepad_nav.h"
 #include "perf_average.h"
 #include "../framegen.h"
@@ -120,6 +121,9 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../interp_pacing.h"
 #include "../runtime.h"
 #include "../savestate.h"
+#include "../state_names.h"
+#include "../console_language.h"
+#include "../mods/story_lyt_text_markup.h"  // to_utf8
 #include "../save_convenience.h"
 #include "../screenshot.h"
 #ifndef __ANDROID__
@@ -630,6 +634,29 @@ void refresh_slots(bool force) {
     for (int i = 1; i <= ss::convenience::kAutoSaves; i++) U.auto_saves[i] = ss::slot_info(ss::convenience::kAutoSaveBase + i);
 }
 
+// Asks for a slot's name with the game's text prompt, which a controller and a phone's keyboard can type in too. It
+// shows over the game, not over this window: Settings closes for it and comes back with the answer.
+std::atomic<int> g_renamed_slot{0};  // Settings comes back from this slot's prompt
+void rename_slot(int slot, const std::string& name) {
+    set_open(false, OpenReason::API);
+    hostui::post([slot, name] {
+        text_entry::Request r;
+        r.initial = state_names::utf16(name);
+        r.hint = u"Name for save state slot " + state_names::utf16(std::to_string(slot)) + u" (empty: no name)";
+        r.max_len = state_names::kMaxLen;
+        r.language = int(console_language());  // the keyboard layout
+        auto done = [slot](bool ok, std::u16string text) {
+            hostui::post([slot, ok, text] {
+                if (ok && !ss::set_slot_name(slot, story_lyt_text::to_utf8(text)))
+                    ss::notice("The name of slot " + std::to_string(slot) + " could not be saved");
+                g_renamed_slot = slot;
+                set_open(true, OpenReason::API);
+            });
+        };
+        if (!text_entry::start(r, done)) input::prompt_text(r.initial, r.max_len, done);
+    });
+}
+
 void tab_saves_screenshots();
 void tab_saves_crash_recovery();
 void tab_saves_folder();
@@ -663,6 +690,7 @@ void tab_saves() {
     else
         note("A save state keeps your progress and where Link stands (a few KB, no game data). Loading enters that place "
              "with that progress; enemies and cutscenes start fresh.%s", keys);
+    const int renamed = g_renamed_slot.exchange(0);
     if (ImGui::BeginTable("slots", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
         ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("Saved");
@@ -681,7 +709,7 @@ void tab_saves() {
                 if (!s.controller.empty()) d += "  -  " + s.controller;
                 if (!s.portable) d += "  (full)";
                 if (!s.compatible) d += "  (incompatible)";
-                ImGui::TextUnformatted(d.c_str());
+                slot_row::label(s.name, d);
                 if (s.older_other && s.portable) {
                     // decision: an older full state stays on disk; say so (it is large and must not be shared)
                     ImGui::TextDisabled("also holds an older full state (slot%d.bin, %.0f MB)", i, s.older_bytes / 1048576.0);
@@ -693,17 +721,18 @@ void tab_saves() {
                 }
             }
             ImGui::TableNextColumn();
-            if (ImGui::Button("Save")) {
+            switch (slot_row::buttons(s.used, s.used && s.compatible, renamed == i)) {
+            case slot_row::Action::Rename: rename_slot(i, s.name); break;
+            case slot_row::Action::Save:
                 ss::request_save(i);
                 U.slots_time = -1;
-            }
-            ImGui::SameLine();
-            ImGui::BeginDisabled(!s.used || !s.compatible);
-            if (ImGui::Button("Load")) {
+                break;
+            case slot_row::Action::Load:
                 ss::request_load(i);
                 set_open(false, OpenReason::LoadSlot);
+                break;
+            case slot_row::Action::None: break;
             }
-            ImGui::EndDisabled();
             ImGui::PopID();
         }
         ImGui::EndTable();
