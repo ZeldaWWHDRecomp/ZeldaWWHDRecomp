@@ -587,6 +587,14 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--randomizer-files") && i + 1 < argc) randomizer_files = argv[++i];
         else if (!strcmp(argv[i], "--trace")) g_trace_hle = true;
         else if (!strcmp(argv[i], "--warm-shaders")) warm_shaders = true;
+        // the TV window for this start, as WWHD_FULLSCREEN=1 / 0 (gfx/display_modes.h): recomplauncher.json's setting
+        else if (!strcmp(argv[i], "--fullscreen") || !strcmp(argv[i], "--windowed")) {
+#ifdef _WIN32
+            _putenv_s("WWHD_FULLSCREEN", argv[i][2] == 'f' ? "1" : "0");
+#else
+            setenv("WWHD_FULLSCREEN", argv[i][2] == 'f' ? "1" : "0", 1);
+#endif
+        }
         else if (!strcmp(argv[i], "--install-story-notebook")) install_story_notebook = true;  // setup's step (mods/required.h)
         else if (!strcmp(argv[i], "--editor")) editor::set_launch_mode(true);  // the world editor (docs/mod-editor.md)
         else if (!strcmp(argv[i], "--mcp")) start_mcp = true;  // with --editor: Claude / MCP access on at start
