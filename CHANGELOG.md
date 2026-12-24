@@ -8,6 +8,10 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first
+  person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
+  the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
+  Flexible while the others follow the context. Saved layouts load as before.
 - **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
   Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
   watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
