@@ -34,8 +34,9 @@
 //
 // The sites are instruction hooks (tools/recomp/hooks_mods.txt) right after the `bl` to POS_Y,
 // where f1 holds the value; none of them is a branch target. The mouse camera follows the setting
-// too: in first person it drives the right stick (so CalcSubjectAngle inverts it), in the follow
-// camera it sets the pitch rate itself (mods/camera.cpp, site_0251053C) and uses mouse_pitch_sign.
+// too, through mouse_pitch_sign: in first person it turns the view directly, in degrees, not through
+// the right stick (mods/camera.cpp, site_02506CEC), in the follow camera it sets the pitch rate itself
+// (site_0251053C).
 //
 // Left/right: the callers of POS_X (a scan of cking.rpx for `bl 02007AFC`), the same readers:
 //
