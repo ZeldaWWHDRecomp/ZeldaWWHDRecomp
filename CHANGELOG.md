@@ -8,6 +8,8 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Names for save state slots** (#1097, thanks wazerxo). **Rename** in **Settings › Saves** gives slot 1-5 a name of
+  up to 32 characters. The name stays with the slot when you save over it, and is not copied by Save states sync.
 - **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first
   person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
   the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
@@ -141,6 +143,8 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Invert camera up/down also inverts first person with the game's own inversion on** (#1029, thanks wazerxo). The two
+  no longer cancel each other out. To invert first person alone, use the game's setting only.
 - **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
   Mode the built-in gyro could stay silent until the Steam menu was opened. The game now switches the sensors on itself
   while the Controller gyro source uses them. `WWHD_DECK_IMU=0` turns this off.
