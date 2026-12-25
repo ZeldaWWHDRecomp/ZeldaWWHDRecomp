@@ -199,6 +199,16 @@ void check_values(const std::string& rows) {
             if (!has_setter(*o)) fail(std::string("preset ") + p.name + ": " + v.id + " has no setter in kRowValues");
         }
     }
+    // the presets set the same options outside the gameplay features (which only Original switches off), so the
+    // result of one does not depend on the preset picked before it
+    auto managed = [](const Preset& p) {
+        std::set<std::string> ids;
+        for (size_t i = 0; i < p.count; i++)
+            if (std::string(p.values[i].id).rfind("game.", 0) != 0) ids.insert(p.values[i].id);
+        return ids;
+    };
+    for (const Preset& p : kPresets)
+        if (managed(p) != managed(kPresets[0])) fail(std::string("preset ") + p.name + " sets other options than " + kPresets[0].name);
     std::printf("settings registry: %zu defaults (%zu with a setter for Reset section), %zu saved options without one:\n ",
                 defs, resettable, without.size());
     for (const std::string& id : without) std::printf(" %s", id.c_str());

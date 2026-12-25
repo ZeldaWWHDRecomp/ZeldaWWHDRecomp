@@ -5054,6 +5054,10 @@ void draw_row(const s2::Option& o) {
         if (overlay::tooltip_hovered() && ImGui::IsMouseHoveringRect(ImVec2(at.x - r * 4, at.y), ImVec2(at.x, at.y + ImGui::GetFrameHeight())))
             ImGui::SetTooltip("Changed from the default");
     }
+    if (o.flags & s2::kShowLabel) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(o.label);
+    }
     draw();
     ImGui::PopID();
 }

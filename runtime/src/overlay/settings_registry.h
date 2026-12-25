@@ -141,6 +141,7 @@ enum Flags : uint8_t {
     kDebug = 2,     // a debugging aid (System > Debug)
     kRestart = 4,   // applies at the next start
     kOwnPage = 8,   // drawn by its page's own code, not as a row (the Mods page is today's Mods tab)
+    kShowLabel = 16,  // choices with no name of their own: the page writes the label above them
 };
 
 struct Option {
@@ -226,7 +227,7 @@ inline constexpr Option kOptions[] = {
     {.id = "game.hud_magic", .key = "hudFadeMagic", .env = "WWHD_HUD_FADE", .page = Page::Game, .section = "HUD", .label = "Magic only while used", .old_tab = "display", .old_heading = "Screen (HUD)", .def = "0", .help = "The magic bar shows for a moment whenever magic is used or refilled."},
     {.id = "game.hud_buttons", .key = "hudFadeButtons", .env = "WWHD_HUD_FADE", .page = Page::Game, .section = "HUD", .label = "Buttons only when needed", .old_tab = "display", .old_heading = "Screen (HUD)", .def = "0", .help = "The button icons (A, B, X, Y, R, ZR and the d-pad's) fade out unless an enemy is locked on, an item is " "in hand, an item was set on X, Y or R, or a button shows a new action such as Open, Speak or Climb: " "then for a few seconds, or until the action goes away. In menus, talks and scenes they show as usual."},
     {.id = "game.large_picto", .key = "hudLargePicto", .env = "WWHD_LARGE_PICTO", .page = Page::Game, .section = "HUD", .label = "Large Picto Box view", .synonyms = "camera photo", .old_tab = "display", .old_heading = "Screen (HUD)", .def = "0", .help = "The Picto Box's finder fills the screen instead of its small window. The photo is still what the " "corner marks frame."},
-    {.id = "game.hud_aspect", .key = "hudAspectMode", .env = "WWHD_HUD_ASPECT", .page = Page::Game, .section = "HUD", .label = "Constrain HUD to aspect ratio", .kind = Kind::Choice, .synonyms = "ultrawide 21:9 32:9", .old_tab = "graphics", .old_heading = "Constrain HUD to aspect ratio", .help = "Keeps gameplay HUD elements (hearts, magic, rupees, button prompts, the minimap and other\n" "mod UI) at the edges of a narrower picture shape. The world, enemy health bars, menus and\n" "full-screen screens keep their places. The choice cannot be wider than the picture; those\n" "options are greyed out. Match display leaves the HUD where it is now."},
+    {.id = "game.hud_aspect", .key = "hudAspectMode", .env = "WWHD_HUD_ASPECT", .page = Page::Game, .section = "HUD", .label = "Constrain HUD to aspect ratio", .kind = Kind::Choice, .flags = kShowLabel, .synonyms = "ultrawide 21:9 32:9", .old_tab = "graphics", .old_heading = "Constrain HUD to aspect ratio", .help = "Keeps gameplay HUD elements (hearts, magic, rupees, button prompts, the minimap and other\n" "mod UI) at the edges of a narrower picture shape. The world, enemy health bars, menus and\n" "full-screen screens keep their places. The choice cannot be wider than the picture; those\n" "options are greyed out. Match display leaves the HUD where it is now."},
     {.id = "game.target_letterbox", .key = "mod.target-letterbox.mode", .store = Store::ModSettings, .env = "WWHD_TARGET_LETTERBOX_MODE", .page = Page::Game, .section = "HUD", .label = "Letterbox while targeting", .kind = Kind::Choice, .synonyms = "black bars lock-on", .old_tab = "mods", .old_heading = "Letterbox while targeting", .more_keys = "mod.target-letterbox.enabled", .help = "Always off also removes bars while holding target without an enemy. Cutscenes and scripted cameras keep their bars."},
     // ---- Saves (today: Saves)
     {.id = "game.link_name", .store = Store::SaveFile, .page = Page::Game, .section = "Saves", .label = "Link's name", .kind = Kind::Action, .synonyms = "rename hero player", .old_tab = "saves", .old_heading = "Save file", .help = "Gives your hero a new name on this save file, up to 16 characters (the file select shows the first 8). It's kept the next time you save."},
@@ -406,18 +407,18 @@ inline constexpr Option kOptions[] = {
     {.id = "performance.heat_guard", .key = "heatGuard", .store = Store::Graphics, .env = "WWHD_HEAT_GUARD", .page = Page::Performance, .section = "Frame rate", .label = "Heat guard", .kind = Kind::Choice, .platform = kAndroid, .synonyms = "thermal battery hot", .old_tab = "graphics", .old_heading = "Frame rate", .help = "When the device gets hot, 60 fps pauses until it cools down. Relaxed and Off keep 60 fps\n" "longer, but the device may slow down or get warm. Normal suits this device; Relaxed waits\n" "longer on any device; Off never pauses 60 fps for heat."},
     {.id = "performance.avoid_fastest_cores", .key = "avoidFastestCores", .env = "WWHD_AVOID_FASTEST_CORES", .page = Page::Performance, .section = "Frame rate", .label = "Keep off the fastest cores", .platform = kAndroid, .synonyms = "battery cpu power", .old_tab = "graphics", .old_heading = "Frame rate", .help = "Off by default: the game runs on the device's fastest processor cores, which also use the most power.\n" "On: it runs on the next fastest ones. That can save battery and heat where they are fast enough (try\n" "it on your device). Where they aren't, you see fewer frames, and in busy places the game may slow down.\n" "Applies at once."},
     // ---- Resolution
-    {.id = "performance.internal_resolution", .key = "resScale", .store = Store::Graphics, .env = "WWHD_RES_SCALE", .page = Page::Performance, .section = "Resolution", .label = "Internal resolution", .kind = Kind::Choice, .synonyms = "res scale 4k 1080p upscale", .old_tab = "graphics", .old_heading = "Internal resolution", .help = "For powerful graphics cards: several GB more video memory than 3x, above all at wide aspect ratios. The resolution shortcut goes round 1x to 3x only."},
-    {.id = "performance.dynamic_resolution", .key = "dynResMin", .env = "WWHD_DYNRES_MIN", .page = Page::Performance, .section = "Resolution", .label = "Dynamic resolution", .kind = Kind::Choice, .synonyms = "dynres", .old_tab = "graphics", .old_heading = "Dynamic resolution", .help = "Lowers the internal resolution while the graphics chip cannot keep up with the frame rate, down to\n" "the chosen share of it, and raises it again when there is room. The picture is softer while it is\n" "lower. Helps where the graphics chip is the limit (phones, older computers at a high resolution);\n" "when the processor is the limit, the resolution stays."},
+    {.id = "performance.internal_resolution", .key = "resScale", .store = Store::Graphics, .env = "WWHD_RES_SCALE", .page = Page::Performance, .section = "Resolution", .label = "Internal resolution", .kind = Kind::Choice, .flags = kShowLabel, .synonyms = "res scale 4k 1080p upscale", .old_tab = "graphics", .old_heading = "Internal resolution", .help = "For powerful graphics cards: several GB more video memory than 3x, above all at wide aspect ratios. The resolution shortcut goes round 1x to 3x only."},
+    {.id = "performance.dynamic_resolution", .key = "dynResMin", .env = "WWHD_DYNRES_MIN", .page = Page::Performance, .section = "Resolution", .label = "Dynamic resolution", .kind = Kind::Choice, .flags = kShowLabel, .synonyms = "dynres", .old_tab = "graphics", .old_heading = "Dynamic resolution", .help = "Lowers the internal resolution while the graphics chip cannot keep up with the frame rate, down to\n" "the chosen share of it, and raises it again when there is room. The picture is softer while it is\n" "lower. Helps where the graphics chip is the limit (phones, older computers at a high resolution);\n" "when the processor is the limit, the resolution stays."},
     // ---- Detail
-    {.id = "performance.grass_distance", .key = "grassDistance", .store = Store::Graphics, .env = "WWHD_GRASS_DISTANCE", .page = Page::Performance, .section = "Detail", .label = "Grass draw distance", .kind = Kind::Choice, .needs = kVulkan, .synonyms = "lod", .old_tab = "graphics", .old_heading = "Grass draw distance", .def = "0", .help = "Tall grass patches farther than this from the camera are not drawn. The forest's tall grass is drawn as\n" "thousands of separate patches; drawing fewer of them frees the processor where it is the limit.\n" "Near: about 60 fps instead of 46 in the thickest grass on a dual-core laptop; distant grass gets\n" "thinner. All draws every patch, as the original game. Applies immediately."},
+    {.id = "performance.grass_distance", .key = "grassDistance", .store = Store::Graphics, .env = "WWHD_GRASS_DISTANCE", .page = Page::Performance, .section = "Detail", .label = "Grass draw distance", .kind = Kind::Choice, .flags = kShowLabel, .needs = kVulkan, .synonyms = "lod", .old_tab = "graphics", .old_heading = "Grass draw distance", .def = "0", .help = "Tall grass patches farther than this from the camera are not drawn. The forest's tall grass is drawn as\n" "thousands of separate patches; drawing fewer of them frees the processor where it is the limit.\n" "Near: about 60 fps instead of 46 in the thickest grass on a dual-core laptop; distant grass gets\n" "thinner. All draws every patch, as the original game. Applies immediately."},
     // ---- Shaders
     {.id = "performance.shader_compile", .key = "backgroundShaders", .env = "WWHD_BG_SHADERS", .page = Page::Performance, .section = "Shaders", .label = "Shader compile: Off (exact)", .kind = Kind::Choice, .synonyms = "stutter async background shaders", .old_tab = "graphics", .old_heading = "Effects", .def = "0"},
     {.id = "performance.shader_rebuild", .key = "shader rebuild request", .store = Store::OwnFile, .page = Page::Performance, .section = "Shaders", .label = "Rebuild shader cache", .kind = Kind::Action, .flags = kRestart, .needs = kBuiltinRenderer, .old_tab = "graphics", .old_heading = "Shader cache"},
     {.id = "performance.shader_template", .page = Page::Performance, .section = "Shaders", .label = "Export shader template", .kind = Kind::Action, .flags = kAdvanced, .platform = kDesktop, .needs = kBuiltinRenderer, .old_tab = "graphics", .old_heading = "Shader cache", .help = "Saves my-template.bin in the screenshots folder: the shader states and pipelines this computer\n" "recorded, as hashes and settings only (no shader code, no game data). Attach it to issue #177\n" "so the next release prepares them for everyone."},
     // ---- Renderer
     {.id = "performance.renderer", .key = "renderer", .page = Page::Performance, .section = "Renderer", .label = "Renderer (takes effect after a restart)", .kind = Kind::Choice, .flags = kRestart, .platform = kDesktop, .needs = kRendererChoice, .synonyms = "metal vulkan moltenvk", .old_tab = "graphics", .old_heading = "Renderer (takes effect after a restart)"},
-    {.id = "performance.gpu", .key = "vkDevice", .store = Store::Graphics, .env = "WWHD_VK_DEVICE", .page = Page::Performance, .section = "Renderer", .label = "GPU (Vulkan)", .kind = Kind::Choice, .flags = kRestart | kAdvanced, .platform = kDesktop, .needs = kVulkan, .synonyms = "graphics card device", .old_tab = "graphics", .old_heading = "GPU (Vulkan)"},
-    {.id = "performance.gpu_driver", .key = "driver store", .store = Store::OwnFile, .page = Page::Performance, .section = "Renderer", .label = "GPU driver (Snapdragon / Adreno)", .kind = Kind::Choice, .flags = kRestart | kAdvanced, .platform = kAndroid, .synonyms = "turnip mesa", .old_tab = "graphics", .old_heading = "GPU driver (Snapdragon / Adreno)", .help = "Driver changes take effect on restart. An unfinished first 120-frame probe selects the system driver on the next start."},
+    {.id = "performance.gpu", .key = "vkDevice", .store = Store::Graphics, .env = "WWHD_VK_DEVICE", .page = Page::Performance, .section = "Renderer", .label = "GPU (Vulkan)", .kind = Kind::Choice, .flags = kRestart | kAdvanced | kShowLabel, .platform = kDesktop, .needs = kVulkan, .synonyms = "graphics card device", .old_tab = "graphics", .old_heading = "GPU (Vulkan)"},
+    {.id = "performance.gpu_driver", .key = "driver store", .store = Store::OwnFile, .page = Page::Performance, .section = "Renderer", .label = "GPU driver (Snapdragon / Adreno)", .kind = Kind::Choice, .flags = kRestart | kAdvanced | kShowLabel, .platform = kAndroid, .synonyms = "turnip mesa", .old_tab = "graphics", .old_heading = "GPU driver (Snapdragon / Adreno)", .help = "Driver changes take effect on restart. An unfinished first 120-frame probe selects the system driver on the next start."},
     // ---- Presentation, Overlay
     {.id = "performance.present_mode", .key = "vkPresentMode", .store = Store::Graphics, .env = "WWHD_VK_PRESENT_MODE", .page = Page::Performance, .section = "Presentation", .label = "Presentation (Vulkan)", .kind = Kind::Choice, .synonyms = "vsync tearing latency", .old_tab = "graphics", .old_heading = "Presentation (Vulkan)", .def = "0"},
     {.id = "performance.overlay", .key = "perfOverlay", .page = Page::Performance, .section = "Overlay", .label = "Performance overlay", .kind = Kind::Choice, .synonyms = "fps counter frame time", .old_tab = "graphics", .old_heading = "Overlay", .help = "Minimal: one small line in the top-left corner with the frame rate, the frame time and the render " "thread's CPU time per frame (R). Full: frame times, averages, CPU and GPU times and a graph. The " "Performance overlay shortcut (Shortcuts tab) cycles through Off, Minimal, Full."},
@@ -503,17 +504,40 @@ struct Preset {
     const PresetValue* values;
     size_t count;
 };
+// Every preset sets the same performance and picture options, so the result does not depend on the one picked
+// before it (tools/settings_registry_test checks this). Balanced and Performance leave the effects at their
+// defaults; Original sets them as the Wii U game drew them.
 inline constexpr PresetValue kPresetPerformance[] = {
-    {"performance.frame_rate", "30"}, {"performance.dynamic_resolution", "0.5"}, {"performance.shader_compile", "fast"}};
-inline constexpr PresetValue kPresetBalanced[] = {{"performance.frame_rate", "60"}, {"performance.dynamic_resolution", "0.75"}};
+    {"performance.frame_rate", "30"}, {"performance.dynamic_resolution", "0.5"},
+    {"performance.shader_compile", "fast"}, {"performance.internal_resolution", "1"},
+    {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},
+    {"picture.ao", "2"}, {"picture.ao_hires", WWHD_S2_ANDROID_OR("0", "1")},
+    {"picture.full_light", WWHD_S2_ANDROID_OR("0", "1")}, {"picture.aniso", "0"},
+    {"picture.sharp_text", "1"}};
+inline constexpr PresetValue kPresetBalanced[] = {
+    {"performance.frame_rate", "60"}, {"performance.dynamic_resolution", "0.75"},
+    {"performance.shader_compile", "0"}, {"performance.internal_resolution", "1"},
+    {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},
+    {"picture.ao", "2"}, {"picture.ao_hires", WWHD_S2_ANDROID_OR("0", "1")},
+    {"picture.full_light", WWHD_S2_ANDROID_OR("0", "1")}, {"picture.aniso", "0"},
+    {"picture.sharp_text", "1"}};
 inline constexpr PresetValue kPresetQuality[] = {
-    {"performance.frame_rate", "60"},     {"performance.internal_resolution", "2"}, {"picture.depth_of_field", "1"},
-    {"picture.cloud_shadows", "1"},       {"picture.ao", "2"},                      {"picture.ao_hires", "1"},
-    {"picture.full_light", "1"},          {"picture.aniso", "1"},                   {"picture.sharp_text", "1"}};
-// the game as it was: 30 fps and no built-in gameplay feature (Classic Wind Waker, a speedrun choice, stays as it is)
-// (the Story system stays on: it is what quest and letter mods run on, not a gameplay change)
+    {"performance.frame_rate", "60"}, {"performance.dynamic_resolution", "0"},
+    {"performance.shader_compile", "0"}, {"performance.internal_resolution", "2"},
+    {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "1"},
+    {"picture.ao", "2"}, {"picture.ao_hires", "1"},
+    {"picture.full_light", "1"}, {"picture.aniso", "1"},
+    {"picture.sharp_text", "1"}};
+// the game as it was: 30 fps, the original picture and no built-in gameplay feature (Classic Wind Waker, a speedrun
+// choice, stays as it is) (the Story system stays on: it is what quest and letter mods run on, not a gameplay change)
 inline constexpr PresetValue kPresetOriginal[] = {
-    {"performance.frame_rate", "30"}, {"game.lock_on", "0"},       {"game.wall_climb", "0"},     {"game.quick_use", "0"},
+    {"performance.frame_rate", "30"}, {"performance.dynamic_resolution", "0"},
+    {"performance.shader_compile", "0"}, {"performance.internal_resolution", "1"},
+    {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},
+    {"picture.ao", "0"}, {"picture.ao_hires", "0"},
+    {"picture.full_light", "0"}, {"picture.aniso", "0"},
+    {"picture.sharp_text", "0"},
+    {"game.lock_on", "0"},       {"game.wall_climb", "0"},     {"game.quick_use", "0"},
     {"game.quick_doors", "0"},        {"game.move_speed", "0"},    {"game.ladder_speed", "0"},   {"game.sidle_speed", "0"},
     {"game.ivy_speed", "0"},          {"game.hang_speed", "0"},    {"game.sail_speed", "0"},     {"game.auto_wind", "0"},
     {"game.jump_anywhere", "0"},      {"game.leaf_rise", "0"},     {"game.fast_forward", "0"},   {"game.fast_scenes", "0"},
@@ -524,7 +548,7 @@ inline constexpr Preset kPresets[] = {
     {"Balanced", "60 fps, the resolution drops a little while the graphics chip is busy", kPresetBalanced,
      sizeof kPresetBalanced / sizeof kPresetBalanced[0]},
     {"Quality", "60 fps, twice the resolution, every effect on", kPresetQuality, sizeof kPresetQuality / sizeof kPresetQuality[0]},
-    {"Original", "30 fps and the game as it was: no built-in gameplay features", kPresetOriginal,
+    {"Original", "30 fps, the original picture and no built-in gameplay features", kPresetOriginal,
      sizeof kPresetOriginal / sizeof kPresetOriginal[0]},
 };
 
