@@ -19,7 +19,7 @@
 //   0250074C   dCamera_c::initPad                       camera (the same pad copy, at start)    inverted
 //   02506C68   dCamera_c::CalcSubjectAngle              first person and every item aim (bow,
 //   02506C80     (both branches of the game's own       hookshot, boomerang, telescope, Picto
-//                Y-axis option)                         Box, grappling hook, ...)                inverted
+//                Y-axis option)                         Box, grappling hook, ...)                inverted (aim_stick_y)
 //   02171B1C   new_himo2_move (Grappling Hook rope)     the rope-swing event camera (Dragon
 //                                                       Roost boss): stick Y moves the camera  inverted
 //   02007BBC   CPad_GET_SUBSTICK_ANGLE                  only mDoAud_getTactDirection: the Wind
@@ -28,10 +28,15 @@
 //                                                       zooms (field of view), not a look      not inverted
 //   (VALUE)    dCamera_c FOV / mDoAud tact              length only: the sign does not matter
 //
+// CalcSubjectAngle multiplies the value by -1 (the game's option off: stick up looks up) or +1 (on:
+// stick up looks down). Negating it in both cases undid the game's own inversion, so a player with both
+// options on had first person the wrong way round (issue #1029): aim_stick_y inverts it once.
+//
 // The sites are instruction hooks (tools/recomp/hooks_mods.txt) right after the `bl` to POS_Y,
 // where f1 holds the value; none of them is a branch target. The mouse camera follows the setting
-// too: in first person it drives the right stick (so CalcSubjectAngle inverts it), in the follow
-// camera it sets the pitch rate itself (mods/camera.cpp, site_0251053C) and uses mouse_pitch_sign.
+// too, through mouse_pitch_sign: in first person it turns the view directly, in degrees, not through
+// the right stick (mods/camera.cpp, site_02506CEC), in the follow camera it sets the pitch rate itself
+// (site_0251053C).
 //
 // Left/right: the callers of POS_X (a scan of cking.rpx for `bl 02007AFC`), the same readers:
 //
@@ -94,6 +99,12 @@ inline constexpr bool inverts(Use u) { return u == Use::kCamera; }
 // The stick Y a reader of this kind sees with the setting on or off.
 inline constexpr float stick_y(float y, bool invert_setting, Use use) {
     return invert_setting && inverts(use) ? -y : y;
+}
+
+// The stick Y dCamera_c::CalcSubjectAngle sees. `game_inverts`: the game's own aiming option is on, so the
+// game inverts the value itself: the setting then has nothing left to do. Off, the game's option decides.
+inline constexpr float aim_stick_y(float y, bool invert_setting, bool game_inverts) {
+    return stick_y(y, invert_setting && !game_inverts, Use::kCamera);
 }
 
 // The stick X a reader of this kind sees with Invert camera left/right on or off.
