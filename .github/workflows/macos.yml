@@ -1,0 +1,42 @@
+# macOS build check: compiles the Metal renderer against placeholder guest code
+# (tools/recomp/stubgen.py; no game files involved) and runs the unit tests.
+name: macos
+
+on:
+  push:
+    branches: ["**"]   # not on tag pushes: a release tag points at a commit CI already tested
+    # Markdown-only pushes (changelog, README, docs) start no build; docs/mod-editor.md is read by a test
+    paths:
+      - "**"
+      - "!**.md"
+      - "docs/mod-editor.md"
+  pull_request:
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; pushes to branches always finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    # Intel runner: GitHub often leaves arm64 macOS runners queued; the Metal code compiles on both.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure
+        run: |
+          python3 tools/recomp/stubgen.py build/gen-stub
+          cmake -S . -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DWWHD_RENDERER=METAL \
+            -DGEN_DIR="$PWD/build/gen-stub"
+
+      - name: Build Metal runtime and memo test
+        run: cmake --build build/macos --target wwhd metal_memo_test
+
+      - name: Unit tests
+        run: ctest --test-dir build/macos -R "^metal_memo$" --output-on-failure
