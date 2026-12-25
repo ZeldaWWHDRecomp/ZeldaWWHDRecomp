@@ -68,6 +68,12 @@ public final class ContextButtonsTest {
             check(p.visible(k) == (b == ContextPack.UNCHANGED), "active, none shown " + k);
         }
         check(ContextPack.buttonFor(TouchLayout.KEY_MINUS) == ContextPack.UNCHANGED, "− unchanged");
+        // #1129: R3 follows the context (first person), L3 and Show HUD are left alone; a pinned one always shows
+        check(ContextPack.buttonFor(TouchLayout.KEY_R3) == ContextPack.R3
+                && ContextPack.buttonFor(TouchLayout.KEY_L3) == ContextPack.UNCHANGED
+                && ContextPack.buttonFor(TouchLayout.KEY_HUD) == ContextPack.UNCHANGED, "stick clicks, HUD");
+        check(!p.visible(TouchLayout.KEY_DOWN, false) && p.visible(TouchLayout.KEY_DOWN, true)
+                && p.visible(TouchLayout.KEY_R3, true) && !p.visible(TouchLayout.KEY_R3, false), "pinned");
         check(ContextPack.buttonFor(TouchLayout.KEY_L) == ContextPack.HIDDEN
                 && ContextPack.buttonFor(TouchLayout.KEY_DOWN) == ContextPack.HIDDEN, "L, D-pad down hidden");
         // shown buttons: both D-pad arrows from one slot; held from the state or the ZL latch flag

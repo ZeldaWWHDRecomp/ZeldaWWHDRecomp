@@ -12,6 +12,7 @@
 #include <vector>
 static bool mute = false;
 namespace mods {
+bool fast_forward_skipping() { return false; }
 bool fast_forward_mute() {
     return mute;
 }

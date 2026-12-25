@@ -14,6 +14,26 @@ what is on `devel` and not released yet (also in the
   page. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, and says which one
   your settings match (or Custom). Every option keeps its saved value. The old tabs stay for one more release: turn off
   **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
+- **Names for save state slots** (#1097, thanks wazerxo). **Rename** in **Settings › Saves** gives slot 1-5 a name of
+  up to 32 characters. The name stays with the slot when you save over it, and is not copied by Save states sync.
+- **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first
+  person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
+  the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
+  Flexible while the others follow the context. Saved layouts load as before.
+- **RecompLauncher support** (#1126). Releases include `recomplauncher.json`, so RecompLauncher can set the game up from
+  your own copy (asking for the disc keys a `.wux` or `.wud` needs), start it, choose full screen or a window, and back
+  up your save. The game also takes `--fullscreen` and `--windowed` for one start (docs/recomplauncher.md). Not tried in
+  RecompLauncher yet.
+- **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
+  Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
+  watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
+  play stop the skip, and a scene that cannot be skipped says so. Off by default (docs/cutscene-skip.md).
+- **Save states can sync with your save folder** (#1124, thanks keton). With a folder chosen under **Settings › Saves ›
+  Save folder**, the new **Save states sync** keeps your save states in it too, under `states/`, so a cloud app carries
+  them to your other computers: **Manual save slots only** (slots 1-5), or **Manual and autosaved states** (also Last
+  session and Auto save 1-3). Off by default, desktop only, and it takes effect at the next start. Full save states,
+  crash recovery, screenshots and settings stay on the computer. Local states are copied, not moved; if the cloud app
+  kept two copies of a state, you are asked which to use, and the others are kept in `state-backups`.
 - **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
   volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
   engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
@@ -57,7 +77,7 @@ what is on `devel` and not released yet (also in the
 - **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
   GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
   (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
-  with the code the game shows; on Linux it plays without the picture.
+  with the code the game shows.
 - **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
   GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
   its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
@@ -101,9 +121,11 @@ what is on `devel` and not released yet (also in the
   resolution that fits, and the Settings window says so (this also helps 3x at wide aspect ratios on phones and tablets
   whose graphics allow smaller images).
 - **Faster stage builds:** a room's model is read about a third faster (the same bytes as before).
-- **Phone GamePad on Linux, without the picture** (#1053). Settings > Controls > Phone GamePad is now offered on
-  Linux too: the phone's controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the
-  computer's address (no Bonjour on Linux yet), and the GamePad picture stays macOS-only for now.
+- **Phone GamePad on Linux** (#1053). Settings > Controls > Phone GamePad is now offered on Linux too: the phone's
+  controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the computer's address (no Bonjour
+  on Linux yet). The game also sends the GamePad picture, to the phone apps and the Linux GamePad, through the
+  system's FFmpeg (4.4 to 9; nothing is bundled): encoded by the graphics card (VA-API or NVENC) where it can, else by
+  the processor. Without a usable FFmpeg the rest works, and the settings say why there is no picture.
 - **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
   installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
   letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
@@ -127,6 +149,17 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
+  wazerxo). The two no longer cancel each other out, as in first person. A controller's stick still follows the game's
+  setting only.
+- **Invert camera up/down also inverts first person with the game's own inversion on** (#1029, thanks wazerxo). The two
+  no longer cancel each other out. To invert first person alone, use the game's setting only.
+- **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
+  Mode the built-in gyro could stay silent until the Steam menu was opened. The game now switches the sensors on itself
+  while the Controller gyro source uses them. `WWHD_DECK_IMU=0` turns this off.
+- **Phone GamePad: nothing is streamed until the phone answers** (#1132, thanks Pyronewbic). A connection request with
+  a forged sender address could make the game send the GamePad picture and sound to a device that never asked. Now only
+  the welcome reply goes out until the phone shows it received it. The phone apps need no update.
 - **Mods: switching mod profiles no longer turns the story system off.** A profile that never saved the story
   system's switch (the Default profile before any mod was switched, or a profile from before the story system) got it
   turned off on a switch to it, and with it letters, quests and every mod built on them. Its default is on, as at start.

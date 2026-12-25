@@ -109,6 +109,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "platform/touch_options.h"
 #include "runtime.h"
 #include "screenshot.h"
+#include "remote_pad/host_video.h"
 #include "shaders.h"
 #include "settings.h"
 #include "gpu_start_guard.h"
@@ -3831,6 +3832,19 @@ static void take_screenshots(const gfx::PresentPlan &plan) {
   LOG("[screenshot] frame %llu: recorded in %.2f ms (render thread)", (unsigned long long)(R.frame + 1),
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
+// true: that submission completed on the GPU. Never waits. `serial` 0 (recorded in this swap): set, not completed
+static bool readback_completed(size_t index, uint64_t &serial) {
+  auto &slot = R.submissions[index];
+  if (!serial) {  // the submission of that slot holds it now
+    serial = slot.serial;
+    return false;
+  }
+  // a slot reused for a newer submission retired ours first
+  if (!slot.pending && !slot.retainedUnsubmitted) return true;
+  if (slot.serial != serial) return true;
+  if (slot.retainedUnsubmitted || !try_record_submission(slot)) return false;
+  return vkGetFenceStatus(R.device, slot.fence) == VK_SUCCESS;
+}
 static void service_screenshots() {
   {
     std::lock_guard<std::mutex> lk(shotBuffersMu);
@@ -3839,17 +3853,7 @@ static void service_screenshots() {
     shotBuffersDone.clear();
   }
   for (auto it = pendingShots.begin(); it != pendingShots.end();) {
-    auto &slot = R.submissions[it->slot];
-    if (!it->serial) {  // recorded in this swap: the submission of that slot holds it now
-      it->serial = slot.serial;
-      ++it;
-      continue;
-    }
-    // a slot reused for a newer submission retired ours first
-    if(slot.retainedUnsubmitted && slot.serial==it->serial) { ++it;continue; }
-    if (slot.pending && slot.serial==it->serial && !try_record_submission(slot)) { ++it; continue; }
-    const bool done = !slot.pending || slot.serial != it->serial || vkGetFenceStatus(R.device, slot.fence) == VK_SUCCESS;
-    if (!done) {
+    if (!readback_completed(it->slot, it->serial)) {
       ++it;
       continue;
     }
@@ -3861,6 +3865,82 @@ static void service_screenshots() {
     screenshot::write_async(it->path, it->width, it->height, size_t(it->width) * 4, static_cast<const uint8_t *>(b.mapped),
                             std::move(owner), it->frame, it->tv, it->bgra);
     it = pendingShots.erase(it);
+  }
+}
+// A phone's GamePad screen (remote_pad/host_video.h): drawn and read back at each swap as screenshots are, never waiting.
+// All slots in use (the GPU or the encoder is behind): that frame is skipped.
+namespace {
+struct PhonePicture {
+  Surface target;
+  Buffer buffer{};
+  uint32_t width = 0, height = 0;
+  bool srgb = false, bgra = false, recorded = false;
+  VkFormat tvFormat = VK_FORMAT_UNDEFINED;
+  size_t slot = 0;
+  uint64_t serial = 0;  // 0: not submitted yet
+  uint64_t timeNs = 0;
+  std::atomic<bool> encoding{false};  // the encoder reads the buffer
+};
+std::array<PhonePicture, 3> phonePictures;
+void free_phone_picture(PhonePicture &p) {
+  if (p.target.image) destroy_surface_image(&p.target);
+  if (p.buffer.buffer) defer_buffer(p.buffer);
+  p.target = {};
+  p.buffer = {};
+}
+}  // namespace
+int phone_pictures_kept() {
+  return int(std::count_if(phonePictures.begin(), phonePictures.end(), [](const PhonePicture &p) { return p.target.image != VK_NULL_HANDLE; }));
+}
+static void take_phone_picture() {
+  const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
+  Surface *drc = R.drc.scan && R.drc.scan->image ? R.drc.scan.get() : nullptr;
+  int w = 0, h = 0;
+  if (!remote_pad::host_video_wanted()) {
+    for (auto &p : phonePictures)
+      if (p.target.image && !p.recorded && !p.encoding.load(std::memory_order_acquire)) free_phone_picture(p);
+    return;
+  }
+  if (!drc || !remote_pad::host_video_size(nominal_width(drc), nominal_height(drc), &w, &h)) return;
+  for (auto &p : phonePictures) {
+    if (p.recorded || p.encoding.load(std::memory_order_acquire)) continue;
+    const VkFormat tvFormat = R.tv.swapchain ? R.tv.swapFormat : VK_FORMAT_UNDEFINED;
+    if (p.width != uint32_t(w) || p.height != uint32_t(h) || p.srgb != R.drc.scanSrgb || p.tvFormat != tvFormat)
+      free_phone_picture(p);
+    p.width = uint32_t(w);
+    p.height = uint32_t(h);
+    p.srgb = R.drc.scanSrgb;
+    p.tvFormat = tvFormat;
+    try {
+      if (!record_gamepad_picture(p.target, p.buffer, p.width, p.height, p.bgra)) return;
+    } catch (const std::exception &e) {
+      LOG("[remote video] the GamePad picture was not drawn: %s", e.what());
+      free_phone_picture(p);
+      return;
+    }
+    p.recorded = true;
+    p.slot = R.activeSubmission;
+    p.serial = 0;
+    p.timeNs = now;
+    return;
+  }
+}
+static void service_phone_pictures() {
+  for (auto &p : phonePictures)
+    if (p.recorded && !p.serial) readback_completed(p.slot, p.serial);
+  for (;;) {  // oldest first
+    PhonePicture *oldest = nullptr;
+    for (auto &p : phonePictures)
+      if (p.recorded && (!oldest || p.timeNs < oldest->timeNs)) oldest = &p;
+    if (!oldest || !readback_completed(oldest->slot, oldest->serial)) return;
+    PhonePicture &p = *oldest;
+    p.recorded = false;
+    p.encoding.store(true, std::memory_order_relaxed);
+    remote_pad::host_video_frame({static_cast<const uint8_t *>(p.buffer.mapped), p.bgra, int(p.width), int(p.height), p.timeNs,
+        std::shared_ptr<const void>(&p, [](const void *q) {
+          const_cast<PhonePicture *>(static_cast<const PhonePicture *>(q))->encoding.store(false, std::memory_order_release);
+        })});
   }
 }
 namespace {
@@ -4149,6 +4229,7 @@ void swap() {
     if(s==&R.drc)gamepad_backdrop_publish();
   }
   service_screenshots();
+  service_phone_pictures();
   const auto swapPhaseStarted=std::chrono::steady_clock::now();
 #ifdef __ANDROID__
   // Notify Java when it decided with another value: a setting transition, or the
@@ -4299,6 +4380,7 @@ void swap() {
   set_overlay_draw(overlayFrame);
   compose_headless_diagnostic(R.tv);
   take_screenshots(plan);
+  take_phone_picture();
   hidden_tv::end_frame();  // (hidden_tv.h: the TV copy was not needed)
 #ifdef __ANDROID__
   prepare_secondary_snapshot();
@@ -4386,6 +4468,7 @@ void swap() {
   }
   set_present_plan(nullptr);
   service_screenshots();  // this frame's: the submission that holds them
+  service_phone_pictures();
   backdropDemandFrame.publish();
   gamepad_backdrop_maintain();
   fallback_stats::complete_frame(R.frame);
@@ -5814,6 +5897,9 @@ void init() {
   if (!gfx::hidden::mode().presents())
     R.tv.visible = R.drc.visible = false;  // no drawables: pictures only reach frame / present dumps
   set_window_icons();
+#if defined(__linux__) && !defined(__ANDROID__)
+  remote_pad::load_boot_image(config::game_dir + "/meta/bootDrcTex.tga");  // (a phone GamePad's background)
+#endif
   uint32_t n;
   const char *const *se = SDL_Vulkan_GetInstanceExtensions(&n);
   if (!se)

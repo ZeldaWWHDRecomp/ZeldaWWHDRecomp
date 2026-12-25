@@ -48,8 +48,10 @@ Box) and the mouse camera. It is applied where the game's camera reads the right
 stick, so the stick itself is not changed: the Wind Waker baton, the Nintendo
 Gallery figure viewer's zoom and any other right-stick control keep their normal
 directions. The game also has its own setting for the vertical direction of
-first-person aiming; it still works, and with both inverted they cancel out in
-first person.
+first-person aiming. With **Invert camera up/down** off, the game's setting works
+as on the Wii U; with it on, first person and aiming are inverted whichever way
+the game's setting is, so the two no longer cancel out (issue #1029). To invert
+first person alone, use the game's setting only.
 
 **Invert camera left/right** (issue #604) does the same for left and right, for
 the same views and readers (the game's calls of `CPad_GET_SUBSTICK_POS_X`;
@@ -405,7 +407,9 @@ own aiming inversion option is for the right stick (as with the gyro, it does no
 stick pushed at the same time aims instead, as the game does with the gyro. With
 the boat cannon equipped, mouse movement aims the cannon instead; WASD or a
 controller's left stick takes priority while held. Mouse cannon aim also follows
-**Invert camera up/down** and **Invert camera left/right**. Firing keeps its existing button binding. The
+**Invert camera up/down** and **Invert camera left/right**. The cannon is the one place where the game's own
+aiming inversion applies to the mouse too: with either up/down setting on, or both, it is inverted once. The
+port's settings do not change the left stick or WASD there. Firing keeps its existing button binding. The
 first click only captures; release it and click again to use its binding. Bound
 buttons work only in the TV window while the mouse camera has captured the
 pointer. Escape releases it; with the pointer free, Escape opens Settings. A left

@@ -519,6 +519,29 @@ static std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> motion_pads_locked(){
  v.insert(v.end(),g_sensor_only.begin(),g_sensor_only.end());
  return v;
 }
+// Steam Deck: the sensors are only sent while something switched them on (motion/deck_gyro.h, issue #1127)
+static void feed_deck_imu_locked(const std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>>& pads){
+ if(!g_deck_gyro)return;
+ static const bool off=[]{const char* e=getenv("WWHD_DECK_IMU");return e&&!strcmp(e,"0");}();
+ static uint64_t sent=0;
+ const uint64_t now=SDL_GetTicks();
+ if(off||!deck_gyro::imu_report_due(now,sent))return;
+ for(auto [id,pad]:pads){
+  if(!SDL_GamepadConnected(pad)||!has_motion(pad)||!deck_gyro::is_deck_controller(SDL_GetGamepadVendor(pad),SDL_GetGamepadProduct(pad)))continue;
+  sent=now;
+  const char* path=SDL_GetGamepadPath(pad);
+  SDL_hid_device* dev=path?SDL_hid_open_path(path):nullptr;
+  const auto report=deck_gyro::imu_on_report();
+  const bool ok=dev&&SDL_hid_send_feature_report(dev,report.data(),report.size())==(int)report.size();
+  if(dev)SDL_hid_close(dev);
+  static int logged=-1;
+  if(logged!=(int)ok){
+   logged=ok;
+   if(ok)LOG("[gyro] Steam Deck: switching the built-in controller's motion sensors on, every second while in use (WWHD_DECK_IMU=0 turns this off)");
+   else LOG("[gyro] Steam Deck: could not switch the built-in controller's motion sensors on (%s)",SDL_GetError());
+  }
+ }
+}
 static void update_sensors(){
  const bool want=motion::wants_controller_sensors();
  std::lock_guard lk(g_pads_mu);
@@ -532,6 +555,7 @@ static void update_sensors(){
   if(focus)for(auto& [id,t]:g_sensor_seen)t=SDL_GetTicks();  // events were paused: a fresh start for the watchdog
   if(g_sensors_on)LOG("[gyro] %s",focus?"controller events reach the game again":"the game window lost the focus (or Steam's menu is open): controller motion pauses until it is back");
  }
+ if(want&&focus&&!getenv("WWHD_NO_HOST_INPUT"))feed_deck_imu_locked(pads);
  if(want==g_sensors_on){
   if(!want||!focus||getenv("WWHD_NO_HOST_INPUT"))return;
   const uint64_t now=SDL_GetTicks();

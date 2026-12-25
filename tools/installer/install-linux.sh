@@ -10,7 +10,8 @@ for p in python3 python; do
 done
 # No Python 3.8+: fetch the pinned standalone build (tools/installer/toolchains.json, SHA-256 checked),
 # into the release folder (portable release) or the per-user data folder
-if [ -f "$DIR/portable.txt" ]; then DATA="$DIR/data"; else DATA="${XDG_DATA_HOME:-$HOME/.local/share}/wwhd"; fi
+# (under RecompLauncher the unpacked AppImage is used like a portable release: setup.py launcher_portable)
+if [ -f "$DIR/portable.txt" ] || { [ "$RECOMPLAUNCHER" = 1 ] && [ -z "$APPIMAGE" ]; }; then DATA="$DIR/data"; else DATA="${XDG_DATA_HOME:-$HOME/.local/share}/wwhd"; fi
 PYDIR="$DATA/python"
 if [ ! -x "$PYDIR/bin/python3" ]; then
   case "$(uname -m)" in aarch64|arm64) KEY=linux-aarch64 ;; *) KEY=linux ;; esac

@@ -15,7 +15,7 @@
 // Options (settings.ini hudFadeHearts, hudFadeRupees, hudFadeMagic, hudFadeButtons; all off by default; Minimal
 // HUD is all four at once; tests: WWHD_HUD_FADE=hearts,rupees,magic,buttons or =minimal, not saved).
 // WWHD_HUD_FADE_LOG=1 logs what each wants on change. The Show HUD shortcut (input_map::kShowHud) calls
-// hud_show_all(): everything back for 5 s.
+// hud_show_all(): everything back for 5 s; Android's Show HUD touch button (TouchControls) calls it too.
 #include "hud_fade.h"
 
 #include <atomic>
@@ -25,11 +25,16 @@
 #include <mutex>
 #include <string>
 
+#include "cutscene_race.h"
+#include "cutscene_skip_host.h"
 #include "guest_addr.h"
 #include "mods.h"
 #include "play_context.h"
 #include "../overlay/hostui.h"
 #include "../runtime.h"
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 namespace mods {
 namespace {
@@ -183,6 +188,12 @@ int hud_pane_hide(uint32_t pane) {
     const char* n = reinterpret_cast<const char*>(mem::ptr(pane + kPaneName));
     if (const int e = element_of(pane, n); e >= 0) return g_alpha[e].load(std::memory_order_relaxed) <= 0.f ? 1 : 0;
     if (one_screen_hidden_pane(n)) return 1;
+    // a scene racing by (cutscene_race.h) shows no text: pages nobody can read would blend into each other
+    if ((n[0] == 'P' && !strncmp(n, "P_MsgWindow_00", 24)) || (n[0] == 'N' && !strncmp(n, "N_Msg_00", 24)) ||
+        (n[0] == 'L' && !strncmp(n, "L_KeyIcon_00", 24))) {
+        const auto skip = cutscene_skip_view();
+        if (cutrace::blends(skip.since_begin, skip.since_end)) return 1;
+    }
     if (n[0] == 'N' && !strncmp(n, "N_Frame_00", 24) && g_picto_frame_hidden.load(std::memory_order_relaxed)) return 1;
     if (!context_touch_hide_cluster()) return 0;
     if (n[0] != 'N' && n[0] != 'P' && n[0] != 'L' && n[0] != 'W') return 0;
@@ -191,3 +202,15 @@ int hud_pane_hide(uint32_t pane) {
     return 0;
 }
 }  // namespace mods
+
+#ifdef __ANDROID__
+// the Show HUD touch button (#1129): it shows only while some part of the HUD fades
+extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_TouchControls_nativeShowHud(JNIEnv*, jclass) {
+    mods::hud_show_all();
+}
+extern "C" JNIEXPORT jboolean JNICALL Java_org_wwhdrecomp_wwhd_TouchControls_nativeHudFades(JNIEnv*, jclass) {
+    for (int e = 0; e < mods::hudfade::kCount; e++)
+        if (mods::hud_fade_on(e)) return JNI_TRUE;
+    return JNI_FALSE;
+}
+#endif

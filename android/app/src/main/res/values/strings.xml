@@ -86,6 +86,13 @@
     <string name="touch_layout_larger">Size +</string>
     <string name="touch_layout_reset">Reset</string>
     <string name="touch_layout_done">Done</string>
+    <string name="touch_layout_pin">Always visible</string>
+    <string name="touch_layout_unpin">Follow context</string>
+    <string name="touch_layout_add">Add button</string>
+    <string name="touch_layout_remove">Remove button</string>
+    <string name="touch_layout_not_added">Not shown in play. Press Add button to use it.</string>
+    <string name="touch_layout_context_pinned">Context buttons: always visible.</string>
+    <string name="touch_layout_hud_shows">Shows only while the HUD fades (Minimal HUD); a tap brings it back for 5 seconds.</string>
     <string name="touch_layout_shape">Shape</string>
     <string name="touch_layout_opacity">Opacity</string>
     <string name="touch_layout_fill">Fill</string>

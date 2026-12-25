@@ -19,6 +19,11 @@ if ! clt_ok; then
   echo "Wind Waker HD setup needs Apple's free Command Line Tools (compiler and Python)."
   echo "A system dialog opens now: click \"Install\" and accept the license (a few minutes)."
   xcode-select --install >/dev/null 2>&1
+  # RecompLauncher's setup step has no window to wait in: say what to do and end
+  if [ "$RECOMPLAUNCHER" = 1 ]; then
+    echo "Install Apple's Command Line Tools in the dialog that opened, then press Set Up again."
+    exit 1
+  fi
   until clt_ok; do
     sleep 5
     if [ -z "$DEVELOPER_DIR" ] && [ -x "$CLT/usr/bin/clang" ]; then

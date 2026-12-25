@@ -76,6 +76,7 @@ extern "C" unsigned g_mod_hook_count;  // mods/guest_mods.cpp: set by a game-cod
 #include "mods/save_folder.h"
 #include "runtime.h"
 #include "mods/story_world_arrival.h"
+#include "overlay/cutscene_cover.h"
 #include "overlay/editor_panel.h"
 #include "overlay/randomizer_tab.h"
 #include "editor/editor_game.h"
@@ -586,6 +587,14 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--randomizer-files") && i + 1 < argc) randomizer_files = argv[++i];
         else if (!strcmp(argv[i], "--trace")) g_trace_hle = true;
         else if (!strcmp(argv[i], "--warm-shaders")) warm_shaders = true;
+        // the TV window for this start, as WWHD_FULLSCREEN=1 / 0 (gfx/display_modes.h): recomplauncher.json's setting
+        else if (!strcmp(argv[i], "--fullscreen") || !strcmp(argv[i], "--windowed")) {
+#ifdef _WIN32
+            _putenv_s("WWHD_FULLSCREEN", argv[i][2] == 'f' ? "1" : "0");
+#else
+            setenv("WWHD_FULLSCREEN", argv[i][2] == 'f' ? "1" : "0", 1);
+#endif
+        }
         else if (!strcmp(argv[i], "--install-story-notebook")) install_story_notebook = true;  // setup's step (mods/required.h)
         else if (!strcmp(argv[i], "--editor")) editor::set_launch_mode(true);  // the world editor (docs/mod-editor.md)
         else if (!strcmp(argv[i], "--mcp")) start_mcp = true;  // with --editor: Claude / MCP access on at start
@@ -991,6 +1000,7 @@ int main(int argc, char** argv) {
     editor_mcp::launch(start_mcp);  // --mcp still requires --editor
     // mods skipped because a requirement can't be met (the GameCube game for mods is gone, ...): the rest started
     for (const auto& line : mods::packages::startup_problems()) LOG("[mods] skipped: %s", line.c_str());
+    overlay::add_cutscene_cover();  // the cutscene skip's hint and cover (overlay/cutscene_cover.h)
     // the island arrival notice (story_world_arrival.h): an overlay layer only when a loaded package
     // declares an arrival, or with --editor (a live edit can add one); the overlay seals at its first
     // frame, after this point
