@@ -508,6 +508,9 @@ struct Preset {
 // before it (tools/settings_registry_test checks this). Balanced and Performance leave the effects at their
 // defaults; Original sets them as the Wii U game drew them.
 inline constexpr PresetValue kPresetPerformance[] = {
+    {"picture.aa", "4"}, {"picture.sharpen", "0"}, {"picture.vibrance", "1"},
+    {"picture.bloom", "1"}, {"picture.horizon_haze", "1"}, {"picture.cloud_style", "0"},
+    {"picture.shadow_blur", "0"}, {"performance.grass_distance", "0"},
     {"performance.frame_rate", "30"}, {"performance.dynamic_resolution", "0.5"},
     {"performance.shader_compile", "fast"}, {"performance.internal_resolution", "1"},
     {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},
@@ -515,6 +518,9 @@ inline constexpr PresetValue kPresetPerformance[] = {
     {"picture.full_light", WWHD_S2_ANDROID_OR("0", "1")}, {"picture.aniso", "0"},
     {"picture.sharp_text", "1"}};
 inline constexpr PresetValue kPresetBalanced[] = {
+    {"picture.aa", "4"}, {"picture.sharpen", "0"}, {"picture.vibrance", "1"},
+    {"picture.bloom", "1"}, {"picture.horizon_haze", "1"}, {"picture.cloud_style", "0"},
+    {"picture.shadow_blur", "0"}, {"performance.grass_distance", "0"},
     {"performance.frame_rate", "60"}, {"performance.dynamic_resolution", "0.75"},
     {"performance.shader_compile", "0"}, {"performance.internal_resolution", "1"},
     {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},
@@ -522,6 +528,9 @@ inline constexpr PresetValue kPresetBalanced[] = {
     {"picture.full_light", WWHD_S2_ANDROID_OR("0", "1")}, {"picture.aniso", "0"},
     {"picture.sharp_text", "1"}};
 inline constexpr PresetValue kPresetQuality[] = {
+    {"picture.aa", "4"}, {"picture.sharpen", "0"}, {"picture.vibrance", "1"},
+    {"picture.bloom", "1"}, {"picture.horizon_haze", "1"}, {"picture.cloud_style", "0"},
+    {"picture.shadow_blur", "0"}, {"performance.grass_distance", "0"},
     {"performance.frame_rate", "60"}, {"performance.dynamic_resolution", "0"},
     {"performance.shader_compile", "0"}, {"performance.internal_resolution", "2"},
     {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "1"},
@@ -531,6 +540,9 @@ inline constexpr PresetValue kPresetQuality[] = {
 // the game as it was: 30 fps, the original picture and no built-in gameplay feature (Classic Wind Waker, a speedrun
 // choice, stays as it is) (the Story system stays on: it is what quest and letter mods run on, not a gameplay change)
 inline constexpr PresetValue kPresetOriginal[] = {
+    {"picture.aa", "4"}, {"picture.sharpen", "0"}, {"picture.vibrance", "1"},
+    {"picture.bloom", "1"}, {"picture.horizon_haze", "1"}, {"picture.cloud_style", "0"},
+    {"picture.shadow_blur", "0"}, {"performance.grass_distance", "0"},
     {"performance.frame_rate", "30"}, {"performance.dynamic_resolution", "0"},
     {"performance.shader_compile", "0"}, {"performance.internal_resolution", "1"},
     {"picture.depth_of_field", "1"}, {"picture.cloud_shadows", "0"},

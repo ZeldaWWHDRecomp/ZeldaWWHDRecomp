@@ -4797,9 +4797,15 @@ const RowValue kRowValues[] = {
          if (render::feature_available(render::kFeatureAOHires)) post_changed([on] { render::set_ao_hires(on); });
      }},
     WWHD_S2_RENDER_BOOL("picture.full_light", render::full_light(), render::set_full_light(on)),
-    // Shadow blur: back to Original only (its other choices are not a single switch)
-    {"picture.shadow_blur", [] { return std::string(render::shadow_edges() ? "1" : "0"); },
-     [](std::string_view v) { if (!text_on(v)) post_changed([] { render::set_shadow_edges(false); }); }},
+    // Shadow blur, as its combo: 0 original, 1 depth-aware, 2 hybrid
+    {"picture.shadow_blur", [] { return std::to_string(!render::shadow_edges() ? 0 : render::shadow_rims() ? 2 : 1); },
+     [](std::string_view v) {
+         const int n = text_int(v);
+         if (render::feature_available(render::kFeatureShadowBlur))
+             post_changed([n] { if (n) render::set_shadow_rims(n == 2); render::set_shadow_edges(n != 0); });
+     }},
+    {"picture.aa", [] { return std::to_string(render::aa_mode()); },
+     [](std::string_view v) { const int n = text_int(v); post_changed([n] { render::set_aa_mode(n); }); }},
     {"picture.aniso", [] { return std::string(render::aniso() ? "1" : "0"); },
      [](std::string_view v) {
          const bool on = text_on(v);
@@ -4851,7 +4857,11 @@ const RowValue kRowValues[] = {
      },
      [](std::string_view v) {
          const int r = text_int(v);
-         if (r == 30) choose_frame_rate_30();
+         if (v == "gen") post_changed([] { logic30(); interp::set_mode(0); framegen::set_chosen(true); });
+#if WWHD_DECOMP
+         else if (!v.empty() && v[0] == 't') { const int n = text_int(v.substr(1)); post_changed([n] { interp::set_true_logic(n); }); }
+#endif
+         else if (r == 30) choose_frame_rate_30();
          else if (r == 40 || r == 60 || r == 90 || r == 120 || r == 240) choose_frame_rate(r);
      }},
     {"performance.internal_resolution", [] { return num_text(hostui::res_scale()); },
@@ -5139,6 +5149,7 @@ bool preset_value_applies(const s2::Option& o) {
     if (id == "picture.ao") return render::feature_available(render::kFeatureAO);
     if (id == "picture.ao_hires") return render::feature_available(render::kFeatureAOHires);
     if (id == "picture.aniso") return render::feature_available(render::kFeatureAniso);
+    if (id == "picture.shadow_blur") return render::feature_available(render::kFeatureShadowBlur);
     if (id == "performance.dynamic_resolution") return !dynres::min_from_env();
     if (id == "performance.shader_compile") return !bgshaders::env_override();
     return true;
@@ -5156,24 +5167,68 @@ void apply_preset(const s2::Preset& p) {
     for (size_t i = 0; i < p.count; i++)
         if (const s2::Option* o = s2::find(p.values[i].id); o && preset_value_applies(*o)) set_row_value(*o, p.values[i].value);
 }
+// Custom: the player's own setup, "id=value;..." of every option a preset sets. Kept when a preset is picked over
+// settings that match none, so the Custom button can bring them back.
+constexpr const char* kCustomPresetKey = "customPreset";
+const std::set<std::string_view>& preset_ids() {
+    static const auto ids = [] {
+        std::set<std::string_view> s;
+        for (const s2::Preset& p : s2::kPresets)
+            for (size_t i = 0; i < p.count; i++) s.insert(p.values[i].id);
+        return s;
+    }();
+    return ids;
+}
+void save_custom() {
+    std::string out, v;
+    for (std::string_view id : preset_ids())
+        if (const s2::Option* o = s2::find(id); o && preset_value_applies(*o) && row_value(*o, v))
+            out += std::string(id) + "=" + v + ";";
+    hostui::post([out] { hostui::set(kCustomPresetKey, out); });
+}
+void apply_custom(const std::string& saved) {
+    for (size_t a = 0; a < saved.size();) {
+        size_t b = saved.find(';', a);
+        if (b == std::string::npos) b = saved.size();
+        const std::string item = saved.substr(a, b - a);
+        a = b + 1;
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos || !preset_ids().count(std::string_view(item).substr(0, eq))) continue;
+        if (const s2::Option* o = s2::find(item.substr(0, eq)); o && preset_value_applies(*o))
+            set_row_value(*o, std::string_view(item).substr(eq + 1));
+    }
+}
 void presets_row() {
     const s2::Preset* now = nullptr;
     for (const s2::Preset& p : s2::kPresets)
         if (!now && preset_matches(p)) now = &p;
-    // four in a row, or two where the window is narrow (a phone)
+    std::string custom;
+    const bool have_custom = hostui::get(kCustomPresetKey, custom) && !custom.empty();
+    // the four presets and Custom in a row, or in rows of three where the window is narrow (a phone)
     const float avail = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
-    const int per_row = avail >= ImGui::GetFontSize() * 7 * 4 + gap * 3 ? 4 : 2;
-    const float w = std::max(ImGui::GetFontSize() * 4, (avail - gap * (per_row - 1)) / per_row);
+    const int per_row = avail >= ImGui::GetFontSize() * 6 * 5 + gap * 4 ? 5 : 3;
+    const ImVec2 size(std::max(ImGui::GetFontSize() * 4, (avail - gap * (per_row - 1)) / per_row), ImGui::GetFrameHeight() * 1.6f);
     int i = 0;
-    for (const s2::Preset& p : s2::kPresets) {
+    auto button = [&](const char* name, bool on) {
         if (i++ % per_row) ImGui::SameLine();
-        const bool on = now == &p;
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(p.name, ImVec2(w, ImGui::GetFrameHeight() * 1.6f))) apply_preset(p);
+        const bool pressed = ImGui::Button(name, size);
         if (on) ImGui::PopStyleColor();
+        return pressed;
+    };
+    for (const s2::Preset& p : s2::kPresets) {
+        if (button(p.name, now == &p)) {
+            if (!now) save_custom();
+            apply_preset(p);
+        }
         if (overlay::tooltip_hovered()) ImGui::SetTooltip("%s", p.summary);
     }
-    note("Now: %s. A preset changes its options at once; each stays where it is to change on its own.", now ? now->name : "Custom");
+    // lit while the settings match no preset; greyed while a preset is on and there is no own setup to go back to
+    ImGui::BeginDisabled(now && !have_custom);
+    if (button("Custom", !now) && now) apply_custom(custom);
+    ImGui::EndDisabled();
+    if (overlay::tooltip_hovered()) ImGui::SetTooltip("Your own settings, as they were before you picked a preset");
+    note("Now: %s. A preset changes its options at once. Custom brings your own settings back.", now ? now->name : "Custom");
 }
 
 void draw_section_rows(int page, const char* section) {
