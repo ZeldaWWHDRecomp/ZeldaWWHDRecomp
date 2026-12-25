@@ -94,6 +94,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../mods/climb.h"
 #include "../editor/editor_game.h"
 #include "../mods/mods.h"
+#include "../mods/hud_layout_settings.h"
 #include "../mods/camera_mouse.h"
 #include "../mods/player_name.h"
 #include "../mods/manager.h"
@@ -2158,6 +2159,7 @@ void tab_display() {
     help("The button icons (A, B, X, Y, R, ZR and the d-pad's) fade out unless an enemy is locked on, an item is "
          "in hand, an item was set on X, Y or R, or a button shows a new action such as Open, Speak or Climb: "
          "then for a few seconds, or until the action goes away. In menus, talks and scenes they show as usual.");
+    mods::hudparts::draw_settings(check, combo, help);
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
     help("The Picto Box's finder fills the screen instead of its small window. The photo is still what the "
          "corner marks frame.");

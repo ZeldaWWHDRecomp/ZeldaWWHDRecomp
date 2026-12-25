@@ -14,6 +14,9 @@
 //
 // Options (settings.ini hudFadeHearts, hudFadeRupees, hudFadeMagic, hudFadeButtons; all off by default; Minimal
 // HUD is all four at once; tests: WWHD_HUD_FADE=hearts,rupees,magic,buttons or =minimal, not saved).
+// The player's own HUD layout (#937; hud_layout_parts.h): the same panes moved, resized or always hidden. Settings.ini
+// hudPlaceHearts, hudPlaceRupees, hudPlaceMagic, hudPlaceButtons, hudPlaceDpad = x,y,size,hide (tenths of a percent of
+// the screen, percent, 0 or 1; tests: WWHD_HUD_PLACE="hearts=100,0,150,0;rupees=0,0,100,1", not saved).
 // WWHD_HUD_FADE_LOG=1 logs what each wants on change. The Show HUD shortcut (input_map::kShowHud) calls
 // hud_show_all(): everything back for 5 s; Android's Show HUD touch button (TouchControls) calls it too.
 #include "hud_fade.h"
@@ -83,6 +86,33 @@ bool large_picto_option() {
     }
     g_large_picto.store(v, std::memory_order_relaxed);
     return v != 0;
+}
+
+// the player's own HUD layout, by hudparts::Part
+constexpr const char* kPlaceKeys[hudparts::kPartCount] = {"hudPlaceHearts", "hudPlaceRupees", "hudPlaceMagic", "hudPlaceButtons", "hudPlaceDpad"};
+constexpr const char* kPlaceNames[hudparts::kPartCount] = {"hearts=", "rupees=", "magic=", "buttons=", "dpad="};
+constexpr const char* kPlacePanes[hudparts::kPartCount] = {"L_HeartAll_00", "L_Rupy_00", "L_MagicBar_00", nullptr, "L_Shortcut_00"};
+struct Places {
+    std::atomic<uint64_t> place[hudparts::kPartCount];
+    // stays on once a part was changed: panes drawn at the changed place then still get their own back
+    std::atomic<bool> used{false};
+    Places() {
+        const char* t = test();
+        for (int e = 0; e < hudparts::kPartCount; e++) {
+            std::string s;
+            if (t) {
+                if (const char* at = strstr(t, kPlaceNames[e])) at += strlen(kPlaceNames[e]), s.assign(at, strcspn(at, ";"));
+            } else if (!hostui::get(kPlaceKeys[e], s)) s.clear();
+            const auto p = hudparts::parse(s);
+            place[e].store(hudparts::pack(p), std::memory_order_relaxed);
+            if (hudparts::changed(p)) used.store(true, std::memory_order_relaxed);
+        }
+    }
+    static const char* test() { const char* t = getenv("WWHD_HUD_PLACE"); return t && *t ? t : nullptr; }
+};
+Places& places() {
+    static Places p;
+    return p;
 }
 
 std::mutex g_mu;
@@ -182,6 +212,33 @@ void hud_fade_step(const playctx::PlayContext& c) {
 float hud_fade_alpha_of(uint32_t pane) {
     const int e = element_of(pane, reinterpret_cast<const char*>(mem::ptr(pane + kPaneName)));
     return e < 0 ? 1.f : g_alpha[e].load(std::memory_order_relaxed);
+}
+
+hudparts::Place hud_part_place(int part) {
+    if (part < 0 || part >= hudparts::kPartCount) return {};
+    return hudparts::unpack(places().place[part].load(std::memory_order_relaxed));
+}
+void set_hud_part_place(int part, const hudparts::Place& wanted) {
+    if (part < 0 || part >= hudparts::kPartCount) return;
+    const auto p = hudparts::limited(wanted);
+    if (p == hud_part_place(part)) return;
+    places().place[part].store(hudparts::pack(p), std::memory_order_relaxed);
+    if (hudparts::changed(p)) places().used.store(true, std::memory_order_relaxed);
+    if (!Places::test()) hostui::set(kPlaceKeys[part], hudparts::text(p));
+}
+bool hud_parts_used() { return places().used.load(std::memory_order_relaxed); }
+int hud_part_of(uint32_t pane) {
+    if (!hud_parts_used()) return -1;
+    const char* n = reinterpret_cast<const char*>(mem::ptr(pane + kPaneName));
+    if (n[0] == 'N') return !strncmp(n, "N_All_00", 24) && button_cluster(pane) ? hudparts::kButtons : -1;
+    if (n[0] != 'L') return -1;
+    for (int e = 0; e < hudparts::kPartCount; e++) {
+        if (!kPlacePanes[e] || strncmp(n, kPlacePanes[e], 24)) continue;
+        if (e != hudparts::kHearts) return e;
+        const uint32_t parent = ld32(pane + 0x0C);
+        return parent && !strncmp(reinterpret_cast<const char*>(mem::ptr(parent + kPaneName)), hudparts::kHeartsParent, 24) ? e : -1;
+    }
+    return -1;
 }
 
 int hud_pane_hide(uint32_t pane) {
