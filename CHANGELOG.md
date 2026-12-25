@@ -143,6 +143,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
+  wazerxo). The two no longer cancel each other out, as in first person. A controller's stick still follows the game's
+  setting only.
 - **Invert camera up/down also inverts first person with the game's own inversion on** (#1029, thanks wazerxo). The two
   no longer cancel each other out. To invert first person alone, use the game's setting only.
 - **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
