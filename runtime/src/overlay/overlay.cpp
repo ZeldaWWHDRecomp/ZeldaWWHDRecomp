@@ -5088,37 +5088,6 @@ bool matches(const s2::Option& o, const std::string& q) {
     };
     return has(o.label) || has(o.synonyms) || has(o.section) || has(s2::page_name(o.page)) || has(o.help);
 }
-void search_results(const std::string& query) {
-    std::string q = query;
-    for (char& c : q) c = char(std::tolower((unsigned char)c));
-    std::set<std::string> shown;
-    int count = 0;
-    for (const s2::Option& o : s2::kOptions) {
-        if (!matches(o, q) || !row_applies(o)) continue;
-        const s2::Option* row = row_of(o);
-        if (!row_applies(*row)) continue;
-        // System > Debug only with that page's Show advanced, here too
-        if ((row->flags & s2::kDebug) && !advanced_shown(int(s2::Page::System))) continue;
-        if (!shown.insert(row->id).second) continue;
-        count++;
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::Text("%s  >  %s", s2::page_name(row->page), row->section);
-        ImGui::PopStyleColor();
-        if (row->flags & s2::kOwnPage) {
-            // drawn by its page (Mods): a way there
-            std::string label = std::string(row->label) + "  (open " + s2::page_name(row->page) + ")";
-            if (ImGui::Button(label.c_str())) {
-                U.select_tab = ext::tab_index(ext::kPageTabs[int(row->page)].id);
-                g_search[0] = 0;
-            }
-        } else {
-            draw_row(*row);
-        }
-        ImGui::Separator();
-    }
-    if (!count) note("Nothing found for \"%s\".", query.c_str());
-}
-
 // Reset section: the rows of a section (and the options inside them) that have a known default and a setter
 bool resettable(const s2::Option& o, int page) {
     if (!o.def || !row_applies(o) || (o.env && getenv(o.env)) || !has_setter(o)) return false;
@@ -5198,123 +5167,7 @@ void apply_custom(const std::string& saved) {
             set_row_value(*o, std::string_view(item).substr(eq + 1));
     }
 }
-void presets_row() {
-    const s2::Preset* now = nullptr;
-    for (const s2::Preset& p : s2::kPresets)
-        if (!now && preset_matches(p)) now = &p;
-    std::string custom;
-    const bool have_custom = hostui::get(kCustomPresetKey, custom) && !custom.empty();
-    // the four presets and Custom in a row, or in rows of three where the window is narrow (a phone)
-    const float avail = ImGui::GetContentRegionAvail().x, gap = ImGui::GetStyle().ItemSpacing.x;
-    const int per_row = avail >= ImGui::GetFontSize() * 6 * 5 + gap * 4 ? 5 : 3;
-    const ImVec2 size(std::max(ImGui::GetFontSize() * 4, (avail - gap * (per_row - 1)) / per_row), ImGui::GetFrameHeight() * 1.6f);
-    int i = 0;
-    auto button = [&](const char* name, bool on) {
-        if (i++ % per_row) ImGui::SameLine();
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        const bool pressed = ImGui::Button(name, size);
-        if (on) ImGui::PopStyleColor();
-        return pressed;
-    };
-    for (const s2::Preset& p : s2::kPresets) {
-        if (button(p.name, now == &p)) {
-            if (!now) save_custom();
-            apply_preset(p);
-        }
-        if (overlay::tooltip_hovered()) ImGui::SetTooltip("%s", p.summary);
-    }
-    // lit while the settings match no preset; greyed while a preset is on and there is no own setup to go back to
-    ImGui::BeginDisabled(now && !have_custom);
-    if (button("Custom", !now) && now) apply_custom(custom);
-    ImGui::EndDisabled();
-    if (overlay::tooltip_hovered()) ImGui::SetTooltip("Your own settings, as they were before you picked a preset");
-    note("Now: %s. A preset changes its options at once. Custom brings your own settings back.", now ? now->name : "Custom");
-}
-
-void draw_section_rows(int page, const char* section) {
-    for (const s2::Option& o : s2::kOptions)
-        if (int(o.page) == page && !strcmp(o.section, section) && row_visible(o, page)) draw_row(o);
-}
-
-void settings2_page(int page) {
-    // the search field above every page (a controller opens the on-screen keyboard: text_entry.h)
-    ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 20, ImGui::GetContentRegionAvail().x));
-    text_entry::field("##settings2_search", g_search, sizeof g_search, 0, "Search all settings");
-    if (g_search[0]) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Clear##settings2_search")) g_search[0] = 0;
-    }
-    ImGui::Spacing();
-    if (g_search[0]) {
-        search_results(g_search);
-        controls_dialogs();  // (a binding found here may ask its question)
-        return;
-    }
-    const float dot = ImGui::GetFontSize() * 0.8f;  // room for the changed dot
-    switch (page) {
-    case int(s2::Page::QuickSetup): {
-        heading("Presets");
-        presets_row();
-        heading("Most changed");
-        note("The settings most people change first. Every other option is on its page, or type its name above.");
-        ImGui::Indent(dot);
-        for (const char* id : s2::kQuickSetup)
-            if (const s2::Option* o = s2::find(id); o && row_applies(*o)) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                ImGui::Text("%s  >  %s", s2::page_name(o->page), o->section);
-                ImGui::PopStyleColor();
-                draw_row(*o);
-                ImGui::Spacing();
-            }
-        ImGui::Unindent(dot);
-        return;
-    }
-    case int(s2::Page::Mods): tab_mods(); return;  // (without the built-in features: mods_host().hide_builtin)
-    case int(s2::Page::Help): heading("About"); help_about(); return;
-    default: break;
-    }
-    bool first = true;
-    for (const s2::Section& s : s2::kSections) {
-        if (int(s.page) != page) continue;
-        bool any = false;
-        for (const s2::Option& o : s2::kOptions)
-            any |= int(o.page) == page && !strcmp(o.section, s.name) && row_visible(o, page);
-        if (!any) continue;
-        // the first section starts open; ImGui keeps each one's state after that
-        const bool open = ImGui::CollapsingHeader(s.name, (first ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_AllowOverlap);
-        bool resets = false, changed = false;
-        section_reset(page, s.name, resets, changed);
-        if (resets) {  // Reset section, at the right end of the header
-            const char* label = "Reset section";
-            const float bw = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
-            // the content region's right edge (window coordinates), read at the start of the line below the header
-            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            ImGui::SameLine(std::max(0.0f, right - bw));
-            ImGui::PushID(s.name);
-            ImGui::BeginDisabled(!changed);
-            if (ImGui::SmallButton(label)) reset_section(page, s.name);
-            ImGui::EndDisabled();
-            if (overlay::tooltip_hovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("%s", changed ? "Sets this section's options back to their defaults (where known)"
-                                                : "Every option here with a known default has it");
-            ImGui::PopID();
-        }
-        if (open) {
-            ImGui::Indent(dot);
-            draw_section_rows(page, s.name);
-            ImGui::Unindent(dot);
-        }
-        first = false;
-    }
-    if (first) note("This page's options are advanced ones: Show advanced below shows them.");
-    if (page == int(s2::Page::Controls)) controls_dialogs();
-    ImGui::Spacing();
-    ImGui::Separator();
-    bool adv = advanced_shown(page), v;
-    if (check("Show advanced", adv, &v)) set_advanced_shown(page, v);
-    help(page == int(s2::Page::System) ? "Also shows the less common options of this page, and Debug."
-                                       : "Also shows the less common options of this page.");
-}
+#include "settings2_look.inc"
 
 // The bottom row of the Settings window (every tab): Quit Game, and on Android Close Settings before it.
 // Quit Game asks first (quit_dialog.h); Quit then ends the game through the host (hostui::quit).
@@ -5409,6 +5262,14 @@ void settings_window() {
         }
     }
     lastPlaced = placement, lastPanelSize = panelSize, lastPanelPos = panelPos;
+    // Settings 2.0: the mockups' panel (1120x640 of 1280x720); the Controls drawing and the PiP placement keep theirs
+    const bool look = ext::pages();
+#ifndef __ANDROID__
+    if (look && !placement && shown_builtin() != kControls)
+        panelSize = ImVec2(std::min(s2px(1120), ds.x * 0.96f), std::min(s2px(640), ds.y * 0.94f));
+#endif
+    S2Style s2style;
+    if (look) s2style.push();
     ImGui::SetNextWindowPos(panelPos, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(panelSize, ImGuiCond_Always);
     ImGuiWindowFlags fl = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
@@ -5418,6 +5279,7 @@ void settings_window() {
         ImGui::SetNextWindowFocus();  // keyboard / controller navigation starts in the menu
         U.just_opened = false;
     }
+    if (look) fl |= ImGuiWindowFlags_NoTitleBar;  // the pages draw their own heading
     if (ImGui::Begin("Wind Waker HD  -  Settings", &open, fl)) {
         apply_settings2();  // the pages or the old tabs (New Settings layout)
         const std::vector<ext::ShownTab>& tabs = ext::tabs();  // built-in and added (extensions.h)
@@ -5439,7 +5301,24 @@ void settings_window() {
         }
         if(!setup_run.rebuilding)code_mod_dialog();
         restart_notice_frame(true);
-        if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
+        if (look && ext::pages()) {
+            s2_header(tabs, open);
+            const ext::ShownTab& t = tabs[U.tab];
+            const bool searchable = t.page >= 0;
+            if (searchable) s2_search_bar();
+            // the page ends above the footer
+            ImGui::PushID(U.tab);
+            ImGui::BeginChild("page", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_NavFlattened);
+            if (t.page >= 0) settings2_page(t.page);
+            else if (t.draw) {
+                popup::tab_back() = {navigation_pressed(input_map::menu_input(input_map::kB)), false};
+                t.draw();
+                if (popup::tab_back().used) g_pad_b_used = true;
+            }
+            ImGui::EndChild();
+            ImGui::PopID();
+            s2_footer(open);
+        } else if (ImGui::BeginTabBar("tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
             for (int i = 0; i < int(tabs.size()); i++) {
                 if (!tabs[i].visible()) continue;  // a tab only some launches have (the world editor's, with --editor)
                 ImGuiTabItemFlags f = U.select_tab == i ? ImGuiTabItemFlags_SetSelected : 0;
@@ -5470,8 +5349,8 @@ void settings_window() {
             }
             U.select_tab = -1;
             ImGui::EndTabBar();
+            quit_row(open);
         }
-        quit_row(open);
         controller_setup_frame();  // the controller setup and its offer, over any tab
         remote_pad_pairing_frame();  // a phone waits for its pairing code
         touch_question_frame();    // the first-start touch controls question (P8)
