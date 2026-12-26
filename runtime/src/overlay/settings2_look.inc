@@ -181,6 +181,14 @@ std::vector<S2Choice> s2_choices(std::string_view id) {
     } else if (id == "picture.shadow_blur") {
         const bool ok = feature(render::kFeatureShadowBlur);
         c = {{"0", "Original"}, {"1", "Depth-aware", ok}, {"2", "Hybrid", ok}};
+    } else if (id == "picture.gamepad_view") {
+        if (hostui::drc_modes() >= 4) {
+            const char* const modes[] = {"Separate window", "Picture-in-picture", "Automatic picture-in-picture", "Off", "GamePad only"};
+            for (int i = 0; i < 5; i++)
+                if (hostui::drc_mode_offered(i)) c.push_back({std::to_string(i), modes[i]});
+        }
+    } else if (id == "picture.song_list") {
+        c = {{"1", "Show"}, {"0", "Hide"}};
     } else if (id == "system.language") {
         for (int i : {1, 2, 5, 3, 4, 8, 9, 10, 7, 0, 6, 11})
             if (game_lang::is_available(i)) c.push_back({std::to_string(i), game_lang::name(i)});
@@ -201,7 +209,10 @@ std::vector<S2Choice> s2_choices(std::string_view id) {
 struct S2Range { const char* id; float lo, hi, scale; const char* fmt; };
 constexpr S2Range kS2Ranges[] = {
     {"picture.bloom", 0, 200, 100, "%.0f%%"},       {"picture.horizon_haze", 0, 100, 100, "%.0f%%"},
-    {"picture.sharpen", 0, 100, 100, "%.0f%%"},
+    {"picture.sharpen", 0, 100, 100, "%.0f%%"},     {"sound.master", 0, 100, 1, "%.0f%%"},
+    {"sound.music", 0, 100, 1, "%.0f%%"},           {"sound.effects", 0, 100, 1, "%.0f%%"},
+    {"sound.voices", 0, 100, 1, "%.0f%%"},          {"sound.ambience", 0, 100, 1, "%.0f%%"},
+    {"sound.gamepad_volume", 0, 100, 1, "%.0f%%"},
 };
 
 // the first sentence of the option's help text, or a line of its own where that sentence does not stand alone
@@ -209,6 +220,8 @@ std::string s2_help_line(const s2::Option& o) {
     if (!strcmp(o.id, "performance.frame_rate")) return "Extra frames are drawn between the game's own; the game itself runs at 30.";
     if (!strcmp(o.id, "system.language")) return "The game shows the languages its disc carries.";
     const char* h = o.help;
+    if (const std::string b = builtin_id(o); !b.empty())
+        if (const auto* e = mods::manager::find(b)) h = e->description;
     if (!h) return {};
     std::string s = h;
     for (char& ch : s)
@@ -218,6 +231,8 @@ std::string s2_help_line(const s2::Option& o) {
     return s;
 }
 const char* s2_label(const s2::Option& o) {
+    if (const std::string b = builtin_id(o); !b.empty())
+        if (const auto* e = mods::manager::find(b)) return e->name;
     // (these labels carry their current value: the row shows that in the control)
     if (!strcmp(o.id, "performance.shader_compile")) return "Shader compile";
     if (!strcmp(o.id, "picture.ao")) return "Ambient occlusion";
@@ -226,15 +241,32 @@ const char* s2_label(const s2::Option& o) {
 }
 constexpr float kS2ControlWidth = 280;
 
-enum class S2Control { Own, Toggle, Choice, Slider };
+// a volume while its slider is held: heard at once, saved once on release (as the old rows do)
+bool s2_volume(std::string_view id, float gain, bool save) {
+    static const std::pair<const char*, audio::Sound> kKinds[] = {{"sound.music", audio::Sound::kMusic},
+        {"sound.effects", audio::Sound::kEffects}, {"sound.voices", audio::Sound::kVoices}, {"sound.ambience", audio::Sound::kAmbience}};
+    if (id == "sound.master") {
+        hostui::post([gain, save] { audio::set_master_volume(gain, save); });
+        return true;
+    }
+    for (const auto& [name, kind] : kKinds)
+        if (id == name) {
+            hostui::post([kind = kind, gain, save] { audio::set_sound_volume(kind, gain, save); });
+            return true;
+        }
+    return false;
+}
+
+enum class S2Control { Own, Toggle, Choice, Slider, Feature };
 S2Control s2_control(const s2::Option& o) {
+    // a built-in feature: its switch on the right, its own options below while it is on
+    if (const std::string b = builtin_id(o); !b.empty() && mods::manager::find(b)) return S2Control::Feature;
     std::string v;
     if (!row_value(o, v)) return S2Control::Own;
     if (!s2_choices(o.id).empty()) return S2Control::Choice;
     for (const S2Range& r : kS2Ranges)
         if (!strcmp(r.id, o.id)) return S2Control::Slider;
-    // (a built-in mod's switch with options of its own keeps its drawing)
-    return o.kind == s2::Kind::Toggle && builtin_id(o).empty() ? S2Control::Toggle : S2Control::Own;
+    return o.kind == s2::Kind::Toggle ? S2Control::Toggle : S2Control::Own;
 }
 
 void s2_control_widget(const s2::Option& o, S2Control kind) {
@@ -242,7 +274,7 @@ void s2_control_widget(const s2::Option& o, S2Control kind) {
     row_value(o, v);
     const float w = s2px(kS2ControlWidth);
     ImGui::BeginDisabled(!preset_value_applies(o));
-    if (kind == S2Control::Toggle) {
+    if (kind == S2Control::Toggle || kind == S2Control::Feature) {
         bool on = text_on(v);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + w - ImGui::GetFrameHeight());
         if (ImGui::Checkbox("##v", &on)) set_row_value(o, on ? "1" : "0");
@@ -264,9 +296,17 @@ void s2_control_widget(const s2::Option& o, S2Control kind) {
         for (const S2Range& r : kS2Ranges)
             if (!strcmp(r.id, o.id)) {
                 float x = text_float(v) * r.scale;
-                ImGui::SetNextItemWidth(w);
-                if (ImGui::SliderFloat("##v", &x, r.lo, r.hi, r.fmt, ImGuiSliderFlags_AlwaysClamp))
-                    set_row_value(o, num_text(x / r.scale));
+                const std::string_view id = o.id;
+                const bool mute = id == "sound.master";
+                ImGui::SetNextItemWidth(mute ? w - ImGui::CalcTextSize("Mute").x - ImGui::GetStyle().FramePadding.x * 2 -
+                                                   ImGui::GetStyle().ItemSpacing.x : w);
+                const bool moved = ImGui::SliderFloat("##v", &x, r.lo, r.hi, r.fmt, ImGuiSliderFlags_AlwaysClamp);
+                if (moved && !s2_volume(id, x / 100.0f, false)) set_row_value(o, num_text(x / r.scale));
+                if (ImGui::IsItemDeactivatedAfterEdit()) s2_volume(id, x / 100.0f, true);
+                if (mute) {
+                    ImGui::SameLine();
+                    if (ImGui::Button("Mute")) s2_volume(id, 0, true);
+                }
             }
     }
     ImGui::EndDisabled();
@@ -308,6 +348,16 @@ void s2_row(const s2::Option& o, const char* crumb = nullptr) {
         s2_control_widget(o, kind);
         bottom = std::max(bottom, ImGui::GetCursorPosY());
         ImGui::SetCursorPos(ImVec2(left, bottom));
+    }
+    if (kind == S2Control::Feature) {
+        const std::string b = builtin_id(o);
+        const auto* e = mods::manager::find(b);
+        ImGui::Indent(indent);
+        if (e->restart_required) s2_text(13, kS2Muted, "Changes apply after a restart.");
+        if (const char* env = e->startup_env ? getenv(e->startup_env) : nullptr)
+            note("%s=%s overrides the saved choice at startup.", e->startup_env, env);
+        if (e->enabled()) builtin_options(b);
+        ImGui::Unindent(indent);
     }
     ImGui::Separator();
     ImGui::PopID();

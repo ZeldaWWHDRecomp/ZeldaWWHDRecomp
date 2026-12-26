@@ -4784,6 +4784,9 @@ const RowValue kRowValues[] = {
     // Picture
     WWHD_S2_BOOL("picture.gamepad_bars", gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed), gfx::gamepad_backdrop::set_option(on)),
     WWHD_S2_BOOL("picture.song_list", gfx::g_auto_song_list, gfx::auto_pip_options::set_option(on)),
+    WWHD_S2_INT("picture.gamepad_view", hostui::drc_mode(), hostui::set_drc_mode(n)),
+    WWHD_S2_BOOL("picture.show_gamepad", hostui::drc_shown(), hostui::show_drc(on)),
+    WWHD_S2_BOOL("picture.one_screen", mods::one_screen_next(), mods::set_one_screen_next(on)),
     {"picture.fov", [] { return num_text(aspect::fov_scale()); },
      [](std::string_view v) { const float f = text_float(v); hostui::post([f] { game_settings::set_fov_scale(f); }); }},
     WWHD_S2_INT("picture.scale_filter", hostui::scale_filter(), hostui::set_scale_filter(n)),
@@ -5141,6 +5144,10 @@ bool preset_value_applies(const s2::Option& o) {
     if (id == "picture.shadow_blur") return render::feature_available(render::kFeatureShadowBlur);
     if (id == "performance.dynamic_resolution") return !dynres::min_from_env();
     if (id == "performance.shader_compile") return !bgshaders::env_override();
+    if (id == "picture.song_list") return hostui::drc_mode() == 2;  // (Automatic picture-in-picture only)
+    if (id == "picture.show_gamepad")
+        return hostui::drc_available() && (gfx::g_second_display_available ||
+                                           !(hostui::drc_modes() >= 4 && (hostui::drc_mode() == 3 || hostui::drc_mode() == 4)));
     return true;
 }
 bool preset_matches(const s2::Preset& p) {
