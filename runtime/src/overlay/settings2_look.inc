@@ -322,8 +322,10 @@ bool s2_row(const s2::Option& o, const char* crumb = nullptr) {
     const float left = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
     const float control = s2px(kS2ControlWidth), indent = s2px(18);
     const float text_w = std::max(s2px(140), avail - (kind == S2Control::Own ? 0 : control + s2px(24)) - indent);
+    // the options that drew nothing the last time get no crumb (one that starts to draw again gets it next frame)
+    static std::set<std::string_view> empty;
     const float start = ImGui::GetCursorPosY();
-    if (crumb) s2_text(13, kS2Muted, crumb);
+    if (crumb && !(kind == S2Control::Own && empty.count(o.id))) s2_text(13, kS2Muted, crumb);
     const float top = ImGui::GetCursorPosY();
     const ImVec2 at = ImGui::GetCursorScreenPos();
     if (changed_from_default(o))
@@ -342,8 +344,10 @@ bool s2_row(const s2::Option& o, const char* crumb = nullptr) {
     if (kind == S2Control::Own && ImGui::GetItemRectSize().y <= 0) {
         ImGui::SetCursorPos(ImVec2(left, start));
         ImGui::PopID();
+        empty.insert(o.id);
         return false;
     }
+    empty.erase(o.id);
     if (kind != S2Control::Own) {
         const float height = bottom - ImGui::GetStyle().ItemSpacing.y - top;
         ImGui::SetCursorPos(ImVec2(left + avail - control, top + std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2)));
