@@ -517,7 +517,7 @@ away). The game's own prompt at the bottom of the screen (such as "A Open") is n
 talks and scenes the HUD shows as usual. All off by default; `WWHD_HUD_FADE=minimal` (or a list such as
 `hearts,buttons`) turns them on for a run without saving.
 
-**Your own HUD layout** (Settings → Display → Screen (HUD), below the fades; #937): choose a *HUD part*
+**Your own HUD layout** (Settings → Game → HUD, below the fades; #937): choose a *HUD part*
 (hearts, rupees, magic, the A/B/X/Y/R/ZR buttons or the d-pad icons), then move it left or right and up or
 down, make it smaller or larger (50 to 200%), or hide it with *Always hide*. Moves are a share of the
 screen, so a part keeps its place at any aspect ratio; a resized part grows from its corner at the screen's

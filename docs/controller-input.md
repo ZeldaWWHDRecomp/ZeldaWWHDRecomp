@@ -407,7 +407,9 @@ own aiming inversion option is for the right stick (as with the gyro, it does no
 stick pushed at the same time aims instead, as the game does with the gyro. With
 the boat cannon equipped, mouse movement aims the cannon instead; WASD or a
 controller's left stick takes priority while held. Mouse cannon aim also follows
-**Invert camera up/down** and **Invert camera left/right**. Firing keeps its existing button binding. The
+**Invert camera up/down** and **Invert camera left/right**. The cannon is the one place where the game's own
+aiming inversion applies to the mouse too: with either up/down setting on, or both, it is inverted once. The
+port's settings do not change the left stick or WASD there. Firing keeps its existing button binding. The
 first click only captures; release it and click again to use its binding. Bound
 buttons work only in the TV window while the mouse camera has captured the
 pointer. Escape releases it; with the pointer free, Escape opens Settings. A left

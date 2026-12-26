@@ -80,6 +80,25 @@ def main():
     def paused(reason):
         return lambda value: value.get("state") == "paused" and value.get("reason") == reason
 
+    def setup_pid():
+        return adb("shell", "pidof", PACKAGE + ":setup", check=False).stdout.decode().strip()
+
+    def restart_worker(label, predicate):
+        """Kill the setup process and wait for the state its successor reports."""
+        old_pid = setup_pid()
+        if not re.fullmatch(r"\d+", old_pid): raise AssertionError("Missing setup service process")
+        killed = control("kill-worker", int(old_pid))
+        if killed.get("terminated") != int(old_pid): raise AssertionError(killed)
+        # host.json outlives the process, and the old one writes it every second until it dies: only
+        # a record newer than its last one, read once it is gone, comes from the restarted service.
+        # A record read before the kill let the old "cooled" pass for the new process's.
+        deadline = time.monotonic() + 10
+        while setup_pid() == old_pid or "updated" not in (last := host()):
+            if time.monotonic() >= deadline: raise AssertionError("Setup process survived its kill")
+            time.sleep(.1)
+        return until(label, lambda value: predicate(value) and value.get("updated", 0) > last["updated"] and
+                     setup_pid() not in ("", old_pid), 60)
+
     def wake_held():
         power = shell("dumpsys", "power")
         locks = power.split("Wake Locks:", 1)[-1].split("Suspend Blockers:", 1)[0]
@@ -110,14 +129,7 @@ def main():
         time.sleep(.2)
         args.output.with_suffix(".png").write_bytes(adb("exec-out", "screencap", "-p").stdout)
         shell("input", "keyevent", "KEYCODE_HOME")
-        old_pid = shell("pidof", PACKAGE + ":setup")
-        if not re.fullmatch(r"\d+", old_pid): raise AssertionError("Missing setup service process")
-        prior_update = host().get("updated", 0)
-        killed = control("kill-worker", int(old_pid))
-        if killed.get("terminated") != int(old_pid): raise AssertionError(killed)
-        until("sticky process recovery", lambda value: paused("manual")(value) and
-              value.get("updated", 0) > prior_update and
-              adb("shell", "pidof", PACKAGE + ":setup", check=False).stdout.decode().strip() not in ("", old_pid), 60)
+        restart_worker("sticky process recovery", paused("manual"))
         no_wake()
         # SEVERE counts only with a real temperature behind it (#254, #277): a warm battery (40.0 C) confirms it
         shell("cmd", "battery", "set", "-f", "temp", "400")
@@ -139,13 +151,9 @@ def main():
         time.sleep(8)
         until("cooled heat pause keeps waiting", lambda value: paused("heat")(value) and value.get("cooled") is True, 1)
         # the waiting pause survives a restart of the setup process (screen off, app in the background)
-        old_pid = shell("pidof", PACKAGE + ":setup")
-        prior_update = host().get("updated", 0)
-        killed = control("kill-worker", int(old_pid))
-        if killed.get("terminated") != int(old_pid): raise AssertionError(killed)
-        until("heat pause restored after restart", lambda value: paused("heat")(value) and
-              value.get("updated", 0) > prior_update and value.get("cooled") is True and
-              adb("shell", "pidof", PACKAGE + ":setup", check=False).stdout.decode().strip() not in ("", old_pid), 60)
+        # (the restarted service meets the five-second cool-down rule again before it takes Continue)
+        restart_worker("heat pause restored after restart",
+                       lambda value: paused("heat")(value) and value.get("cooled") is True)
         no_wake()
         control("resume")
         until("Continue after cooling", paused("battery"))

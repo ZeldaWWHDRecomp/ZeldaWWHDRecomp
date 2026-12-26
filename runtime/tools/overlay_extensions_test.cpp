@@ -324,9 +324,54 @@ void layer_escape() {
 
 }  // namespace
 
+// Settings 2.0: the pages instead of the built-in tabs; added tabs keep their place by the old ids; hiding a tab
+void settings2_pages() {
+    ext::reset_for_test();
+    ext::add_tab({"randomizer", "Randomizer", [] {}, nullptr}, "about");  // as randomizer_tab.cpp: before Help
+    ext::add_tab({"platform", "Platform", [] {}, nullptr}, "mods");       // before the Mods page
+    ext::add_tab({"early", "Early", [] {}, nullptr}, "graphics");         // graphics' page: Picture
+    ext::hide_tab("about");                                               // takes Help with it
+    ext::hide_tab("audio");                                               // only its options: Sound stays
+    assert((ids() == std::vector<std::string>{"saves", "early", "graphics", "display", "platform", "mods",
+                                              "controls", "shortcuts", "randomizer"}));
+    ext::set_pages(true);
+    assert(ext::pages());
+    assert((ids() == std::vector<std::string>{"quick", "game", "controls", "early", "picture", "performance", "sound",
+                                              "system", "platform", "mods", "randomizer"}));
+    const auto& pages = ext::tabs();
+    assert(pages[0].page == 0 && pages[0].builtin == -1 && pages[3].page == -1 && pages[9].page == 7);
+    assert(ext::page_tab(ext::tab_index("system")) == 6 && ext::page_tab(ext::tab_index("platform")) == -1);
+    // WWHD_TEST_OVERLAY=open:<old id> opens its page; a page id, itself
+    assert(ext::tab_index("shortcuts") == ext::tab_index("controls") && ext::tab_index("graphics") == ext::tab_index("picture"));
+    assert(ext::tab_index("saves") == ext::tab_index("game") && ext::tab_index("help") == -1 && ext::tab_index("about") == -1);
+    assert(ext::tab_hidden("audio") && ext::tab_hidden("about") && !ext::tab_hidden("graphics"));
+    // L / R: the pages and added tabs, never inside a page
+    const int system = ext::tab_index("system");
+    assert(ext::shoulder(system, +1, [](int, int) { return true; }) == ext::tab_index("platform"));
+    assert(ext::next_tab(ext::tab_index("randomizer"), +1) == 0);
+    assert(!strcmp(ext::page_of("about"), "help") && !strcmp(ext::page_of("display"), "picture") && !ext::page_of("warp"));
+    // Mods keeps its areas: L / R ask the Mods tab first (builtin), the other pages never
+    const int mods = ext::tab_index("mods");
+    assert(ext::tabs()[mods].builtin == 4 && ext::page_tab(mods) == 7);
+    int asked = -1;
+    assert(ext::shoulder(mods, +1, [&](int builtin, int) { asked = builtin; return true; }) == -1 && asked == 4);
+    asked = -1;
+    assert(ext::shoulder(system, +1, [&](int builtin, int) { asked = builtin; return true; }) >= 0 && asked == -1);
+    // a page with nothing here (Sound, its tab hidden): out of the bar and L / R
+    const int sound = ext::tab_index("sound");
+    ext::set_page_filter([](int page) { return page != 5; });
+    assert(!ext::tabs()[sound].visible() && ext::tabs()[system].visible());
+    assert(ext::next_tab(sound - 1, +1) == system && ext::next_tab(system, -1) == sound - 1);
+    ext::set_page_filter(nullptr);
+    assert(ext::tabs()[sound].visible());
+    ext::set_pages(false);
+    assert(ext::tabs().size() == 9 && ext::tab_index("picture") == -1);
+}
+
 int main() {
     defaults();
     added_and_hidden();
+    settings2_pages();
     sealed_late();
     shortcuts();
     text_fields();

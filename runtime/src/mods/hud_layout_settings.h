@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Settings > Display > Screen (HUD): the player's own HUD layout (hud_layout_parts.h; #937). One part at a time,
+// Settings > Game > HUD: the player's own HUD layout (hud_layout_parts.h; #937). One part at a time,
 // so five parts don't fill the page. Included by overlay.cpp only.
 #pragma once
 #include <cmath>

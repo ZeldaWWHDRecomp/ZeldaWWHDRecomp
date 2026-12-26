@@ -32,6 +32,10 @@
 // stick up looks down). Negating it in both cases undid the game's own inversion, so a player with both
 // options on had first person the wrong way round (issue #1029): aim_stick_y inverts it once.
 //
+// The boat cannon (daShip_c::procCannon 0247F0D0) aims with the left stick and reads the same option itself, for up/down
+// only: on, stick up lowers the barrel. The stick is left alone there; the mouse, which moves the barrel through that
+// stick, goes through aim_stick_y too, or both options on would cancel out as they did in first person.
+//
 // The sites are instruction hooks (tools/recomp/hooks_mods.txt) right after the `bl` to POS_Y,
 // where f1 holds the value; none of them is a branch target. The mouse camera follows the setting
 // too, through mouse_pitch_sign: in first person it turns the view directly, in degrees, not through
@@ -101,8 +105,9 @@ inline constexpr float stick_y(float y, bool invert_setting, Use use) {
     return invert_setting && inverts(use) ? -y : y;
 }
 
-// The stick Y dCamera_c::CalcSubjectAngle sees. `game_inverts`: the game's own aiming option is on, so the
-// game inverts the value itself: the setting then has nothing left to do. Off, the game's option decides.
+// The stick Y dCamera_c::CalcSubjectAngle, or the boat cannon from the mouse, sees. `game_inverts`: the game's own
+// aiming option is on, so the game inverts the value itself: the setting then has nothing left to do. Off, the game's
+// option decides.
 inline constexpr float aim_stick_y(float y, bool invert_setting, bool game_inverts) {
     return stick_y(y, invert_setting && !game_inverts, Use::kCamera);
 }

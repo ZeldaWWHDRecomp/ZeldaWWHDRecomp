@@ -140,6 +140,10 @@ def main():
             report["resource_samples"] = sampler.stop()
             sampler = None
             samples = report["resource_samples"]
+            # in the log also when the check passes: shows how close it is to missing the compiler
+            print("resource samples: " + json.dumps({key: samples[key] for key in (
+                "complete_memory_samples", "incomplete_memory_samples", "native_child_samples",
+                "complete_native_child_samples", "max_sample_duration_seconds")}), flush=True)
             if not samples["complete_native_child_samples"]:
                 reasons = sorted({json.dumps(reason, sort_keys=True) for sample in samples["samples"]
                                   for reason in sample.get("missing_reasons", {}).values()

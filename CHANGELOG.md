@@ -8,7 +8,15 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
-- **Move, resize or hide parts of the HUD** (#937, thanks wazerxo). **Settings › Display › Screen (HUD)** has a **HUD
+- **New Settings layout.** Settings now sort every option by what you want to do: Quick setup, Game, Controls,
+  Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and their help
+  texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced switch per
+  page. The menu has a new look: page tabs on L and R, one row per option with its help line and its control on the right,
+  and the community mods as cards with their descriptions. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, plus **Custom**, which
+  lights up when your settings match none of them and brings your own settings back after you try a preset. Every
+  option keeps its saved value. The old tabs stay for one more release: turn off
+  **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
+- **Move, resize or hide parts of the HUD** (#937, thanks wazerxo). **Settings › Game › HUD** has a **HUD
   part** list: hearts, rupees, magic, buttons and d-pad icons. Each can be moved, made 50 to 200% of its size or always
   hidden, and put back with **Reset this part** or **Reset all HUD parts**. The buttons move together. Everything starts
   as the game draws it.
@@ -147,6 +155,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
+  wazerxo). The two no longer cancel each other out, as in first person. A controller's stick still follows the game's
+  setting only.
 - **Invert camera up/down also inverts first person with the game's own inversion on** (#1029, thanks wazerxo). The two
   no longer cancel each other out. To invert first person alone, use the game's setting only.
 - **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
