@@ -4234,6 +4234,26 @@ void choose_language(int language, int region) {
     });
 }
 
+void language_init() {
+    if (U.language >= 0) return;
+    const char* env = getenv("WWHD_LANGUAGE");
+    const bool env_set = env && *env;
+    char* end = nullptr;
+    const long env_value = env_set ? strtol(env, &end, 10) : 1;
+    const int env_language = env_set && !*end && env_value >= 0 && env_value < game_lang::kLanguages ? (int)env_value : 1;
+    U.language = saved_language();
+    U.language_region = saved_language_region();
+    const game_lang::Start now = game_lang::current();
+    U.language_at_start = now.language;  // the game reads it early in the boot
+    U.language_region_at_start = now.pack ? now.region : game_lang::kNoRegion;
+    if (U.language_at_start < 0) {
+        const game_lang::Start s = game_lang::choose(env_set ? env_language : U.language,
+                                                     env_set ? game_lang::kNoRegion : U.language_region);
+        U.language_at_start = s.language;
+        U.language_region_at_start = s.pack ? s.region : game_lang::kNoRegion;
+    }
+}
+
 // with_heading: the About tab's heading (a Settings 2.0 section has its own)
 void system_language(bool with_heading) {
     const char* env = getenv("WWHD_LANGUAGE");
@@ -4241,19 +4261,7 @@ void system_language(bool with_heading) {
     char* end = nullptr;
     const long env_value = env_set ? strtol(env, &end, 10) : 1;
     const int env_language = env_set && !*end && env_value >= 0 && env_value < game_lang::kLanguages ? (int)env_value : 1;
-    if (U.language < 0) {
-        U.language = saved_language();
-        U.language_region = saved_language_region();
-        const game_lang::Start now = game_lang::current();
-        U.language_at_start = now.language;  // the game reads it early in the boot
-        U.language_region_at_start = now.pack ? now.region : game_lang::kNoRegion;
-        if (U.language_at_start < 0) {
-            const game_lang::Start s = game_lang::choose(env_set ? env_language : U.language,
-                                                         env_set ? game_lang::kNoRegion : U.language_region);
-            U.language_at_start = s.language;
-            U.language_region_at_start = s.pack ? s.region : game_lang::kNoRegion;
-        }
-    }
+    language_init();
     const std::vector<int>& avail = game_lang::available();
     if (with_heading) heading("Console language (applies on the next start)");
     if (avail.empty())
@@ -4846,6 +4854,18 @@ const RowValue kRowValues[] = {
     {"system.menu_brightness", [] { return num_text(hdr::menuWhite.load()); },
      [](std::string_view v) { const float f = text_float(v); post_changed([f] { hdr::set(hdr::menuWhite, f, 80, 500); hostui::set("hdrMenuWhite", std::to_string(f)); }); }},
 #endif
+    {"system.language",
+     [] {
+         language_init();
+         const std::string l = std::to_string(U.language);
+         return U.language_region == game_lang::kNoRegion ? l : std::to_string(U.language_region) + ":" + l;
+     },
+     [](std::string_view v) {
+         language_init();
+         const size_t colon = v.find(':');
+         if (colon == std::string_view::npos) choose_language(text_int(v), game_lang::kNoRegion);
+         else choose_language(text_int(v.substr(colon + 1)), text_int(v.substr(0, colon)));
+     }},
     // Performance
     {"performance.frame_rate",
      [] {

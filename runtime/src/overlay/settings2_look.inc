@@ -181,6 +181,13 @@ std::vector<S2Choice> s2_choices(std::string_view id) {
     } else if (id == "picture.shadow_blur") {
         const bool ok = feature(render::kFeatureShadowBlur);
         c = {{"0", "Original"}, {"1", "Depth-aware", ok}, {"2", "Hybrid", ok}};
+    } else if (id == "system.language") {
+        for (int i : {1, 2, 5, 3, 4, 8, 9, 10, 7, 0, 6, 11})
+            if (game_lang::is_available(i)) c.push_back({std::to_string(i), game_lang::name(i)});
+        for (int region : {(int)game_lang::kEurope, (int)game_lang::kJapan})
+            for (int i : game_lang::source_languages(region))
+                c.push_back({std::to_string(region) + ":" + std::to_string(i),
+                             std::string(game_lang::name(i)) + (region == game_lang::kEurope ? " (European game)" : " (Japanese game)")});
     } else if (id == "picture.aa") {
         for (int i = 0; i < render::kAaModes; i++) {
             const int m = render::aa::kShown[i];
@@ -197,8 +204,10 @@ constexpr S2Range kS2Ranges[] = {
     {"picture.sharpen", 0, 100, 100, "%.0f%%"},
 };
 
-// the first sentence of the option's help text
+// the first sentence of the option's help text, or a line of its own where that sentence does not stand alone
 std::string s2_help_line(const s2::Option& o) {
+    if (!strcmp(o.id, "performance.frame_rate")) return "Extra frames are drawn between the game's own; the game itself runs at 30.";
+    if (!strcmp(o.id, "system.language")) return "The game shows the languages its disc carries.";
     const char* h = o.help;
     if (!h) return {};
     std::string s = h;
@@ -288,6 +297,11 @@ void s2_row(const s2::Option& o, const char* crumb = nullptr) {
     if (kind == S2Control::Own) row_drawer(o)();
     ImGui::EndGroup();
     float bottom = ImGui::GetCursorPosY();
+    if (kind == S2Control::Own && ImGui::GetItemRectSize().y <= 0 && !crumb) {
+        ImGui::SetCursorPos(ImVec2(left, top));
+        ImGui::PopID();
+        return;
+    }
     if (kind != S2Control::Own) {
         const float height = bottom - ImGui::GetStyle().ItemSpacing.y - top;
         ImGui::SetCursorPos(ImVec2(left + avail - control, top + std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2)));
