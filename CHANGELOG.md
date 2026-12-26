@@ -11,7 +11,8 @@ what is on `devel` and not released yet (also in the
 - **New Settings layout.** Settings now sort every option by what you want to do: Quick setup, Game, Controls,
   Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and their help
   texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced switch per
-  page. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, plus **Custom**, which
+  page. The menu has a new look: page tabs on L and R, one row per option with its help line and its control on the right,
+  and the community mods as cards with their descriptions. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, plus **Custom**, which
   lights up when your settings match none of them and brings your own settings back after you try a preset. Every
   option keeps its saved value. The old tabs stay for one more release: turn off
   **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
