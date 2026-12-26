@@ -11,8 +11,9 @@ what is on `devel` and not released yet (also in the
 - **New Settings layout.** Settings now sort every option by what you want to do: Quick setup, Game, Controls,
   Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and their help
   texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced switch per
-  page. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, and says which one
-  your settings match (or Custom). Every option keeps its saved value. The old tabs stay for one more release: turn off
+  page. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, plus **Custom**, which
+  lights up when your settings match none of them and brings your own settings back after you try a preset. Every
+  option keeps its saved value. The old tabs stay for one more release: turn off
   **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
 - **Names for save state slots** (#1097, thanks wazerxo). **Rename** in **Settings › Saves** gives slot 1-5 a name of
   up to 32 characters. The name stays with the slot when you save over it, and is not copied by Save states sync.
