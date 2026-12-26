@@ -314,13 +314,15 @@ void s2_control_widget(const s2::Option& o, S2Control kind) {
 
 // One option: name (with the changed dot) and help on the left, its control on the right, a line below. `crumb`:
 // where the option lives (search results).
-void s2_row(const s2::Option& o, const char* crumb = nullptr) {
-    if (!row_drawer(o)) return;
+// false: the option drew nothing here (no line, no crumb)
+bool s2_row(const s2::Option& o, const char* crumb = nullptr) {
+    if (!row_drawer(o)) return false;
     const S2Control kind = s2_control(o);
     ImGui::PushID(o.id);
     const float left = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x;
     const float control = s2px(kS2ControlWidth), indent = s2px(18);
     const float text_w = std::max(s2px(140), avail - (kind == S2Control::Own ? 0 : control + s2px(24)) - indent);
+    const float start = ImGui::GetCursorPosY();
     if (crumb) s2_text(13, kS2Muted, crumb);
     const float top = ImGui::GetCursorPosY();
     const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -337,10 +339,10 @@ void s2_row(const s2::Option& o, const char* crumb = nullptr) {
     if (kind == S2Control::Own) row_drawer(o)();
     ImGui::EndGroup();
     float bottom = ImGui::GetCursorPosY();
-    if (kind == S2Control::Own && ImGui::GetItemRectSize().y <= 0 && !crumb) {
-        ImGui::SetCursorPos(ImVec2(left, top));
+    if (kind == S2Control::Own && ImGui::GetItemRectSize().y <= 0) {
+        ImGui::SetCursorPos(ImVec2(left, start));
         ImGui::PopID();
-        return;
+        return false;
     }
     if (kind != S2Control::Own) {
         const float height = bottom - ImGui::GetStyle().ItemSpacing.y - top;
@@ -361,6 +363,7 @@ void s2_row(const s2::Option& o, const char* crumb = nullptr) {
     }
     ImGui::Separator();
     ImGui::PopID();
+    return true;
 }
 
 // ---- Quick setup
@@ -439,9 +442,14 @@ void s2_search_results(const std::string& query) {
         note("Nothing found for \"%s\".", query.c_str());
         return;
     }
+    // some options draw nothing here: the count is of those shown (as of the frame before)
+    static std::string counted;
+    static size_t drawn = 0;
+    if (counted != query) counted = query, drawn = rows.size();
     char count[32];
-    snprintf(count, sizeof count, "%zu result%s", rows.size(), rows.size() == 1 ? "" : "s");
+    snprintf(count, sizeof count, "%zu result%s", drawn, drawn == 1 ? "" : "s");
     s2_text(13, kS2Muted, count);
+    size_t now = 0;
     for (const s2::Option* row : rows) {
         std::string crumb = std::string(s2::page_name(row->page)) + "  \xE2\x80\xBA  " + row->section;
         for (char& c : crumb)
@@ -455,10 +463,12 @@ void s2_search_results(const std::string& query) {
                 g_search[0] = 0;
             }
             ImGui::Separator();
+            now++;
         } else {
-            s2_row(*row, crumb.c_str());
+            now += s2_row(*row, crumb.c_str());
         }
     }
+    drawn = now;
 }
 
 // ---- a goal page: folding section bars
