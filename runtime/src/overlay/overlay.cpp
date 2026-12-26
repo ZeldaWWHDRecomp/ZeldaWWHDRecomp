@@ -94,6 +94,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #include "../mods/climb.h"
 #include "../editor/editor_game.h"
 #include "../mods/mods.h"
+#include "../mods/hud_layout_settings.h"
 #include "../mods/camera_mouse.h"
 #include "../mods/player_name.h"
 #include "../mods/manager.h"
@@ -2395,6 +2396,7 @@ void r_game_hud_buttons() {
     if (check("Buttons only when needed", mods::hud_fade_on(3), &v)) hostui::post([v] { mods::set_hud_fade_on(3, v); });
     help(s2::help_of("game.hud_buttons"));
 }
+void r_game_hud_parts() { mods::hudparts::draw_settings(check, combo, help); }
 void r_game_large_picto() {
     bool v;
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
@@ -2440,6 +2442,7 @@ void tab_display() {
     r_game_hud_rupees();
     r_game_hud_magic();
     r_game_hud_buttons();
+    r_game_hud_parts();
     r_game_large_picto();
     heading("Picture scaling");
     r_picture_scale_filter();
@@ -4591,7 +4594,8 @@ const RowDrawer kRowDrawers[] = {
     {"game.fix_game_bugs", r_game_fix_game_bugs}, {"game.camera_directed_items", r_game_camera_directed_items},
     {"game.story_system", r_game_story_system},
     {"game.hud_minimal", r_game_hud_minimal}, {"game.hud_hearts", r_game_hud_hearts}, {"game.hud_rupees", r_game_hud_rupees},
-    {"game.hud_magic", r_game_hud_magic}, {"game.hud_buttons", r_game_hud_buttons}, {"game.large_picto", r_game_large_picto},
+    {"game.hud_magic", r_game_hud_magic}, {"game.hud_buttons", r_game_hud_buttons}, {"game.hud_parts", r_game_hud_parts},
+    {"game.large_picto", r_game_large_picto},
     {"game.hud_aspect", r_game_hud_aspect}, {"game.target_letterbox", r_game_target_letterbox},
     {"game.link_name", r_game_link_name}, {"game.save_states", r_game_save_states}, {"game.last_session", r_game_last_session},
     {"game.auto_save", r_game_auto_save}, {"game.at_start", r_game_at_start}, {"game.crash_recovery", r_game_crash_recovery},

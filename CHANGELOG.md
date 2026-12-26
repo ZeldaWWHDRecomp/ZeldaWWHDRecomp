@@ -16,6 +16,10 @@ what is on `devel` and not released yet (also in the
   lights up when your settings match none of them and brings your own settings back after you try a preset. Every
   option keeps its saved value. The old tabs stay for one more release: turn off
   **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
+- **Move, resize or hide parts of the HUD** (#937, thanks wazerxo). **Settings › Game › HUD** has a **HUD
+  part** list: hearts, rupees, magic, buttons and d-pad icons. Each can be moved, made 50 to 200% of its size or always
+  hidden, and put back with **Reset this part** or **Reset all HUD parts**. The buttons move together. Everything starts
+  as the game draws it.
 - **Names for save state slots** (#1097, thanks wazerxo). **Rename** in **Settings › Saves** gives slot 1-5 a name of
   up to 32 characters. The name stays with the slot when you save over it, and is not copied by Save states sync.
 - **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first

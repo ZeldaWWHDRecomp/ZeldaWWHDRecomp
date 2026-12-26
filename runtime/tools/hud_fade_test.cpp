@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // hud_fade.h: when the hearts, the rupees and the magic bar show, and the fade itself.
 #include "mods/hud_fade.h"
+#include "mods/hud_layout_parts.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -101,6 +103,38 @@ static void buttons() {
     assert(context_prompt(kZR, 0x09));
 }
 
+// #937: the player's own place for each part (hud_layout_parts.h)
+static void parts() {
+    namespace hp = mods::hudparts;
+    using hp::Place, hp::change;
+    const auto near_to = [](float a, float b) { return std::fabs(a - b) < .01f; };
+    // the game's own look: no change at all, whatever the pane's scale
+    assert(!hp::changed({}) && hp::changed({5, 0, 100, false}) && hp::changed({0, 0, 99, false}) && hp::changed({0, 0, 100, true}));
+    for (int part = 0; part < hp::kPartCount; part++) {
+        const auto none = change(part, {}, .8f, .8f, .9f, .9f, 1.3333f, 1);
+        assert(none.dx == 0 && none.dy == 0 && none.k == 1);
+        // a resized part keeps its corner: translation + scale * corner stays
+        for (int size : {50, 150, 200}) {
+            const auto c = change(part, {0, 0, size, false}, .8f, .8f, 1, 1, 1, 1);
+            assert(near_to(c.dx + .8f * c.k * hp::kPivot[part].x, .8f * hp::kPivot[part].x));
+            assert(near_to(c.dy + .8f * c.k * hp::kPivot[part].y, .8f * hp::kPivot[part].y));
+        }
+    }
+    // moves: shares of the HUD, right and down, in the parent's units
+    auto c = change(hp::kRupees, {-500, 100, 100, false}, .6f, .6f, 1, 1, 1, 1);
+    assert(near_to(c.dx, -640) && near_to(c.dy, -72) && c.k == 1);
+    c = change(hp::kHearts, {500, 0, 100, false}, .8f, .8f, .9f, .9f, 2, 1);
+    assert(near_to(c.dx * .9f, 1280));
+    // the resting places show whole; the place where the buttons wait doesn't
+    for (hp::Point p : {hp::Point{509, 238}, {-454, 310}, {-589, 298}, {525, -319}, {-551, 255}}) assert(hp::shown(p.x, p.y) == 1);
+    assert(hp::shown(509, 466) == 0 && hp::shown(-700, 0) == 0 && hp::shown(509, 362) == .5f);
+    // saved, read back, limited; anything else is the game's own look
+    for (Place p : {Place{}, Place{-1000, 1000, 50, true}, Place{125, -5, 200, false}})
+        assert(hp::parse(hp::text(p)) == p && hp::unpack(hp::pack(p)) == p);
+    assert(hp::parse("5000,-5000,900,1") == (Place{1000, -1000, 200, true}) && hp::parse("0,0,1,0").size == 50);
+    for (const char* bad : {"", "1", "1,2,3", "a,b,c,d", "1,2,100,0,5", "1,2,100,0x"}) assert(!hp::changed(hp::parse(bad)));
+}
+
 int main() {
     Rules r;
     bool v[kCount];
@@ -183,6 +217,7 @@ int main() {
     assert(a == 1);
     assert(fade(0.5f, true, 0) == 0.5f);
     buttons();
+    parts();
     puts("hud_fade: hearts (sword, lock-on, change, low life), rupees (change, shop), magic, not in play, new file, fade, "
-         "buttons (prompts, usual words, items, lock-on, item in hand, menus), Show HUD PASS");
+         "buttons (prompts, usual words, items, lock-on, item in hand, menus), Show HUD, own places PASS");
 }
