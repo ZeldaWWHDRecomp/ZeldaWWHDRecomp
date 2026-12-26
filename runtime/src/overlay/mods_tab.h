@@ -68,6 +68,7 @@ struct Host {
     bool test = false;       // isolated headless run: WWHD_TEST_* aids apply
     bool expand_all = false; // tests: every collapsed section is drawn open (the ID conflict check)
     bool hide_builtin = false;  // Settings 2.0: no Built-in area (its features are rows of the Game and Controls pages)
+    bool cards = false;         // Settings 2.0: the Community mods as a grid of cards with their descriptions
 };
 
 inline constexpr const char* kDefaultCatalogue = "https://raw.githubusercontent.com/ZeldaWWHDRecomp/ZeldaWWHDMods/main/index.json";
@@ -1045,6 +1046,74 @@ inline bool begin_list(const char* id) {
     ImGui::TableSetupColumn("mod", ImGuiTableColumnFlags_WidthStretch);
     return true;
 }
+// ---------------------------------------------------------------- the cards of Settings 2.0
+// A grid of cards: each with the mod's name (it opens the mod's page), its switch, what it is, its author's
+// description and its status.
+struct CardText {
+    std::string description, version;
+    std::vector<std::string> tags;
+};
+inline bool begin_cards(const char* id) {
+    const float avail = ImGui::GetContentRegionAvail().x, font = ImGui::GetFontSize();
+    const int columns = avail >= font * 48 ? 3 : avail >= font * 30 ? 2 : 1;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(font * 0.4f, font * 0.4f));
+    const bool open = ImGui::BeginTable(id, columns, ImGuiTableFlags_SizingStretchSame);
+    ImGui::PopStyleVar();
+    return open;
+}
+inline void card(const std::string& id, const std::string& name, const Row& r, const std::string& note, bool experimental,
+                 const CardText& info, const std::function<void(bool)>& toggle) {
+    const float font = ImGui::GetFontSize(), line = ImGui::GetTextLineHeight();
+    ImGui::TableNextColumn();
+    ImGui::PushID(id.c_str());
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.10f, 0.22f, 0.32f, 0.55f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.62f, 0.70f, 0.45f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, font * 0.45f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(font * 0.8f, font * 0.7f));
+    const float height = font * 16;
+    if (ImGui::BeginChild("card", ImVec2(0, height), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x, box = ImGui::GetFrameHeight();
+        ImGui::AlignTextToFramePadding();
+        std::string label = name + "##open_" + id;
+        if (selectable(label.c_str(), false, 0, ImVec2(right - ImGui::GetCursorPosX() - box - font * 0.6f, 0))) open_page(id, false);
+        state().rects["open_" + id] = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        ImGui::SameLine(right - box);
+        bool on = r.switch_on;
+        ImGui::BeginDisabled(!r.switch_enabled);
+        if (ImGui::Checkbox("##on", &on)) toggle(on);
+        ImGui::EndDisabled();
+        tooltip(r.switch_reason);
+        bool first = true;
+        for (const std::string& tag : info.tags) {
+            if (!first) same_line_if_fits(tag.c_str());
+            first = false;
+            badge(tag.c_str(), experimental && tag == "Experimental" ? experimental::kBadgeColour : ImVec4(0.55f, 0.75f, 0.85f, 1));
+        }
+        if (experimental && std::find(info.tags.begin(), info.tags.end(), "Experimental") == info.tags.end())
+            badge("Experimental", experimental::kBadgeColour);
+        // the description, as far as the card holds it (the whole text: the tooltip and the mod's page)
+        const float status_h = line * 2 + ImGui::GetStyle().ItemSpacing.y;
+        const float text_h = std::max(line * 3, ImGui::GetContentRegionAvail().y - status_h);
+        ImGui::BeginChild("about", ImVec2(0, text_h), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs);
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextUnformatted(info.description.empty() ? "No description from the author." : info.description.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndChild();
+        tooltip(info.description);
+        std::string status = r.text + (info.version.empty() ? "" : " \xC2\xB7 version " + info.version) +
+                             (note.empty() ? "" : " \xC2\xB7 " + note);
+        if (!r.switch_enabled && !r.switch_reason.empty()) status = r.switch_reason;
+        ImGui::PushTextWrapPos(0);
+        colored(status_colour(r.status), status);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(2);
+    ImGui::PopID();
+}
 // Why a catalogue mod can't be switched on here ("" when it can).
 inline std::string unavailable_reason(const Host& h, const mods::catalogue::Entry& e) {
     if (e.kind == "guest" && !h.code_mods) return "Code mods don't work on this platform.";
@@ -1099,7 +1168,28 @@ inline void community_list(Host& h) {
     static const char* test_install = h.test ? getenv("WWHD_TEST_CATALOGUE_INSTALL") : nullptr;
     auto& f = s.job.flow;
     const bool downloading_row = f.active() && !find_view(list, f.id);
-    if ((downloading_row || !list.empty()) && begin_list("mods")) {
+    // Settings 2.0: the installed mods and the catalogue's are two views, chosen at the top
+    static int view = -1;  // 0 installed, 1 catalogue
+    if (h.cards) {
+        if (view < 0 && (!list.empty() || !h.mod_downloads)) view = 0;
+        if (view < 0 && snap.have_list) view = 1;
+        if (test_install) view = 1;
+        if (downloading_row) view = 0;
+        if (h.mod_downloads) {
+            const char* names[] = {"Installed", "Catalogue"};
+            for (int i = 0; i < 2; i++) {
+                if (i) ImGui::SameLine();
+                const bool on = (view == 1) == (i == 1);
+                if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+                if (button(names[i], ImVec2(ImGui::GetFontSize() * 7, 0))) view = i;
+                if (on) ImGui::PopStyleColor();
+            }
+        }
+        if (list.empty() && !downloading_row && view != 1) muted("No mods installed yet.");
+    }
+    const bool installed_shown = !h.cards || view != 1, catalogue_shown = !h.cards || view == 1;
+    auto begin = [&h](const char* id) { return h.cards ? begin_cards(id) : begin_list(id); };
+    if (installed_shown && (downloading_row || !list.empty()) && begin("mods")) {
         // a download in progress that is not a package yet
         if (downloading_row) {
             Facts fx;
@@ -1111,7 +1201,8 @@ inline void community_list(Host& h) {
             r.switch_on = true;
             r.switch_enabled = false;
             r.switch_reason.clear();
-            row_line(f.id, f.name, r, "", s.job.accepted.experimental, false, [](bool) {});
+            if (h.cards) card(f.id, f.name, r, "", s.job.accepted.experimental, {s.job.accepted.description, "", {}}, [](bool) {});
+            else row_line(f.id, f.name, r, "", s.job.accepted.experimental, false, [](bool) {});
         }
         for (const auto& v : list) {
             const auto* e = catalogue_entry(snap, v.id);
@@ -1127,7 +1218,11 @@ inline void community_list(Host& h) {
             if (v.trust_rebuilds) note = "Trust rebuilds is on";
             if (v.kind == "player-model") player_model_row(v, r, note);  // (chosen per save file on its page)
             const Host* host = &h;
-            row_line(v.id, v.name, r, note, v.experimental, false, [view, host](bool on) { switch_package(view, on, host); });
+            std::function<void(bool)> flip = [view, host](bool on) { switch_package(view, on, host); };
+            if (h.cards) {
+                std::string about = v.description.empty() && e ? e->description : v.description;
+                card(v.id, v.name, r, note, v.experimental, {about, v.version, {kind_words(v.kind)}}, flip);
+            } else row_line(v.id, v.name, r, note, v.experimental, false, flip);
         }
         ImGui::EndTable();
     }
@@ -1140,8 +1235,8 @@ inline void community_list(Host& h) {
         }
     }
     // available to download
-    if (!h.mod_downloads) return;
-    ImGui::SeparatorText("Available to download");
+    if (!h.mod_downloads || !catalogue_shown) return;
+    if (!h.cards) ImGui::SeparatorText("Available to download");
     auto line = catalogue_line(snap.have_list, snap.checking, snap.failed, s.auto_check);
     if (!line.text.empty()) {
         muted(line.text);
@@ -1149,7 +1244,7 @@ inline void community_list(Host& h) {
     }
     if (!snap.have_list) return;
     size_t hidden = 0, shown = 0;
-    if (begin_list("available")) {
+    if (begin("available")) {
         for (const auto& e : snap.catalogue.index.entries) {
             if (find_view(list, e.id) || (s.job.flow.active() && s.job.flow.id == e.id)) continue;
             if (!mods::catalogue::visible(e, s.show_experimental, false)) { hidden++; continue; }
@@ -1163,8 +1258,10 @@ inline void community_list(Host& h) {
             auto entry = e;
             auto fixtures = snap.catalogue.fixture_root;
             bool code = e.kind == "guest" || e.kind == "native";
-            row_line(e.id, e.name, r, size_text(plan_for_entry(e).download_bytes) + (code ? " · code mod" : ""), e.experimental, false,
-                     [entry, fixtures](bool on) { if (on) open_review_for_entry(entry, fixtures, false); });
+            std::function<void(bool)> get = [entry, fixtures](bool on) { if (on) open_review_for_entry(entry, fixtures, false); };
+            const std::string size = size_text(plan_for_entry(e).download_bytes) + (code ? " · code mod" : "");
+            if (h.cards) card(e.id, e.name, r, size, e.experimental, {e.description, e.version, {kind_words(e.kind)}}, get);
+            else row_line(e.id, e.name, r, size, e.experimental, false, get);
             if (test_install && e.id == test_install && reason.empty() && !s.job.flow.active()) {
                 test_install = nullptr;
                 open_review_for_entry(e, snap.catalogue.fixture_root, false);

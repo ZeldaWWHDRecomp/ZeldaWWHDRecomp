@@ -2881,6 +2881,7 @@ modsui::Host& mods_host() {
         h.mod_downloads = ext::features().mod_downloads;
         return h;
     }();
+    h.cards = ext::pages();
     h.hide_builtin = ext::pages();  // Settings 2.0: the built-in features are rows of Game and Controls
     h.back = false;
     h.b_used = false;
