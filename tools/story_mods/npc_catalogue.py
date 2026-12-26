@@ -97,10 +97,20 @@ def actors_in(stage, room, d, out):
             out.append((stage, room, layer, name, round(x), round(z)))
 
 
+def language_pack(base):
+    """the 2D pack the names are read from: a game has permanent_2d_<Region><Language>.pack files (UsEnglish
+    on the USA disc, EuEnglish and others on the European one, JpJapanese on the Japanese one); English first"""
+    folder = os.path.join(base, 'Pack')
+    packs = [n for n in os.listdir(folder) if re.fullmatch(r'permanent_2d_(Us|Eu|Jp)[A-Za-z]+\.pack', n)]
+    if not packs:
+        raise OSError('no permanent_2d_<Region><Language>.pack in ' + folder)
+    return os.path.join(folder, min(packs, key=lambda n: (not n.endswith('English.pack'), n)))
+
+
 def read_game(game, stages):
     base = os.path.join(game, 'content', 'Common')
     msgs = {}
-    with open(os.path.join(base, 'Pack', 'permanent_2d_UsEnglish.pack'), 'rb') as fh:
+    with open(language_pack(base), 'rb') as fh:
         for name, data in shaderprep.sarc(fh.read()):
             if name.startswith('message'):
                 for n2, d2 in shaderprep.walk(data, name):
