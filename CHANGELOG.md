@@ -151,6 +151,8 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Story Notebook: resident names on European and Japanese games.** The names and places of the townspeople were read
+  only from the USA game's English text pack, so other games showed descriptions and no spot.
 - **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
   wazerxo). The two no longer cancel each other out, as in first person. A controller's stick still follows the game's
   setting only.
