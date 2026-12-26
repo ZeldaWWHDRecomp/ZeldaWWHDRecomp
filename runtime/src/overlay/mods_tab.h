@@ -1070,7 +1070,7 @@ inline void card(const std::string& id, const std::string& name, const Row& r, c
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.62f, 0.70f, 0.45f));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, font * 0.45f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(font * 0.8f, font * 0.7f));
-    const float height = font * 16;
+    const float height = font * 13;
     if (ImGui::BeginChild("card", ImVec2(0, height), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x, box = ImGui::GetFrameHeight();
@@ -1095,8 +1095,10 @@ inline void card(const std::string& id, const std::string& name, const Row& r, c
         // the description, as far as the card holds it (the whole text: the tooltip and the mod's page)
         const float status_h = line * 2 + ImGui::GetStyle().ItemSpacing.y;
         const float text_h = std::max(line * 3, ImGui::GetContentRegionAvail().y - status_h);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
         ImGui::BeginChild("about", ImVec2(0, text_h), ImGuiChildFlags_None,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoInputs);
+        ImGui::PopStyleColor();
         ImGui::PushTextWrapPos(0);
         ImGui::TextUnformatted(info.description.empty() ? "No description from the author." : info.description.c_str());
         ImGui::PopTextWrapPos();
