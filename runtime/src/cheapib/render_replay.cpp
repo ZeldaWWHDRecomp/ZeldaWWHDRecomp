@@ -28,10 +28,17 @@ constexpr Value kSet[] = {
 
 const char* g_reason = nullptr;
 
+// Default on for the phone and the Switch, where it was measured. Off on desktop: severe flicker on Windows (#1128).
+#if defined(__ANDROID__) || defined(__SWITCH__)
+constexpr bool kDefaultOn = true;
+#else
+constexpr bool kDefaultOn = false;
+#endif
+
 bool read_chosen() {
     if (const char* e = getenv("WWHD_RENDER_REPLAY")) return atoi(e) != 0;
     std::string value;
-    return !hostui::get("renderReplay", value) || value != "0";  // default on (with the GPU cap, user 2026-11-20)
+    return hostui::get("renderReplay", value) ? value != "0" : kDefaultOn;
 }
 
 bool read_active() {

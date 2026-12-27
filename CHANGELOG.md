@@ -156,6 +156,8 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **"Faster rendering" is now off by default on computers** (decomp version; #1128). It causes severe flicker on
+  Windows. It stays on by default on Android and Switch. If you turned it on or off yourself, your choice is kept.
 - **Story Notebook: resident names on European and Japanese games.** The names and places of the townspeople were read
   only from the USA game's English text pack, so other games showed descriptions and no spot.
 - **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
