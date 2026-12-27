@@ -847,10 +847,14 @@ bool interp::drawn_eye(float eye[3]) {
     for (int i = 0; i < 3; i++) eye[i] = g_drawn_eye[i].load(std::memory_order_relaxed);
     return true;
 }
+// j3dSys's view matrix as the logic pass's camera_draw left it: cheapib_models.h tells the models placed with the
+// camera's view from those placed with their own (the title screen's ship)
+static uint32_t g_camera_view[12];
 extern "C" void hook_024FFC40(Cpu* c) {
     const uint32_t cam = c->r[3];
     g_last_camera.store(cam, std::memory_order_relaxed);
     camera_draw(c);
+    if (!interp::g_hold) memcpy(g_camera_view, ppc_ptr(GD(0x104B45F8)), sizeof g_camera_view);
     taa::camera_drawn(cam);  // (temporal anti-aliasing: this pass's sub-pixel jitter, gfx/taa.h)
     editor::camera_drawn(cam);
     // 60 fps (generated, framegen.h; only while WWHD_FRAMEGEN=1): the camera this frame's scene is drawn

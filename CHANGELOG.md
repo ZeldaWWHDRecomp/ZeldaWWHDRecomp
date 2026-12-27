@@ -156,6 +156,9 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Decomp version: the King of Red Lions no longer flickers on the title screen with "Faster rendering"** (#1128).
+  At 60 fps and more, the in-between frames placed models that have their own view with the game camera's, so the
+  boat was missing from every one of them.
 - **Story Notebook: resident names on European and Japanese games.** The names and places of the townspeople were read
   only from the USA game's English text pack, so other games showed descriptions and no spot.
 - **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks

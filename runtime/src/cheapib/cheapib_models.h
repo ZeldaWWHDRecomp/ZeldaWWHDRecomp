@@ -57,6 +57,7 @@ struct Call {
     uint32_t words_at = 0;    // offset into words: the joint matrices at the call
     uint32_t pairs_at = 0, pairs_n = 0;  // offset into pairs: the uniform pairs this call advances
     uint32_t proj = 0;        // index into State::projs: the projection in effect at the call
+    uint32_t view = 0;        // index into State::views: j3dSys's view in effect at the call
 };
 constexpr uint32_t kPages = 0x60, kLightingCount = 0x70, kFinishObject = 0x84, kFinishDisabled = 0x88;
 constexpr uint32_t kPageSize = 0x23C, kPairActive = 0x48, kPairPrevious = 0x4C;
@@ -66,12 +67,18 @@ constexpr uint32_t kFrameQueuePtr = 0x101F997C, kQueueCompleted = 0x388;
 // vrbox2's sky layer, near 0.0001 / far 16000): each call notes the one it ran with.
 constexpr uint32_t kProjection = 0x104B470C;
 using Proj = std::array<uint32_t, 16>;
+// j3dSys's view matrix (Mtx34 as 12 words): the camera's draw writes it, viewCalc reads it. An actor can place a model
+// with its own view (the title screen's ship): run again with the camera's, it left the screen on every replayed pass.
+constexpr uint32_t kView = 0x104B45F8;
+using View = std::array<uint32_t, 12>;
 struct State {
     std::vector<Call> calls;
     std::vector<uint32_t> words;  // the joint matrices at each call (multi-call models are put back to them)
     std::vector<std::pair<uint32_t, uint32_t>> pairs;  // (pair, mActiveIndex before the call)
     std::vector<Proj> projs;      // the projections the calls ran with (deduplicated in call order)
     Proj proj{};                  // the projection the logic pass's camera left (the main one)
+    std::vector<View> views;      // the views the calls ran with (deduplicated in call order)
+    View main_view{};             // the view the logic pass's camera left
     uint32_t camera = 0, camera_id = 0;  // the camera process the logic pass drew (0: none)
     uint32_t view[12] = {};              // j3dSys's view the logic pass drew with
     uint32_t blended_at_note = 0;
@@ -79,7 +86,7 @@ struct State {
     bool valid = false;           // the list belongs to the step being replayed
     // counters (per report)
     uint64_t logic_calls = 0, logic_blended = 0, multi = 0, sploosh = 0, patched = 0, recorded = 0, passes = 0;
-    uint64_t cam_drawn = 0, cam_moved = 0, pairs_set = 0, drains = 0, own_proj = 0;
+    uint64_t cam_drawn = 0, cam_moved = 0, pairs_set = 0, drains = 0, own_proj = 0, own_view = 0;
 };
 inline State g_cm;
 
@@ -153,6 +160,7 @@ inline void note(Cpu* c) {
         g_cm.words.clear();
         g_cm.pairs.clear();
         g_cm.projs.clear();
+        g_cm.views.clear();
         g_cm.open = true;
         g_cm.valid = false;
     }
@@ -173,6 +181,10 @@ inline void note(Cpu* c) {
         memcpy(p.data(), ppc_ptr(GD(kProjection)), sizeof p);
         if (g_cm.projs.empty() || g_cm.projs.back() != p) g_cm.projs.push_back(p);
         k.proj = (uint32_t)g_cm.projs.size() - 1;
+        View v;
+        memcpy(v.data(), ppc_ptr(GD(kView)), sizeof v);
+        if (g_cm.views.empty() || g_cm.views.back() != v) g_cm.views.push_back(v);
+        k.view = (uint32_t)g_cm.views.size() - 1;
     }
     g_cm.calls.push_back(k);
     cheapib::s2_mat_call(model, k.index_before);  // (stage 2: the material animations attached to it)
@@ -191,11 +203,13 @@ inline void logic_done() {
         g_cm.words.clear();
         g_cm.pairs.clear();
         g_cm.projs.clear();
+        g_cm.views.clear();
     }
     // the camera the logic pass drew (camera_draw set j3dSys's view this pass)
     g_cm.camera = view_drawn_this_pass() ? last_camera() : 0;
     g_cm.camera_id = g_cm.camera ? ld32(g_cm.camera + 4) : 0;
-    memcpy(g_cm.view, ppc_ptr(GD(0x104B45F8)), sizeof g_cm.view);
+    memcpy(g_cm.view, ppc_ptr(GD(kView)), sizeof g_cm.view);
+    memcpy(g_cm.main_view.data(), g_camera_view, sizeof g_camera_view);
     memcpy(g_cm.proj.data(), ppc_ptr(GD(kProjection)), sizeof g_cm.proj);
     close_last();
     g_cm.open = false;
@@ -244,6 +258,8 @@ inline void replay(Cpu* c) {
     if (verify) cheapib::verify_patch(true);  // (the verify's patched view: what this patch writes)
     Proj now_proj;  // this pass's projection (the camera drawn above), put back after each own-projection call
     memcpy(now_proj.data(), ppc_ptr(GD(kProjection)), sizeof now_proj);
+    View now_view;  // this pass's view, put back after each own-view call
+    memcpy(now_view.data(), ppc_ptr(GD(kView)), sizeof now_view);
     g_patching = true;
     // the final matrices of multi-call models, put back after their calls
     std::vector<std::pair<uint32_t, std::vector<uint32_t>>> finals;
@@ -264,7 +280,6 @@ inline void replay(Cpu* c) {
             memcpy(ppc_ptr(k.mtx), g_cm.words.data() + k.words_at, 48 * k.n);
         }
         st8(k.model + kBufferIndex, k.index_before);
-        set_pairs(k);
         // a call that ran with its own projection on the logic pass (the sky layer's) runs with it again: this pass's
         // projection, with the rows the logic call's own projection changed (the sky's near/far z row; its x/y rows
         // when its fovy/aspect/offsets made them differ) taken from the noted one
@@ -275,6 +290,22 @@ inline void replay(Cpu* c) {
             for (int r = 0; r < 4; r++)
                 if (memcmp(&own[4 * r], &g_cm.proj[4 * r], 16) != 0) memcpy(g + 4 * r, &own[4 * r], 16);
             g_cm.own_proj++;
+        }
+        // likewise a call that ran with its own view: that view again, not this pass's camera
+        const View& placed = g_cm.views[k.view];
+        const bool own_view = g_cm.camera && placed != g_cm.main_view;
+        if (own_view) {
+            memcpy(ppc_ptr(GD(kView)), placed.data(), sizeof placed);
+            g_cm.own_view++;
+        }
+        // Its light and fog vectors (u2) came from the actor's own setup, which no replayed pass runs: viewCalc leaves
+        // the lighting pages and the frame's uniform pair alone, so the logic pass's stay bound and only the pose moves
+        const uint32_t lights = ld32(k.model + kLightingCount);
+        const uint8_t finish_off = ld8(k.model + kFinishDisabled);
+        if (!own_view) set_pairs(k);
+        else {
+            st32(k.model + kLightingCount, 0);
+            st8(k.model + kFinishDisabled, 1);
         }
         {
             std::lock_guard<std::mutex> lk(g_ubo_mu);
@@ -293,6 +324,11 @@ inline void replay(Cpu* c) {
             ubo_update(&cc);  // drawn exact: its update now, on the exact matrices
         }
         if (own_proj) memcpy(ppc_ptr(GD(kProjection)), now_proj.data(), sizeof now_proj);
+        if (own_view) memcpy(ppc_ptr(GD(kView)), now_view.data(), sizeof now_view);
+        if (own_view) {
+            st32(k.model + kLightingCount, lights);
+            st8(k.model + kFinishDisabled, finish_off);
+        }
         g_cm.patched++;
         if (record) g_cm.recorded++;
     }
@@ -318,14 +354,15 @@ inline std::string report() {
     char b[512];
     snprintf(b, sizeof b, "models: logic calls %.1f (blended %.1f) per step, patched %.1f per replayed pass (record pass "
              "%.1f), multi-call %llu, sploosh markers %llu; camera drawn on %llu of %llu replayed passes (view moved %llu), "
-             "pairs set back %.1f per pass, drains %llu, own-projection calls %.1f per pass",
+             "pairs set back %.1f per pass, drains %llu, own-projection calls %.1f per pass, own-view calls %.1f per pass",
              g_cm.logic_calls / 300.0, g_cm.logic_blended / 300.0, g_cm.passes ? double(g_cm.patched) / g_cm.passes : 0.0,
              g_cm.recorded / 300.0, (unsigned long long)g_cm.multi, (unsigned long long)g_cm.sploosh,
              (unsigned long long)g_cm.cam_drawn, (unsigned long long)g_cm.passes, (unsigned long long)g_cm.cam_moved,
              g_cm.passes ? double(g_cm.pairs_set) / g_cm.passes : 0.0, (unsigned long long)g_cm.drains,
-             g_cm.passes ? double(g_cm.own_proj) / g_cm.passes : 0.0);
+             g_cm.passes ? double(g_cm.own_proj) / g_cm.passes : 0.0,
+             g_cm.passes ? double(g_cm.own_view) / g_cm.passes : 0.0);
     g_cm.logic_calls = g_cm.logic_blended = g_cm.multi = g_cm.sploosh = g_cm.patched = g_cm.recorded = g_cm.passes = 0;
-    g_cm.cam_drawn = g_cm.cam_moved = g_cm.pairs_set = g_cm.drains = g_cm.own_proj = 0;
+    g_cm.cam_drawn = g_cm.cam_moved = g_cm.pairs_set = g_cm.drains = g_cm.own_proj = g_cm.own_view = 0;
     return b;
 }
 
