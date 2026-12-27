@@ -517,6 +517,16 @@ away). The game's own prompt at the bottom of the screen (such as "A Open") is n
 talks and scenes the HUD shows as usual. All off by default; `WWHD_HUD_FADE=minimal` (or a list such as
 `hearts,buttons`) turns them on for a run without saving.
 
+**Your own HUD layout** (Settings → Game → HUD, below the fades; #937): choose a *HUD part*
+(hearts, rupees, magic, the A/B/X/Y/R/ZR buttons or the d-pad icons), then move it left or right and up or
+down, make it smaller or larger (50 to 200%), or hide it with *Always hide*. Moves are a share of the
+screen, so a part keeps its place at any aspect ratio; a resized part grows from its corner at the screen's
+edge. *Always hide* also applies in menus and talks, and the Show HUD shortcut doesn't bring the part back;
+hidden buttons still work. *Reset this part* and *Reset all HUD parts* return to the game's own look, the
+default. The buttons move together, not one by one, and the GamePad's own screens stay as they are.
+`WWHD_HUD_PLACE="hearts=100,0,150,0;rupees=0,0,100,1"` (right and down in tenths of a percent, size, hidden;
+also `magic`, `buttons`, `dpad`) sets a layout for a run without saving.
+
 **Quit Game** opens the quit confirmation directly, without navigating through Settings. Assign a
 controller combination in **Settings → Shortcuts → General → Quit Game**, for example hold Select
 and press Start. The confirmation starts on **Cancel**; A on Cancel, B or Esc returns to play.
