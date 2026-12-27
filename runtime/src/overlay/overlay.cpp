@@ -57,6 +57,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <array>
 #include <set>
 #include <thread>
 #include <vector>
@@ -2396,7 +2397,18 @@ void r_game_hud_buttons() {
     if (check("Buttons only when needed", mods::hud_fade_on(3), &v)) hostui::post([v] { mods::set_hud_fade_on(3, v); });
     help(s2::help_of("game.hud_buttons"));
 }
-void r_game_hud_parts() { mods::hudparts::draw_settings(check, combo, help); }
+void r_game_hud_parts() {
+    mods::hudparts::draw_settings(
+        [](const char* name, const char* about, auto&& control) {
+            control(name);
+            help(about);
+        },
+        [](const char* a, const char* b) {
+            int pressed = ImGui::Button(a) ? 1 : 0;
+            ImGui::SameLine();
+            return ImGui::Button(b) ? 2 : pressed;
+        });
+}
 void r_game_large_picto() {
     bool v;
     if (check("Large Picto Box view", mods::large_picto_on(), &v)) hostui::post([v] { mods::set_large_picto_on(v); });
@@ -4750,6 +4762,9 @@ const RowValue kRowValues[] = {
     WWHD_S2_BOOL("game.hud_rupees", mods::hud_fade_on(1), mods::set_hud_fade_on(1, on)),
     WWHD_S2_BOOL("game.hud_magic", mods::hud_fade_on(2), mods::set_hud_fade_on(2, on)),
     WWHD_S2_BOOL("game.hud_buttons", mods::hud_fade_on(3), mods::set_hud_fade_on(3, on)),
+    // (all five parts as one option: "1" while any is changed; only putting them back can be set)
+    {"game.hud_parts", [] { return std::string(mods::hudparts::any_part_changed() ? "1" : "0"); },
+     [](std::string_view v) { if (!text_on(v)) mods::hudparts::reset_all_parts(); }},
     WWHD_S2_BOOL("game.large_picto", mods::large_picto_on(), mods::set_large_picto_on(on)),
     // Controls
     WWHD_S2_INT("controls.steer_mode", mods::steer_mode(), mods::set_steer_mode(n)),
