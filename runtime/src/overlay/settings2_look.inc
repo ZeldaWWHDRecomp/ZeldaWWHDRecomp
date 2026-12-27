@@ -312,6 +312,54 @@ void s2_control_widget(const s2::Option& o, S2Control kind) {
     ImGui::EndDisabled();
 }
 
+// the HUD parts: several controls under one option, each drawn as a row of its own
+void s2_hud_parts() {
+    const float control = s2px(kS2ControlWidth);
+    bool first = true;
+    auto begin = [&](const char* name, const char* about) {
+        if (!first) ImGui::Separator();
+        first = false;
+        const float left = ImGui::GetCursorPosX(), avail = ImGui::GetContentRegionAvail().x, top = ImGui::GetCursorPosY();
+        const float text_w = std::max(s2px(140), avail - control - s2px(24));
+        ImGui::BeginGroup();
+        s2_text(15, kS2Text, name, text_w);
+        if (about) s2_text(13, kS2Muted, about, text_w);
+        ImGui::EndGroup();
+        return std::array<float, 4>{left, avail, top, ImGui::GetCursorPosY()};
+    };
+    // the control at the right, centred on the text beside it
+    auto place = [](const std::array<float, 4>& at, float width) {
+        const float height = at[3] - ImGui::GetStyle().ItemSpacing.y - at[2];
+        ImGui::SetCursorPos(ImVec2(at[0] + at[1] - width, at[2] + std::max(0.0f, (height - ImGui::GetFrameHeight()) / 2)));
+    };
+    // below both columns; the space is an item (ImGui asserts on a cursor moved past the last one)
+    auto end = [](const std::array<float, 4>& at) {
+        const float y = ImGui::GetCursorPosY();
+        if (at[3] > y) ImGui::Dummy(ImVec2(0, std::max(0.0f, at[3] - y - ImGui::GetStyle().ItemSpacing.y)));
+    };
+    mods::hudparts::draw_settings(
+        [&](const char* name, const char* about, auto&& widget) {
+            const auto at = begin(name, about);
+            ImGui::PushID(name);
+            place(at, control);
+            ImGui::SetNextItemWidth(control);
+            if (!strcmp(name, "Always hide")) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + control - ImGui::GetFrameHeight());
+            widget("##v");
+            ImGui::PopID();
+            end(at);
+        },
+        [&](const char* a, const char* b) {
+            const auto at = begin("Reset", nullptr);
+            const float pad = ImGui::GetStyle().FramePadding.x * 2;
+            place(at, ImGui::CalcTextSize(a).x + ImGui::CalcTextSize(b).x + pad * 2 + ImGui::GetStyle().ItemSpacing.x);
+            int pressed = ImGui::Button(a) ? 1 : 0;
+            ImGui::SameLine();
+            if (ImGui::Button(b)) pressed = 2;
+            end(at);
+            return pressed;
+        });
+}
+
 // One option: name (with the changed dot) and help on the left, its control on the right, a line below. `crumb`:
 // where the option lives (search results).
 // false: the option drew nothing here (no line, no crumb)
@@ -338,7 +386,10 @@ bool s2_row(const s2::Option& o, const char* crumb = nullptr) {
         if (const std::string help_line = s2_help_line(o); !help_line.empty() && kind != S2Control::Own)
             s2_text(13, kS2Muted, help_line.c_str(), text_w);
     }
-    if (kind == S2Control::Own) row_drawer(o)();
+    if (kind == S2Control::Own) {
+        if (!strcmp(o.id, "game.hud_parts")) s2_hud_parts();
+        else row_drawer(o)();
+    }
     ImGui::EndGroup();
     float bottom = ImGui::GetCursorPosY();
     if (kind == S2Control::Own && ImGui::GetItemRectSize().y <= 0) {
