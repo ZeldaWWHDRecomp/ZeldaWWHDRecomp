@@ -1,5 +1,7 @@
 import json
+import os
 from pathlib import Path
+import signal
 import tempfile
 import subprocess
 import sys
@@ -460,6 +462,39 @@ class ShaderPrebuildProgressTests(unittest.TestCase):
             prebuild.run_process([sys.executable, '-c', code], None, lambda: bool(lines), lines.append)
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(lines, ['started'])
+
+
+    def test_run_process_ends_what_the_child_started(self):
+        # #1101: a game that started another build and ended left that build running; its processes end with it
+        beat, pid = self.root / 'beat', self.root / 'pid'
+        grandchild = ("import os, sys, time\n"
+                      "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+                      "while True:\n"
+                      "    open(sys.argv[1], 'a').write('.')\n"
+                      "    time.sleep(.05)\n")
+        code = ("import subprocess, sys, time, pathlib\n"
+                "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2], sys.argv[3]])\n"
+                "deadline = time.time() + 20\n"
+                "while not pathlib.Path(sys.argv[2]).exists() and time.time() < deadline:\n"
+                "    time.sleep(.02)\n")
+
+        def stop_leftover():  # (should the fix fail: the grandchild this test started, by its pid)
+            try:
+                os.kill(int(pid.read_text()), signal.SIGTERM)
+            except (OSError, ValueError):
+                pass
+        self.addCleanup(stop_leftover)
+        prebuild.run_process([sys.executable, '-c', code, grandchild, str(beat), str(pid)], None, lambda: False,
+                             lambda line: None)
+        self.assertTrue(beat.exists())
+        time.sleep(.5)
+        size = beat.stat().st_size
+        time.sleep(.5)
+        self.assertEqual(beat.stat().st_size, size)
+
+    def test_cache_environment_keeps_the_build(self):
+        env = prebuild.cache_environment(self.root / 'gen', self.game, 'vulkan')
+        self.assertEqual(env['WWHD_KEEP_BUILD'], '1')  # #1101: the warm never starts the selected code-mod build
 
 
 class TwoRendererTests(unittest.TestCase):

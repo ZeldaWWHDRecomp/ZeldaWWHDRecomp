@@ -378,6 +378,9 @@ static bool launch_game() {
     if (!CreateProcessW(wide(g_exe).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
         return false;
     CloseHandle(pi.hThread);
+    // RecompLauncher counts play time and backs up the save when the program it started ends: stay until the game does
+    const char* launcher = SDL_getenv("RECOMPLAUNCHER");
+    if (launcher && !strcmp(launcher, "1")) WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hProcess);
     return true;
 #else
@@ -2252,19 +2255,7 @@ static void fail_no_package(const PackageSearch& r) {
 // issue #55), so it lands in the per-user folder. --data-dir overrides both.
 // check it can be written before anything starts, so a read-only place (a disk image, a read-only drive or
 // share, a folder of another user) is reported as such and not as a failure halfway through the setup.
-static bool pkg_is_portable(const std::string& pkg) {
-    SDL_PathInfo info;
-    return !pkg.empty() && SDL_GetPathInfo((pkg + "portable.txt").c_str(), &info);
-}
-
-static std::string data_dir_of(const std::string& pkg, const std::vector<std::string>& passthru) {
-    for (size_t i = 0; i < passthru.size(); i++) {
-        const std::string& s = passthru[i];
-        if (s == "--") break;  // game options
-        if (s == "--data-dir" && i + 1 < passthru.size() && !passthru[i + 1].empty()) return passthru[i + 1];
-        if (s.rfind("--data-dir=", 0) == 0 && s.size() > strlen("--data-dir=")) return s.substr(strlen("--data-dir="));
-    }
-    if (pkg_is_portable(pkg)) return pkg + "data";
+static std::string per_user_data_dir() {
 #if defined(__APPLE__)
     const char* home = SDL_getenv("HOME");
     return std::string(home ? home : ".") + "/Library/Application Support/wwhd";
@@ -2280,6 +2271,35 @@ static std::string data_dir_of(const std::string& pkg, const std::vector<std::st
     const char* home = SDL_getenv("HOME");
     return std::string(home ? home : ".") + "/.local/share/wwhd";
 #endif
+}
+
+static bool under_recomplauncher() {
+    const char* e = SDL_getenv("RECOMPLAUNCHER");
+    return e && !strcmp(e, "1");
+}
+
+// portable.txt, or setup.py launcher_portable(): RecompLauncher's unpacked AppImage keeps everything in <folder>/data,
+// unless the game was already set up in the per-user folder and not there
+static bool pkg_is_portable(const std::string& pkg) {
+    SDL_PathInfo info;
+    if (pkg.empty()) return false;
+    if (SDL_GetPathInfo((pkg + "portable.txt").c_str(), &info)) return true;
+    const char* image = SDL_getenv("APPIMAGE");
+    if (!under_recomplauncher() || (image && *image) || !SDL_GetPathInfo((pkg + "sdk/manifest.json").c_str(), &info))
+        return false;
+    return SDL_GetPathInfo((pkg + "data/install.json").c_str(), &info) ||
+           !SDL_GetPathInfo((per_user_data_dir() + "/install.json").c_str(), &info);
+}
+
+static std::string data_dir_of(const std::string& pkg, const std::vector<std::string>& passthru) {
+    for (size_t i = 0; i < passthru.size(); i++) {
+        const std::string& s = passthru[i];
+        if (s == "--") break;  // game options
+        if (s == "--data-dir" && i + 1 < passthru.size() && !passthru[i + 1].empty()) return passthru[i + 1];
+        if (s.rfind("--data-dir=", 0) == 0 && s.size() > strlen("--data-dir=")) return s.substr(strlen("--data-dir="));
+    }
+    if (pkg_is_portable(pkg)) return pkg + "data";
+    return per_user_data_dir();
 }
 
 static bool check_writable(const std::string& data) {

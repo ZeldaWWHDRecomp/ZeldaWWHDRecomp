@@ -33,6 +33,7 @@
 #include "gfx/display_modes.h"
 #include "platform/dual_display.h"
 #include "overlay/hostui.h"
+#include "remote_pad/host_video.h"
 #ifdef __ANDROID__
 #include <SDL3/SDL.h>
 #endif
@@ -174,6 +175,55 @@ void bc_surface_check() {
   }
  }
  fprintf(stderr,"[renderer smoke] BC production uploads, sRGB/signed views, mip/layer cache and invalidation passed\n");
+}
+// A phone's GamePad screen (remote_pad/host_video.h): drawn and read back at the swap in every GamePad screen mode,
+// one swap later at the latest once the GPU is done, never more than the encoder gives back, nothing kept without a phone
+void phone_picture_check() {
+ std::vector<remote_pad::HostPicture> got;
+ auto keepScan=std::move(R.drc.scan);const bool keepSrgb=R.drc.scanSrgb;const int mode=gfx::g_mode;
+ auto scan=[&](uint32_t w,uint32_t h,const float left[4],const float right[4],bool srgb) {
+  if(R.drc.scan)destroy_surface_image(R.drc.scan.get());
+  R.drc.scan=std::make_unique<Surface>();auto& s=*R.drc.scan;s.width=w;s.height=h;s.format=0x1a;s.fmt=format_info(s.format,false);
+  create_surface_image(&s,true);R.drc.scanSrgb=srgb;
+  clear_image(s,right);
+  Image half(w/2,h,0x1a);clear_image(half.s,left);
+  transition_image(&half.s,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+  transition_image(&s,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+  transition_image(&s,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkImageCopy copy{};copy.srcSubresource=copy.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.extent={w/2,h,1};
+  record::vkCmdCopyImage(command_buffer(),half.s.image,half.s.layout,s.image,s.layout,1,&copy);mark_gpu_written(&s);
+ };
+ auto is=[&](const remote_pad::HostPicture& p,int x,int r,int g,int b) {
+  const uint8_t* c=p.pixels+(size_t(p.height/2)*p.width+x)*4;
+  return std::abs(c[p.bgra?2:0]-r)<=1&&std::abs(c[1]-g)<=1&&std::abs(c[p.bgra?0:2]-b)<=1;
+ };
+ auto swap_until=[&](size_t count) { for(int i=0;i<200&&got.size()<count;++i){swap();vkQueueWaitIdle(R.queue);}require(got.size()>=count,"no GamePad picture for the phone"); };
+ const float red[4]={1,0,0,1},blue[4]={0,0,1,1},grey[4]={.5f,.5f,.5f,1};
+ scan(854,480,red,blue,false);
+ swap();
+ remote_pad::host_video_test_sink([&](remote_pad::HostPicture p){got.push_back(std::move(p));return true;});
+ for(int m=0;m<gfx::kDrcModeCount;++m) {
+  gfx::g_mode=m;got.clear();swap_until(1);
+  const auto& p=got[0];
+  require(p.width==854&&p.height==480&&is(p,200,255,0,0)&&is(p,600,0,0,255),"GamePad picture for the phone differs");
+ }
+ gfx::g_mode=mode;
+ // the encoder keeps every picture: at most three, then none until it gives one back
+ got.clear();swap_until(3);
+ for(int i=0;i<6;++i){swap();vkQueueWaitIdle(R.queue);}
+ require(got.size()==3,"more pictures than the encoder gave back");
+ for(size_t i=1;i<got.size();++i)require(got[i].time_ns>got[i-1].time_ns,"pictures for the phone out of order");
+ got.erase(got.begin());swap_until(3);
+ // linear scan values are shown as sRGB; a larger picture is at most 1280 wide
+ got.clear();scan(1708,960,grey,blue,true);
+ for(int i=0;i<200&&(got.empty()||got.back().width!=1280);++i){got.clear();swap();vkQueueWaitIdle(R.queue);}
+ require(!got.empty()&&got.back().height==720&&is(got.back(),300,188,188,188)&&is(got.back(),900,0,0,255),"scaled sRGB picture for the phone differs");
+ // no phone: the images and buffers go
+ remote_pad::host_video_test_sink({});got.clear();
+ for(int i=0;i<6;++i){swap();vkQueueWaitIdle(R.queue);}
+ require(phone_pictures_kept()==0,"pictures kept without a phone");
+ destroy_surface_image(R.drc.scan.get());R.drc.scan=std::move(keepScan);R.drc.scanSrgb=keepSrgb;
+ fprintf(stderr,"[renderer smoke] GamePad picture for a phone: every screen mode, sizes, sRGB, bounded, freed passed\n");
 }
 void completed_scan_retention_check() {
  require(R.tv.scan && R.tv.scan->image, "completed scan missing for repeat check");
@@ -2256,6 +2306,7 @@ int renderer_smoke_test() {
    size_t pngCenter=32*(64*4+1)+1+32*4;require(decoded[pngCenter]==255&&decoded[pngCenter+1]==0&&decoded[pngCenter+2]==0,"PNG capture triangle center differs");
    fprintf(stderr,"[renderer smoke] queued GPU PNG capture passed: %s\n",capturePath.string().c_str());
    require(R.tv.swapchain!=VK_NULL_HANDLE,"smoke presentation did not create a swapchain");LOG("[renderer smoke] scan-buffer swapchain presentation and PNG readback passed");
+   phone_picture_check();
    volume_target_check();
    bloom_chain_size_check();
    fractional_grid_selection_check();

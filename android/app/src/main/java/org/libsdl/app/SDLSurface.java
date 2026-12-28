@@ -221,6 +221,14 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
                 if (mKeyboardVisible) {
                     mKeyboardVisible = false;
                     SDLActivity.onNativeScreenKeyboardHidden();
+                    // #1096: the keyboard was dismissed by the user (not via SDL_StopTextInput),
+                    // so SDL now thinks it is hidden and its later StopTextInput never sends
+                    // COMMAND_TEXTEDIT_HIDE, which is what normally refocuses this surface.
+                    // Joystick motion (sticks, hat D-pad) goes to the focused view and only this
+                    // surface has the motion listener, so take focus back from the dummy edit.
+                    if (SDLActivity.mTextEdit != null && SDLActivity.mTextEdit.hasFocus()) {
+                        requestFocus();
+                    }
                 }
             }
         }

@@ -69,8 +69,10 @@ void f_0250D4E8_orig(Cpu*){} void f_0250FDC8_orig(Cpu*){} void f_025071FC_orig(C
 void hook_0240EBB0(Cpu*); void hook_025071FC(Cpu*); void hook_024FA9C8(Cpu*); void hook_0250FDC8(Cpu*);
 void site_02506CEC(Cpu*); void site_02508380(Cpu*); void site_025083C4(Cpu*);
 void site_0251053C(Cpu*); void site_02510DEC(Cpu*); void site_02510448(Cpu*);
+void site_024F9DA4(Cpu*); void site_02506C68(Cpu*); void site_02506C80(Cpu*);
 }
 static constexpr uint32_t kLinkBase=0x20000000, kCamBase=kLinkBase+0x8000;
+static constexpr uint32_t kSave=kLinkBase+0x5000, kGameAimInverted=kSave+0x12C0+0x30+2;  // the save area, the game's own aiming option
 static void map(uint32_t at,size_t size){
     void* address=mem::ptr(at);
 #ifdef _WIN32
@@ -90,7 +92,9 @@ static input::PadState sample(float dx,float dy,input::PadState pad={}){
 int main(){
     map(kLinkBase,0x10000);
     map(0x10040000,0x10000);  // the camera styles (subject style 0 here: no flags)
+    map(0x101F0000,0x10000);  // the pointer to the save area
     map(0x10470000,0x10000);  // gameInfo's player status (not in first person: no zoom slow-down applies anyway)
+    st32(0x101F84DC,kSave);
     Cpu c{};c.r[3]=kLinkBase;hook_0240EBB0(&c);procedure(0x8E);
     auto p=sample(5,-5);assert(close(p.lx,.4f)&&close(p.ly,.4f)&&p.rx==0&&p.ry==0);
     assert(!aiming); // mouse gyro must not consume the cannon's input
@@ -432,6 +436,39 @@ int main(){
     puts("First-person aiming: Left stick (classic) swaps the sticks only in first person, Right stick (HD) by default PASS");
     // Invert camera left/right: the synthetic stick stays as it is, the camera's POS_X reads invert it (issue #604)
     inverted_x=true;clock_step+=10;p=sample(5,0);assert(close(p.rx,.4f));inverted_x=false;
+    // Invert camera up/down with the game's own aiming inversion (issue #1029): CalcSubjectAngle's two hooks, with the game's
+    // option in the save area. The game then multiplies the stick by +1 with its option on, -1 off (> 0: the view goes down).
+    {
+        for(bool inv:{false,true})for(bool game:{false,true})for(float y:{.8f,-.8f}){
+            inverted=inv;st8(kGameAimInverted,game?1:0);
+            for(auto site:{site_02506C68,site_02506C80}){  // the same from either: the decomp build has one point for both
+                Cpu s{};s.f[1].ps0=s.f[1].ps1=y;site(&s);
+                assert(s.f[1].ps0==s.f[1].ps1);
+                const float down=float(s.f[1].ps0)*(game?1.f:-1.f);
+                assert(close(down,inv||game?y:-y));
+            }
+            Cpu s{};s.f[1].ps0=s.f[1].ps1=y;site_024F9DA4(&s);  // the follow camera: the setting alone
+            assert(close(float(s.f[1].ps0),inv?-y:y));
+        }
+        inverted=false;
+    }
+    puts("Invert camera up/down: first person inverted once with the game's own option on, follow camera unchanged PASS");
+    // The boat cannon with both: daShip_c::procCannon multiplies the left stick's Y by -1 with the game's option on, +1 off
+    // (> 0: the barrel goes up). The mouse is inverted once; left/right and a pushed left stick never see the option.
+    {
+        procedure(0x8E);
+        for(bool inv:{false,true})for(bool game:{false,true})for(float up:{5.f,-5.f}){
+            inverted=inv;st8(kGameAimInverted,game?1:0);
+            const float barrel=game?-1.f:1.f;
+            p=sample(5,-up);assert(close(p.lx,.4f));
+            assert(close(p.ly*barrel,(inv||game?-up:up)*.08f));
+            input::PadState again;mods::filter_pad(again);assert(close(again.ly,p.ly));  // a later read of the step
+            input::PadState stick;stick.ly=up*.1f;
+            p=sample(0,-up,stick);assert(p.ly==stick.ly);
+        }
+        inverted=false;st8(kGameAimInverted,0);procedure(0x0,false);
+    }
+    puts("Cannon mouse: Invert camera up/down inverted once with the game's own option on, left stick unchanged PASS");
     puts("Cannon mouse: routing, gyro exclusion, priority, sensitivity, repeated reads and mode transitions PASS");
     puts("Look up and down: the vertical rate goes to the latitude alone, once per manualCamera run, off by default PASS");
     puts("Zoom while holding: the original zoom while held, L's tap on release, ZL and Off, Zoom (original) unchanged PASS");

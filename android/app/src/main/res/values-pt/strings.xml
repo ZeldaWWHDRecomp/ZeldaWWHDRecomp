@@ -84,6 +84,13 @@
     <string name="touch_layout_larger">Tamanho +</string>
     <string name="touch_layout_reset">Redefinir</string>
     <string name="touch_layout_done">Concluir</string>
+    <string name="touch_layout_pin">Sempre visível</string>
+    <string name="touch_layout_unpin">Seguir o contexto</string>
+    <string name="touch_layout_add">Adicionar botão</string>
+    <string name="touch_layout_remove">Remover botão</string>
+    <string name="touch_layout_not_added">Não aparece no jogo. Toque em Adicionar botão para usá-lo.</string>
+    <string name="touch_layout_context_pinned">Botões de contexto: sempre visível.</string>
+    <string name="touch_layout_hud_shows">Só aparece enquanto o HUD desvanece (HUD mínimo); um toque o traz de volta por 5 segundos.</string>
     <string name="setup_code_mods">Mods de código</string>
     <string name="setup_code_mods_detail">Permite ativar mods de código (por exemplo as missões de história) em Configurações › Mods. O código do jogo é compilado de novo com suporte a mods, o que leva mais ou menos o mesmo tempo que a primeira instalação, e o jogo fica um pouco mais lento. Enquanto isso, você pode continuar jogando a versão atual.</string>
     <string name="game_icon_unsupported">Este launcher não permite adicionar ícones de apps.</string>

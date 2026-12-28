@@ -1,4 +1,5 @@
 #include "mods/mods.h"
+#include "mods/cutscene_skip_host.h"
 #include "../latency_test.h"
 // Libraries the game uses for system integration and online features.
 // Online services (Miiverse, SpotPass, accounts) report "unavailable".
@@ -154,6 +155,7 @@ HLE(vpad, VPADRead) {
     if (!input::pro_controller()) mods::move_speed_input(p.buttons);
     if (!input::pro_controller() && live) mods::jump_input(live_virt);
     if (!input::pro_controller()) mods::fast_forward_input(p.buttons);
+    if (!input::pro_controller()) mods::cutscene_skip_pad(p, repeat);
     if (input::pro_controller()) {
         // GamePad on the table: screen and touch only. Not yet while the game still reads it and is
         // being switched to the Pro Controller (controller_reapply::holds_gamepad, issue #330)

@@ -712,6 +712,11 @@ static void test_remote_source() {
 // ignored devices stay), and which pad is sensor-only (never a second set of buttons)
 static void test_deck_gyro() {
     using namespace deck_gyro;
+    // switching the Deck's gyro on (issue #1127): the feature report, and once a second
+    const ImuReport imu = imu_on_report();
+    assert(imu.size() == 65 && imu[0] == 0 && imu[1] == 0x87 && imu[2] == 3 && imu[3] == 48 && imu[4] == 0x18 && imu[5] == 0);
+    for (size_t i = 6; i < imu.size(); i++) assert(!imu[i]);
+    assert(imu_report_due(5, 0) && !imu_report_due(1500, 1000) && imu_report_due(2000, 1000));
     // the switch: only on a Steam Deck; WWHD_DECK_GYRO=0 (or off / false) turns it off
     assert(enabled(true, nullptr) && enabled(true, "1") && enabled(true, ""));
     assert(!enabled(true, "0") && !enabled(true, "off") && !enabled(true, "false"));

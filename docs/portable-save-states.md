@@ -21,6 +21,47 @@ mode ([decomp-build.md](decomp-build.md)). Each loads only full states of its ow
 Scripted comparisons that load one full state into builds of different kinds (`WWHD_STATE_LOAD_AT`, `WWHD_TEST_LOAD`,
 or `WWHD_STATE_ANY_BUILD=1`) are allowed to.
 
+## Cloud sync (chosen save folder)
+
+With a save folder chosen in **Settings → Saves → Save folder**, **Save states sync** can keep portable
+states in `<save folder>/states/` too. The choice is per install and applies at the next start:
+
+- **No sync** (default): states stay in the local states folder.
+- **Manual save slots only**: slots 1-5 (`slotN.wwstate` and its `slotN.wwstate.records`).
+- **Manual and autosaved states**: also Last session (`last_session.wwstate`) and Auto save 1-3
+  (`autosave/autosaveN.wwstate`), with their `.records`.
+
+Only the portable kinds above move to the chosen folder. Full states (`slotN.bin`), Crash Recovery,
+screenshots (`slotN.png`), slot names (`slot_names.cfg`) and settings (`save_options.cfg`,
+`full_save_states.cfg`, `full_save_path.cfg`) stay in the local states folder; with **Manual save slots only**, Last session
+and Auto saves stay local as well. A chosen save folder's sync uses the same `wwhd-playing.lock` as
+the save files.
+
+At the next start, cloud-app copies of a synced state (`slot1-PC.wwstate`,
+`slot1 (conflicted copy ...).wwstate`, `slot1 2.wwstate`; likewise under `autosave/` and for
+`last_session`) are resolved per slot, with the same choice as `cking*.sav`: the state folder is
+backed up to the local `state-backups` folder first, the chosen state and its matching `.records`
+become the slot, and the other offered copies are removed (still in `state-backups`). Without an
+answer nothing is removed; the only copy of a slot without a canonical file becomes the slot without
+a question. Writes go to a temporary file and are renamed into place. A mod's own save profile
+(`save_profile`) follows its isolated cloud save folder and its own `state-backups-<namespace>`
+folder.
+
+When sync is turned on for a chosen folder that has no save states yet, the first start copies the
+local synced portable states (and their `.records`, for the selected mode) into `<chosen>/states`.
+This is a copy, never a move: the local files stay in the local states folder. If the chosen folder
+already contains any state files, nothing is copied, so two computers' states are not mixed. A
+partially failed copy keeps retrying missing files at the next start. Changing to another chosen
+folder while sync is on copies the states from the previous chosen folder's `states/`, not the older
+local ones.
+
+Changing from **Manual save slots only** to **Manual and autosaved states** copies the newly synced
+kinds (Last session and Auto save 1-3) from the local states folder into `<chosen>/states` when
+missing there. Turning sync off, going back to **No sync**, or narrowing the mode copies the synced
+slots that are no longer synced back into the local states folder when the synced copy is newer or
+the local one is missing; the local state files replaced are backed up into `state-backups` first.
+Conflicting cloud copies are resolved before that copy-back, so the newer copy is the one kept.
+
 ## Choosing the kind
 
 - **Save** (Saves tab of the settings overlay, Shift+F1–F5, the macOS Save States menu) makes a
@@ -37,6 +78,18 @@ newer one; when a portable state is the newer one and an older full state (`slot
 there, the Saves tab says so under the slot ("also holds an older full state (slotN.bin, 273 MB)")
 and the log notes it when saving, so the large file is not forgotten (delete it in the states
 folder if you no longer need it).
+
+## Slot names
+
+**Rename**, left of **Save** in the Saves tab, gives slot 1-5 a name of up to 32 characters (emoji count as
+two; an empty name removes it). An empty slot can't be renamed; Last session, auto saves and Crash Recovery have no names.
+
+A name belongs to the slot, not to the state in it: saving over the slot keeps the name, and it shows for
+whichever kind the slot holds. The names are in one text file, `slot_names.cfg` (`slot1=Before the fight`), in the
+local states folder. The state files are unchanged, so older versions load them as before, and a
+missing or damaged names file only means no names. The names stay on this computer: **Save states sync**
+does not copy them, and a state shared for a bug report does not carry its slot's name
+(`runtime/src/state_names.h`, tested by `runtime/tools/state_names_test.cpp`).
 
 ## When a portable state can be saved
 

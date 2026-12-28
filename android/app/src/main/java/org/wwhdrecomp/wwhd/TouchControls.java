@@ -42,7 +42,8 @@ import android.widget.TextView;
 import android.widget.RelativeLayout;
 import android.view.ViewGroup;
 
-// On-screen controls over the game: two sticks, A B X Y, L R ZL ZR, + -, a D-pad, and a small button
+// On-screen controls over the game: two sticks, A B X Y, L R ZL ZR, + -, a D-pad, the stick clicks (R3; L3
+// and Show HUD are added in the layout editor), and a small button
 // under the view button (top left) that shows or hides them (remembered). They are a virtual SDL gamepad
 // (runtime/src/platform/touch_pad.cpp), so the game reads them like a controller. Touches that land
 // on no control go on to the game as before (the GamePad picture, the view button), the way
@@ -67,6 +68,7 @@ import android.view.ViewGroup;
 // icons are the game's, exported once into the app cache (ContextAssets). Items by tap, aim-only buttons,
 // the auto put-away and the ZL latch are native: the fingers go to the pad as before. A control that
 // hides under a finger lets go. The layout editor shows every control.
+// The layout editor's "Always visible" (#1129) keeps one button on screen while the rest follow the context.
 // Context buttons and the golden rings: idea from the GreenNaugahyde Android fork (MPL-2.0); reimplemented.
 // Link in the button pictures (controls plan P8, option "Link in the button pictures"): an action whose pose
 // native code drew from the game's model (pose_HH.png, runtime/src/mods/link_poses.h) shows Link in that pose
@@ -85,6 +87,10 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private static native void nativeControllerConnected(boolean connected);
     private static native void nativeScreenDpi(float dpi);
     private static native void nativeRevealButtons();
+    // Show HUD (#1129): the faded HUD comes back for 5 s, as with the Show HUD shortcut; and whether any
+    // HUD part fades at all (without that the button has nothing to show)
+    private static native void nativeShowHud();
+    private static native boolean nativeHudFades();
     private static native void nativeShowControls(boolean shown);
     // Jump anywhere and the moon jump (P6; idea from the GreenNaugahyde Android fork): buttons of their own
     // that never press the game's L. Which show (bit 0 Jump, bit 1 Moon jump: hidden in water, cutscenes,
@@ -126,11 +132,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     static final int EXPORT_REQUEST = 4973, IMPORT_REQUEST = 4974;  // WwhdActivity.onActivityResult
 
     // SDL_GamepadButton numbers
-    private static final int BACK = 4, START = 6,
+    private static final int BACK = 4, START = 6, LEFT_STICK_CLICK = 7, RIGHT_STICK_CLICK = 8,
             LEFT_SHOULDER = 9, RIGHT_SHOULDER = 10, DPAD_UP = 11, DPAD_DOWN = 12, DPAD_LEFT = 13, DPAD_RIGHT = 14;
     private static final int KIND_BUTTON = 0, KIND_STICK = 1, KIND_TRIGGER = 2, KIND_TOGGLE = 3, KIND_FACE = 4,
             KIND_VIRTUAL = 5,  // code: the virtual input bit (VIRT_JUMP, VIRT_MOON)
-            KIND_SWIPE = 6, KIND_DEAD = 7, KIND_TALK = 8, KIND_PINCH = 9;  // (the last four: finger owners only, never drawn)
+            KIND_SWIPE = 6, KIND_DEAD = 7, KIND_TALK = 8, KIND_PINCH = 9,  // (these four: finger owners only, never drawn)
+            KIND_HUD = 10;  // Show HUD: not a pad button
     private static final int VIRT_JUMP = 1, VIRT_MOON = 2;
     // KIND_FACE codes: the Wii U button drawn on it (touch_face.h sends the pad button the controls
     // mapping binds to it, so the drawn A is the Wii U's A with either face-button preset)
@@ -172,10 +179,15 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private final TouchLayout.EditSession editor = new TouchLayout.EditSession();
     private LinearLayout editorBar;
     private TextView editorStatus;
+    // the editor's bar (#1104): along the top or the bottom (remembered), collapsible to a small handle; only
+    // the box it covers is kept free of controls
+    private final List<View> editorRows = new ArrayList<>();
+    private Button editorHandle, editorMove, editorPin, editorOn;
+    private boolean barBottom, barCollapsed;
     private Control selected;
     private int dragPointer = -1;
     private float dragOffsetX, dragOffsetY;
-    private boolean longPressConsumed, grid, dialogOpen;
+    private boolean longPressConsumed, grid;
     private final Runnable editLongPress;
     private final SparseArray<Control> owner = new SparseArray<>();  // pointer -> control (null: the game's)
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), edge = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -192,6 +204,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private boolean toggleTo;   // what the show/hide button sets when released (shown before the touch: hide)
     private int lastButtons = -1, lastTouchDevice, lastVirtual = -1;
     private int jumpShown;  // nativeJumpButtons: the virtual buttons that show now
+    private boolean hudFades;  // nativeHudFades, as last polled
     private float lastLx, lastLy, lastRx, lastRy, lastLt, lastRt;
     // the touch options (C++), as last polled
     private final int[] options = new int[8];
@@ -249,6 +262,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         controls.add(new Control(KIND_BUTTON, START, "+", 0.58f, 0.92f, 0.04f));
         controls.add(new Control(KIND_VIRTUAL, VIRT_JUMP, "Jump", 0.41f, 0.15f, 0.05f));
         controls.add(new Control(KIND_VIRTUAL, VIRT_MOON, "Moon", 0.52f, 0.15f, 0.045f));
+        // the stick clicks and Show HUD (#1129), in places the others leave free; L3 and Show HUD are only
+        // shown once added in the layout editor (TouchLayout.onByDefault)
+        controls.add(new Control(KIND_BUTTON, LEFT_STICK_CLICK, "L3", 0.30f, 0.90f, 0.04f));
+        controls.add(new Control(KIND_BUTTON, RIGHT_STICK_CLICK, "R3", 0.79f, 0.90f, 0.04f));
+        controls.add(new Control(KIND_HUD, 0, "HUD", 0.61f, 0.07f, 0.04f));
         toggle = new Control(KIND_TOGGLE, 0, "🎮", 0f, 0f, 0.04f);  // placed in onSizeChanged
         editLongPress = () -> {
             if (toggle.pressed && owner.size()==1 && !settingsOpen) {
@@ -282,6 +300,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                     syncTouchState();
                     announceControllers();
                     syncJumpButtons();
+                    syncHudButton();
                     invalidate();
                 }
                 syncContext(now);
@@ -342,7 +361,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
             c.shape=TouchLayout.SHAPE_CIRCLE; c.opacity=TouchLayout.OPACITY_DEFAULT; c.filled=true;
         } else {
             if (p==null) p=new TouchLayout.Placement(c.fx,c.fy,c.fr);
-            p=TouchLayout.fit(p,w,h,editor.editing() && editorBar!=null ? editorBar.getBottom():0);
+            p=fitEditing(p,w,h);
             c.cx=p.x*w; c.cy=p.y*h; c.r=p.radius*s;
             c.shape=p.shape; c.opacity=p.opacity; c.filled=p.filled;
         }
@@ -376,7 +395,9 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         final boolean on = (editing && c==selected) || c.pressed || (c.kind == KIND_TOGGLE && active())
                 || (!editing && contextPack.held(k));
         final float x = c.stick != null ? c.stick.cx : c.cx, y = c.stick != null ? c.stick.cy : c.cy;
-        final int op = c.kind == KIND_TOGGLE ? TouchLayout.OPACITY_DEFAULT : c.opacity;
+        int op = c.kind == KIND_TOGGLE ? TouchLayout.OPACITY_DEFAULT : c.opacity;
+        // in the editor a button that is not part of the layout is faint
+        if (editing && c.kind != KIND_TOGGLE && !layout.on(k)) op = Math.max(TouchLayout.OPACITY_MIN, op / 3);
         // the golden rings: the button pops a little and gold rings spread from it
         final float flash = editing || b < 0 ? -1 : rings.progress(b, SystemClock.uptimeMillis());
         final float r = c.r * GoldenRings.pop(flash);
@@ -656,6 +677,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
                 } else if (c == pinch || c == dead) {
                     // (a pinch's finger, or one more thumb on a half that already has its stick)
                 } else if (c != dead) {
+                    if (c.kind == KIND_HUD) try { nativeShowHud(); } catch (UnsatisfiedLinkError ignored) {}
                     c.pressed = true;
                     if (c.stick != null) c.stick.press(x, y, flexible());
                     c.downX = x; c.downY = y;
@@ -835,47 +857,93 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (!(getParent() instanceof RelativeLayout) || settingsOpen) return;
         editor.setEditing(true,this::releaseInputs);
         selected=null;dragPointer=-1;
+        barBottom=prefs.getBoolean("touch_editor_bar_bottom",false);barCollapsed=false;
+        editorRows.clear();
         editorBar=new LinearLayout(getContext());
         editorBar.setOrientation(LinearLayout.VERTICAL);
         editorBar.setBackgroundColor(0xEE123340);
         editorBar.addOnLayoutChangeListener((v,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom)->{
-            if (bottom!=oldBottom || right!=oldRight) placeControls();
+            if (left!=oldLeft || top!=oldTop || bottom!=oldBottom || right!=oldRight) placeControls();
         });
+        // collapsed, the bar is only this handle; a tap brings the bar back
+        editorHandle=new Button(getContext());editorHandle.setText(R.string.touch_layout_bar_show);
+        editorHandle.setAllCaps(false);editorHandle.setOnClickListener(v->collapseBar(false));
+        editorHandle.setVisibility(GONE);
+        editorBar.addView(editorHandle);
         TextView hint=new TextView(getContext());hint.setText(R.string.touch_layout_hint);
         hint.setTextColor(0xFFFFFFFF);hint.setGravity(android.view.Gravity.CENTER);
-        editorBar.addView(hint);
+        editorBar.addView(hint);editorRows.add(hint);
         editorStatus=new TextView(getContext());
         editorStatus.setTextColor(0xFFFFE08A);editorStatus.setGravity(android.view.Gravity.CENTER);
-        editorBar.addView(editorStatus);
+        editorBar.addView(editorStatus);editorRows.add(editorStatus);
         LinearLayout look=new LinearLayout(getContext());
         editorButton(look,R.string.touch_layout_smaller,()->resizeSelected(-1));
         editorButton(look,R.string.touch_layout_larger,()->resizeSelected(1));
         editorButton(look,R.string.touch_layout_shape,()->restyleSelected(p->p.look((p.shape+1)%TouchLayout.SHAPES,p.opacity,p.filled)));
         editorButton(look,R.string.touch_layout_opacity,()->restyleSelected(p->p.look(p.shape,TouchLayout.nextOpacity(p.opacity),p.filled)));
         editorButton(look,R.string.touch_layout_fill,()->restyleSelected(p->p.look(p.shape,p.opacity,!p.filled)));
-        editorBar.addView(look);
+        editorBar.addView(look);editorRows.add(look);
+        LinearLayout shows=new LinearLayout(getContext());
+        editorPin=editorButton(shows,R.string.touch_layout_pin,this::togglePin);
+        editorOn=editorButton(shows,R.string.touch_layout_add,this::toggleOn);
+        editorBar.addView(shows);editorRows.add(shows);
         LinearLayout actions=new LinearLayout(getContext());
         editorButton(actions,R.string.touch_layout_grid,()->{ grid=!grid;invalidate(); });
         editorButton(actions,R.string.touch_layout_presets,this::layoutsMenu);
         editorButton(actions,R.string.touch_layout_reset,()->{ layout.reset();selected=null;saveLayout();placeControls();showStatus(); });
+        editorMove=editorButton(actions,barBottom ? R.string.touch_layout_bar_top : R.string.touch_layout_bar_bottom,
+                ()->moveBar(!barBottom));
+        editorButton(actions,R.string.touch_layout_bar_hide,()->collapseBar(true));
         editorButton(actions,R.string.touch_layout_done,this::endEditing);
-        editorBar.addView(actions);
-        RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        ((RelativeLayout)getParent()).addView(editorBar,lp);
+        editorBar.addView(actions);editorRows.add(actions);
+        ((RelativeLayout)getParent()).addView(editorBar,barParams());
         editorBar.post(this::placeControls);
         placeControls();showStatus();
         announceForAccessibility(getContext().getString(R.string.touch_layout_hint));
     }
-    private void editorButton(LinearLayout bar,int label,Runnable action) {
+    private Button editorButton(LinearLayout bar,int label,Runnable action) {
         Button b=new Button(getContext());b.setText(label);b.setOnClickListener(v->action.run());
         b.setMinHeight((int)(48*getResources().getDisplayMetrics().density));
         b.setAllCaps(false);
         bar.addView(b,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        return b;
+    }
+    // the bar along the top or the bottom; the whole width, or (collapsed) only the handle, centred
+    private RelativeLayout.LayoutParams barParams() {
+        RelativeLayout.LayoutParams lp=new RelativeLayout.LayoutParams(
+                barCollapsed ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.addRule(barBottom ? RelativeLayout.ALIGN_PARENT_BOTTOM : RelativeLayout.ALIGN_PARENT_TOP);
+        if (barCollapsed) lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        return lp;
+    }
+    private void collapseBar(boolean collapsed) {
+        if (editorBar==null) return;
+        barCollapsed=collapsed;
+        for (View row:editorRows) row.setVisibility(collapsed ? GONE : VISIBLE);
+        editorHandle.setVisibility(collapsed ? VISIBLE : GONE);
+        editorBar.setLayoutParams(barParams());
+        announceForAccessibility(getContext().getString(collapsed ? R.string.touch_layout_bar_show : R.string.touch_layout_hint));
+    }
+    private void moveBar(boolean bottom) {
+        if (editorBar==null) return;
+        barBottom=bottom;
+        prefs.edit().putBoolean("touch_editor_bar_bottom",bottom).apply();
+        editorMove.setText(bottom ? R.string.touch_layout_bar_top : R.string.touch_layout_bar_bottom);
+        editorBar.setLayoutParams(barParams());
+    }
+    // while editing, a control's preview stays off the box the bar covers (this view's coordinates; the bar is
+    // a sibling in the same RelativeLayout)
+    private TouchLayout.Placement fitEditing(TouchLayout.Placement p,int w,int h) {
+        if (!editor.editing() || editorBar==null || editorBar.getVisibility()!=VISIBLE || editorBar.getWidth()<=0)
+            return TouchLayout.fit(p,w,h);
+        final int dx=editorBar.getLeft()-getLeft(),dy=editorBar.getTop()-getTop();
+        return TouchLayout.fit(p,w,h,dx,dy,dx+editorBar.getWidth(),dy+editorBar.getHeight());
     }
     // the editor's second line: the style's layout, or the selected control's size and look
     private void showStatus() {
         if (editorStatus==null) return;
+        showSwitches();
         if (selected==null) {
             editorStatus.setText(flexible() ? R.string.touch_layout_flexible : R.string.touch_layout_classic);
             return;
@@ -888,9 +956,16 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         String status=getContext().getString(R.string.touch_layout_status,name,
                 TouchLayout.sizePercent(p.radius,selected.fr),shapes[Math.max(0,Math.min(shapes.length-1,p.shape))],p.opacity,
                 getContext().getString(p.filled ? R.string.touch_layout_filled : R.string.touch_layout_outline));
-        // with context buttons on, say when this control shows in play
-        final int b=ContextPack.buttonFor(key(selected));
-        if (contextPack.enabled() && b!=ContextPack.UNCHANGED)
+        // say when this control shows in play
+        final String k=key(selected);
+        final int b=ContextPack.buttonFor(k);
+        if (!layout.on(k))
+            status+="\n"+getContext().getString(R.string.touch_layout_not_added);
+        else if (contextPack.enabled() && b!=ContextPack.UNCHANGED && layout.pinned(k))
+            status+="\n"+getContext().getString(R.string.touch_layout_context_pinned);
+        else if (selected.kind==KIND_HUD)
+            status+="\n"+getContext().getString(R.string.touch_layout_hud_shows);
+        else if (contextPack.enabled() && b!=ContextPack.UNCHANGED)
             status+="\n"+getContext().getString(b==ContextPack.HIDDEN ? R.string.touch_layout_context_hidden
                     : R.string.touch_layout_context_shows);
         editorStatus.setText(status);
@@ -898,16 +973,24 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     private void endEditing() {
         if (!editor.editing()) return;
         saveLayout();editor.setEditing(false,this::releaseInputs);selected=null;dragPointer=-1;
-        if (editorBar!=null && editorBar.getParent() instanceof ViewGroup)
-            ((ViewGroup)editorBar.getParent()).removeView(editorBar);
-        editorBar=null;editorStatus=null;placeControls();
+        final View bar=editorBar;
+        editorBar=null;editorStatus=null;editorHandle=null;editorMove=null;editorPin=null;editorOn=null;editorRows.clear();
+        if (bar!=null) {
+            // Hidden now, removed after the current dispatch: endEditing can run inside the parent's loop over its
+            // children (onDetachedFromWindow), which keeps the old child count, so removing a sibling there makes
+            // it reach a null child (#1104).
+            bar.setVisibility(GONE);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+                if (bar.getParent() instanceof ViewGroup) ((ViewGroup)bar.getParent()).removeView(bar);
+            });
+        }
+        placeControls();
     }
     private void saveLayout() { prefs.edit().putString(layoutKey(style),layout.encode()).apply(); }
     private void savePresets() { prefs.edit().putString("touch_layout_presets",presets.toJson(null)).apply(); }
     private void moveSelected(float x,float y,float radius) {
         int w=getWidth(),h=getHeight();if (selected==null || w<=0 || h<=0) return;
-        TouchLayout.Placement p=TouchLayout.fit(placement(selected).at(x/w,y/h,radius/Math.min(w,h)),
-                w,h,editorBar!=null ? editorBar.getBottom():0);
+        TouchLayout.Placement p=fitEditing(placement(selected).at(x/w,y/h,radius/Math.min(w,h)),w,h);
         if (layout.put(key(selected),p)) placeControls();
     }
     private void resizeSelected(int steps) {
@@ -921,6 +1004,25 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (selected==null) return;
         layout.put(key(selected),change.apply(placement(selected)));
         saveLayout();placeControls();showStatus();
+    }
+    // "Always visible" for the buttons the context can hide; add / remove for the optional ones
+    private void togglePin() {
+        if (selected==null) return;
+        layout.setPinned(key(selected),!layout.pinned(key(selected)));
+        saveLayout();placeControls();showStatus();
+    }
+    private void toggleOn() {
+        if (selected==null) return;
+        layout.setOn(key(selected),!layout.on(key(selected)));
+        saveLayout();placeControls();showStatus();
+    }
+    private void showSwitches() {
+        if (editorPin==null || editorOn==null) return;
+        final String k=selected==null ? null : key(selected);
+        editorPin.setEnabled(k!=null && flexible() && ContextPack.buttonFor(k)!=ContextPack.UNCHANGED);
+        editorPin.setText(k!=null && layout.pinned(k) ? R.string.touch_layout_unpin : R.string.touch_layout_pin);
+        editorOn.setEnabled(k!=null && TouchLayout.optional(k));
+        editorOn.setText(k!=null && TouchLayout.optional(k) && layout.on(k) ? R.string.touch_layout_remove : R.string.touch_layout_add);
     }
     private boolean editTouch(MotionEvent e) {
         int action=e.getActionMasked();
@@ -950,8 +1052,12 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) return;
-        if (!dialogOpen) endEditing();  // the layouts dialog over the editor keeps it open
-        releaseInputs();editor.pointers(0);
+        // The editor stays open: a dialog, the file picker (export and import return into it) or the
+        // notification shade has the focus for now. Ending it here crashed (#1104): this runs inside the
+        // parent's ViewGroup.dispatchWindowFocusChanged, whose loop keeps the old child count, so removing the
+        // bar (the last child) made it call a null child.
+        releaseInputs();editor.pointers(0);dragPointer=-1;
+        if (editor.editing()) saveLayout();
     }
 
     // ---- saved layouts, the Arc layout, export and import
@@ -959,12 +1065,7 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         if (text==null) layout.reset(); else layout.decode(text);
         selected=null;saveLayout();placeControls();showStatus();
     }
-    private void dialog(AlertDialog.Builder b) {
-        dialogOpen=true;
-        AlertDialog d=b.create();
-        d.setOnDismissListener(x->dialogOpen=false);
-        d.show();
-    }
+    private void dialog(AlertDialog.Builder b) { b.create().show(); }
     private void layoutsMenu() {
         final String st=presetStyle(style);
         final List<String> names=presets.names(st);
@@ -1141,9 +1242,11 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
     // a Jump / Moon jump button shows only while its mod is on and it does something (native rules)
     // ... and a context button only while it does something (ContextPack: native rules)
     private boolean visible(Control c) {
+        if (c.kind != KIND_TOGGLE && !layout.on(key(c))) return false;
+        if (c.kind == KIND_HUD) return hudFades;
         if (c.kind == KIND_VIRTUAL) return (jumpShown & c.code) != 0;
         if (c.pressed && ringOpen && itemButton(c) >= 0) return true;  // its finger picks in the item ring
-        return c.kind == KIND_TOGGLE || contextPack.visible(key(c));
+        return c.kind == KIND_TOGGLE || contextPack.visible(key(c), layout.pinned(key(c)));
     }
 
     // the context buttons (P3): poll the pack, play the golden rings, let go of a control that hid under a
@@ -1236,6 +1339,14 @@ public class TouchControls extends View implements InputManager.InputDeviceListe
         for (Control c : controls)
             if (c.kind == KIND_VIRTUAL && !visible(c) && c.pressed) { c.pressed = false; released = true; }
         if (released) update();
+    }
+
+    private void syncHudButton() {
+        boolean fades;
+        try { fades = nativeHudFades(); } catch (UnsatisfiedLinkError e) { return; }
+        if (fades == hudFades) return;
+        hudFades = fades;
+        if (!fades) for (Control c : controls) if (c.kind == KIND_HUD) c.pressed = false;
     }
 
     // each real game controller once per session: native code offers it the setup on its first press

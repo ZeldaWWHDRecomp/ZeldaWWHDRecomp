@@ -34,7 +34,7 @@ option, and close it with Steam's Exit game: no key quits, as Steam's desktop la
 
 ## The picture
 
-The game sends the GamePad screen as H.264. The app decodes it with the system's FFmpeg, loaded when it starts
+The game (macOS or Linux; ios/README.md says what the Linux game needs) sends the GamePad screen as H.264. The app decodes it with the system's FFmpeg, loaded when it starts
 (libavcodec of the major version it was built against, by its versioned name): without it the app works,
 only without the picture, and says so. Software decoding, one frame at a time. Every 5 s it prints the frame
 rate, how long a frame took to decode after its last piece, and how old a picture is when the window takes

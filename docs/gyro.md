@@ -80,6 +80,11 @@ gyro to mouse with the Mouse source, or SteamDeckGyroDSU with the Cemuhook sourc
 to mouse or joystick) keep working alongside; turn them off for the game if both would aim at once.
 The same idea comes from the Metroid Prime 2 port (rivyr).
 
+SDL's Steam Deck driver reads the sensors but does not switch them on, so in Game Mode they could stay off
+unless Steam's controller layout used the gyro (issue #1127). While the Controller gyro source wants them and
+the game has the focus, the port now sends the built-in controller the "raw accelerometer and gyro" setting
+once a second. It never switches them off. `WWHD_DECK_IMU=0` turns the sending off.
+
 ## How the game reads the GamePad
 
 From the decompilation (`wwhd_src`):

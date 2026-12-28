@@ -68,6 +68,25 @@ struct Writer {
     raw(p, count, sizeof(T));
   }
 };
+template <class T, size_t Inline = 16>
+struct SmallPodArray {
+  static_assert(std::is_trivially_copyable_v<T>);
+  alignas(T) std::byte inline_storage[Inline * sizeof(T)];
+  std::vector<T> overflow;
+  uint32_t count = 0;
+  T *raw_data() {
+    if (!count) return nullptr;
+    return count <= Inline ? reinterpret_cast<T *>(inline_storage) : overflow.data();
+  }
+  const T *data() const {
+    if (!count) return nullptr;
+    return count <= Inline ? reinterpret_cast<const T *>(inline_storage) : overflow.data();
+  }
+  void resize(uint32_t n) {
+    count = n;
+    if (n > Inline) overflow.resize(n);
+  }
+};
 struct Reader {
   const std::byte *bytes;
   size_t remaining;
@@ -82,14 +101,14 @@ struct Reader {
     remaining -= sizeof(T);
     return value;
   }
-  template <class T> std::vector<T> array(uint32_t count) {
+  template <class T, size_t Inline = 16> SmallPodArray<T, Inline> array(uint32_t count) {
     if (count > remaining / sizeof(T))
       throw std::runtime_error("truncated POD array");
     const size_t n = size_t(count) * sizeof(T);
-    std::vector<T> value;
+    SmallPodArray<T, Inline> value;
     if (materialize) {
       value.resize(count);
-      if (n) std::memcpy(value.data(), bytes, n);
+      if (n) std::memcpy(value.raw_data(), bytes, n);
     } else if constexpr (requires(const T &v) { v.pNext; }) {
       // Preserve semantic chain validation during the allocation-free dry pass.
       // Typed memcpy decoding is still required: packet arrays may be unaligned.
@@ -104,8 +123,8 @@ struct Reader {
     return value;
   }
 };
-template <class T> const T *data(const std::vector<T> &v) {
-  return v.empty() ? nullptr : v.data();
+template <class T, size_t Inline> const T *data(const SmallPodArray<T, Inline> &v) {
+  return v.data();
 }
 template <class T> bool chains(uint32_t n, const T *p, PodFailureReason& reason) {
   if (n && !p) { reason = PodFailureReason::InvalidInput; return false; }
@@ -209,14 +228,19 @@ bool PodCommands::append_scalars(uint32_t opcode, const T&... values) {
     if (failDirectGrowth_) { failDirectGrowth_ = false; throw std::bad_alloc(); }
 #endif
     const size_t old = bytes_.size();
-    bytes_.resize(old + sizeof(Header) + payload); // Strong guarantee before writes.
+    constexpr size_t total = sizeof(Header) + payload;
+    const size_t needed = old + total;
+    if (needed > bytes_.capacity())
+      bytes_.reserve(std::max(needed, bytes_.capacity() * 2));
+    std::byte packet[total];
     const Header header{opcode, uint32_t(payload)};
-    std::memcpy(bytes_.data() + old, &header, sizeof(header));
-    size_t cursor = old + sizeof(header);
+    std::memcpy(packet, &header, sizeof(header));
+    size_t cursor = sizeof(header);
     auto put = [&](const auto& value) {
-      std::memcpy(bytes_.data() + cursor, &value, sizeof(value)); cursor += sizeof(value);
+      std::memcpy(packet + cursor, &value, sizeof(value)); cursor += sizeof(value);
     };
-    (put(values), ...); // Only nonthrowing field copies after successful growth.
+    (put(values), ...);
+    bytes_.insert(bytes_.end(), packet, packet + total);
     ++commands_;
 #ifdef WWHD_DECOMP_FAST
     if (cheapib::g_b1_capturing) cheapib::b1_capture(this, opcode, bytes_.data() + old + sizeof(Header), payload);
@@ -1020,7 +1044,7 @@ void PodCommands::replay(const std::vector<std::byte> &bytes) {
         auto count = r.get<uint32_t>();
         auto sets = r.array<VkDescriptorSet>(count);
         auto offsetCount = r.get<uint32_t>();
-        auto offsets = r.array<uint32_t>(offsetCount);
+        auto offsets = r.array<uint32_t, 34>(offsetCount);
         if (r.remaining)
           throw std::runtime_error("trailing POD payload");
         if (execute)
@@ -1035,7 +1059,7 @@ void PodCommands::replay(const std::vector<std::byte> &bytes) {
         auto stages = r.get<VkShaderStageFlags>();
         auto offset = r.get<uint32_t>();
         auto size = r.get<uint32_t>();
-        auto values = r.array<std::byte>(size);
+        auto values = r.array<std::byte, 256>(size);
         if (r.remaining)
           throw std::runtime_error("trailing POD payload");
         if (execute)

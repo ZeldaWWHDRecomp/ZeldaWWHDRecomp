@@ -214,7 +214,7 @@ static void test_picture_from_server() {
     assert(until([&] { return server.snapshot().video; }) && screen.resets == 1);
     std::vector<uint8_t> avcc(3000);  // three pieces
     for (size_t i = 0; i < avcc.size(); i++) avcc[i] = uint8_t(i * 7);
-    assert(server.send_video(avcc.data(), avcc.size(), true, 1234, 854, 480));
+    assert(until([&] { return server.send_video(avcc.data(), avcc.size(), true, 1234, 854, 480); }));
     assert(until([&] { return screen.count() == 1; }));
     {
         std::lock_guard lk(screen.mu);
@@ -470,7 +470,7 @@ static void test_sound_from_server() {
         link.connect(to(server.port()));
         assert(seen.wait(State::kConnected));
         assert(until([&] { return server.snapshot().audio; }) && !server.snapshot().video && ears.resets == 1);
-        assert(server.send_audio(lr.data(), 144));
+        assert(until([&] { return server.send_audio(lr.data(), 144); }));
         assert(until([&] { return ears.count() == 1; }));
         {
             std::lock_guard lk(ears.mu);

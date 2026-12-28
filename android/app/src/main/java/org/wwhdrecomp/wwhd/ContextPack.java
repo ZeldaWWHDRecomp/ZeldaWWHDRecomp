@@ -88,6 +88,7 @@ final class ContextPack {
             case TouchLayout.KEY_ZR: return ZR;
             case TouchLayout.KEY_ZL: return ZL;
             case TouchLayout.KEY_PLUS: return PLUS;
+            case TouchLayout.KEY_R3: return R3;
             case TouchLayout.KEY_UP: return UP;
             case TouchLayout.KEY_LEFT: case TouchLayout.KEY_RIGHT: return LEFT_RIGHT;
             case TouchLayout.KEY_L: case TouchLayout.KEY_DOWN: return HIDDEN;
@@ -101,6 +102,8 @@ final class ContextPack {
         final int b = buttonFor(key);
         return b == UNCHANGED || (b != HIDDEN && shown(b));
     }
+    /** ... a control the player set to "Always visible" shows whatever the context says. */
+    boolean visible(String key, boolean pinned) { return pinned || visible(key); }
     /** Natively held (a latched item, the ZL latch): drawn pressed although no finger is on it. */
     boolean held(String key) {
         if (!enabled()) return false;

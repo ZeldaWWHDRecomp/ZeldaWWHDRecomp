@@ -1,4 +1,5 @@
 #include "mods/mods.h"
+#include "mods/cutscene_skip_host.h"
 #include "../latency_test.h"
 // padscore: Wii Remote / Pro Controller (WPAD, KPAD). Only a Pro Controller on channel 0 exists,
 // and only while the keyboard/host controllers are set to act as one (Input menu). Struct layouts
@@ -110,6 +111,7 @@ HLE(padscore, KPADReadEx) {
     mods::move_speed_input(extras.buttons);
     if (live && input::pro_controller()) mods::jump_input(live_virt);
     mods::fast_forward_input(extras.buttons);
+    if (input::pro_controller()) mods::cutscene_skip_pad(extras, repeat);
     if (!repeat) motion::right_stick(extras.rx, extras.ry);  // the Pro Controller's stick decides gyro use too (motion.h)
     uint32_t hold = pro_buttons(p.buttons);
     memset(mem::ptr(st), 0, 0xF0);

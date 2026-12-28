@@ -14,6 +14,7 @@
 
 #include "move_speed.h"  // MoveMode (the run/swim speed mod's public vocabulary)
 #include "fast_forward.h"
+#include "hud_layout_parts.h"
 #include "../menu_pointer.h"  // the pointer in the game's menus (issue #733)
 
 struct Cpu;
@@ -301,6 +302,11 @@ void hud_show_all();                  // the Show HUD shortcut (input_map::kShow
 void hud_fade_step(const playctx::PlayContext& c);  // each logic step, after the context was read
 float hud_fade_alpha_of(uint32_t pane);  // Pane::CalculateMtx: the alpha factor of a faded pane (1: none)
 int hud_pane_hide(uint32_t pane);
+// the player's own HUD layout (#937; rules in hud_layout_parts.h, options in hud_fade.cpp)
+hudparts::Place hud_part_place(int part);  // hudparts::Part
+void set_hud_part_place(int part, const hudparts::Place& p);
+bool hud_parts_used();              // a part was moved, resized or hidden in this session
+int hud_part_of(uint32_t pane);     // the part whose pane this is; -1: none, or no part was ever changed
 bool large_picto_on();  // the large Picto Box view: its finder's frame not drawn (hud_fade.cpp)
 void set_large_picto_on(bool on);  // Pane::Draw: 0 draw, 1 skip (a faded-out element), 2 skip in TV layouts (the hidden cluster)
 bool story_system();                      // letters, quests, the story notebook, mod charts (mods/required.h)

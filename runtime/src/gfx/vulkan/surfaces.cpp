@@ -3079,7 +3079,8 @@ void clear_depth_stencil(const uint32_t*,uint32_t db,float depth,uint32_t stenci
     if(framegen)reproj::depth_clearing(s);
     VkClearDepthStencilValue value{depth,stencil};
     end_encoder();
-    if(!R.renderPasses&&s->imageType==VK_IMAGE_TYPE_2D) {
+    // a depth format that can't be an attachment (create_surface) keeps the transfer clear
+    if(!R.renderPasses&&s->imageType==VK_IMAGE_TYPE_2D&&(s->usage&VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
         // Issue #836: cleared as an attachment, each layer in a pass of its own. After vkCmdClearDepthStencilImage on a
         // layer of the sun's shadow map, an RX 9070 XT (RDNA 4, Windows) hangs in the depth-only pass that draws into
         // it (device lost). The render-pass path (drivers without dynamic rendering) keeps the transfer clear: its
@@ -3101,7 +3102,7 @@ void clear_depth_stencil(const uint32_t*,uint32_t db,float depth,uint32_t stenci
             begin_pass(cmd,ri,[&] {
                 PassBegin pass;pass.formats.depth=s->fmt.pixel;pass.formats.stencil=s->fmt.stencil;pass.layouts[8]=s->layout;
                 return pass;
-            });
+            });++R.renderPassCount;
             end_pass(cmd);
         }
     } else {

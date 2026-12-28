@@ -21,7 +21,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 uint32_t new_session() {
-    static std::mt19937 rng{std::random_device{}()};
+    static std::random_device rng;  // (unpredictable: a packet with it shows that the phone got our Welcome)
     uint32_t s;
     do s = rng(); while (s == 0);
     return s;
@@ -129,6 +129,7 @@ void Server::end_session(const char* why) {
     log_msg("[remote pad] %s disconnected: %s", state_.device.c_str(), why);
     state_ = {};
     peer_len_ = 0;
+    confirmed_ = false;
     if (cb_.disconnected) cb_.disconnected(why);
 }
 
@@ -138,7 +139,7 @@ bool Server::send_rumble(uint8_t level) {
     std::vector<uint8_t> p;
     {
         std::lock_guard lk(mu_);
-        if (!running_ || !state_.connected) return false;
+        if (!running_ || !confirmed_) return false;
         memcpy(&to, peer_, peer_len_);
         to_len = peer_len_;
         p = encode_rumble(state_.session, ++rumble_seq_, level);
@@ -153,7 +154,7 @@ bool Server::send_audio(const int16_t* lr, uint16_t frames) {
     uint32_t session = 0, seq = 0;
     {
         std::lock_guard lk(mu_);
-        if (!running_ || !state_.connected || !state_.audio) return false;
+        if (!running_ || !confirmed_ || !state_.audio) return false;
         memcpy(&to, peer_, peer_len_);
         to_len = peer_len_;
         session = state_.session;
@@ -166,7 +167,7 @@ bool Server::send_audio(const int16_t* lr, uint16_t frames) {
 
 void Server::send_text_locked() {
     text_sent_ = Clock::now();
-    if (!state_.connected || (!text_.open && text_closes_ <= 0)) return;
+    if (!confirmed_ || (!text_.open && text_closes_ <= 0)) return;
     if (!text_.open) text_closes_--;
     const auto p = encode_text(state_.session, text_);
     std::lock_guard send(send_mu_);
@@ -194,7 +195,7 @@ bool Server::send_video(const uint8_t* data, size_t size, bool key, uint64_t tim
     uint32_t session = 0, frame = 0;
     {
         std::lock_guard lk(mu_);
-        if (!running_ || !state_.connected || !state_.video) return false;
+        if (!running_ || !confirmed_ || !state_.video) return false;
         memcpy(&to, peer_, peer_len_);
         to_len = peer_len_;
         session = state_.session;
@@ -242,7 +243,6 @@ void Server::run() {
                     reply_to_sender(req.busy ? encode_pairing({hello->nonce, kNoCode, 0})
                                              : encode_pairing({hello->nonce, kEnterCode, uint8_t(req.attempts)}));
                 } else if (hello && free) {
-                    bool fresh = false;
                     // a repeated Hello (its Welcome was lost) keeps the session; a new one starts afresh
                     if (!same_peer || hello->nonce != hello_nonce_) {
                         if (state_.connected) end_session(same_peer ? "it reconnected" : "another phone took the GamePad");
@@ -262,18 +262,16 @@ void Server::run() {
                                 state_.video ? ", showing the GamePad screen" : "");
                         if (state_.audio) log_msg("[remote pad] the GamePad speaker plays on the phone");
                         if (cb_.connected) cb_.connected(state_);
-                        fresh = true;
                     } else if (hello->video != state_.video || hello->audio != state_.audio) {
                         // the same session; the phone switched the picture or the sound on or off
                         state_.video = hello->video;
                         state_.audio = hello->audio;
                         log_msg("[remote pad] %s: GamePad screen %s, GamePad speaker %s", state_.device.c_str(),
                                 state_.video ? "on" : "off", state_.audio ? "on the phone" : "here");
-                        if (cb_.flags) cb_.flags(state_);
+                        if (confirmed_ && cb_.flags) cb_.flags(state_);
                     }
                     seen_ = keepalive_ = now;
                     reply(encode_welcome(state_.session, {hello->nonce, host_}));
-                    if (fresh && text_.open) send_text_locked();  // a prompt already showing
                 }
             } else if (h && h->type == kPair && pairing_) {
                 if (auto req = parse_pair(buf, (size_t)n)) {
@@ -296,7 +294,14 @@ void Server::run() {
                         break;
                     }
                 }
+            } else if (h && same_peer && !confirmed_ && (h->session != state_.session || now - guess_ < kGuessGap)) {
+                if (h->session != state_.session) guess_ = now;  // (kept across sessions: a new Hello buys no new try)
             } else if (h && same_peer && h->session == state_.session) {
+                if (!confirmed_ && h->type != kBye) {
+                    confirmed_ = true;
+                    if ((state_.video || state_.audio) && cb_.flags) cb_.flags(state_);
+                    if (text_.open) send_text_locked();  // a prompt already showing
+                }
                 if (h->type == kInput) {
                     if (auto in = parse_input(buf, (size_t)n); in && (state_.inputs == 0 || newer(in->seq, state_.input.seq))) {
                         state_.input = *in;

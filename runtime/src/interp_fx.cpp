@@ -46,6 +46,7 @@
 #include "interp_chain.h"
 #include "interp_pacing.h"
 #include "interp_fade.h"
+#include "interp_anm_blended.h"
 #include "interp_slots.h"
 #include "interp_trail.h"
 #include "runtime.h"
@@ -338,7 +339,7 @@ struct AnmRec {
     uint64_t pass = 0;
 };
 std::unordered_map<uint32_t, AnmRec> g_anm, g_anm_before;  // (before: blended record pass)
-std::vector<uint32_t> g_anm_blended;  // animators evaluated at a blended frame since the last logic pass
+interp::AnmBlended g_anm_blended;  // animators evaluated at a blended frame since the last logic step (interp_anm_blended.h)
 struct { uint32_t blended = 0, wrapped = 0, jumped = 0; } g_astats;
 
 // frame at t between a (drawn at step S) and b (step S+1); returns b when it is not a small step
@@ -1923,7 +1924,7 @@ extern "C" void hook_027DF40C(Cpu* c) {
     stf32(ts, mid);
     f_027DF40C_orig(c);
     stf32(ts, cur);  // the evaluator's cache (+0x28) keeps mid, so the next exact frame re-evaluates
-    if (g_anm_blended.size() < 4096) g_anm_blended.push_back(anm);
+    g_anm_blended.push(anm, interp::logic_steps());
 }
 #ifdef WWHD_DECOMP_FAST
 // cheapib stage 2's material animations (cheapib/cheapib_s2_material.cpp): the same blend and records on replayed passes
@@ -1942,7 +1943,7 @@ void fx_anm_record(uint32_t anm, uint32_t ts, float frame) {
     r.pass = interp::hold_pass_count();
 }
 void fx_anm_blended(uint32_t anm) {
-    if (g_anm_blended.size() < 4096) g_anm_blended.push_back(anm);
+    g_anm_blended.push(anm, interp::logic_steps());
 }
 }  // namespace interp
 #endif
@@ -1955,14 +1956,14 @@ namespace interp {
 void fx_anm_settle(Cpu* c) {
     static const bool off = getenv("WWHD_INTERP_ANM_SETTLE") && !atoi(getenv("WWHD_INTERP_ANM_SETTLE"));
     if (g_anm_blended.empty()) return;
-    std::vector<uint32_t> list;
-    list.swap(g_anm_blended);
-    if (off) return;
+    std::vector<uint32_t> list = g_anm_blended.take(interp::logic_steps());  // (none if a step ran since: #1112)
+    if (off || list.empty()) return;
     std::sort(list.begin(), list.end());
     list.erase(std::unique(list.begin(), list.end()), list.end());
     const Cpu saved = *c;
     int settled = 0;
     for (uint32_t anm : list) {
+        if (anm < 0x10000000 || anm >= 0x50000000) continue;
         const uint32_t ts = ld32(anm);
         if (ts < 0x10000000 || ts >= 0x50000000) continue;
         if (ld32(anm + 0x28) == ld32(ts)) continue;  // (evaluated at the exact frame since)

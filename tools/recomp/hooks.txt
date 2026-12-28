@@ -47,6 +47,7 @@
 02027754  # JAIZelBasic::setCameraPolygonPos (ground point under the camera)
 021C4BB4  # Sploosh Kaboom board draw: cell identity for pooled hit/miss model histories
 027F55FC  # J3DModel::viewCalc: model matrices blended on logic passes
+027F9994  # PipelineFrameQueue: wait for the update_ubo thread's jobs without holding their lock
 027F5018  # J3DModel UBO update (update_ubo thread): halfway matrices on logic passes
 020315CC  # audio frame callback (calls JAIZelBasic::gframeProcess): once per logic step while interpolating
 # Process loop and shared primitives (runtime/src/game_hooks.cpp). Many served the retired True 60 and now

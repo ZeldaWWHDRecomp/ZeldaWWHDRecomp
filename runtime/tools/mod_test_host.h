@@ -37,6 +37,8 @@ void set_letterbox_while_targeting(bool on) { target_letterbox = on ? 0 : 1; }
 static bool ff_on = false, ff_mute = true;
 static unsigned ff_rate = 2;
 static uint32_t ff_button = 0x40;
+bool skip_on = true;
+bool cutscene_skip() { return skip_on; } void set_cutscene_skip(bool on) { skip_on = on; }
 bool fast_forward() { return ff_on; } void set_fast_forward(bool on) { ff_on = on; }
 unsigned fast_forward_rate() { return ff_rate; }
 void set_fast_forward_rate(unsigned r) { if (r >= 2 && r <= 4) ff_rate = r; }

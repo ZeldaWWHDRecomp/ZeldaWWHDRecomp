@@ -250,7 +250,8 @@ def cache_environment(generation, game, renderer):
                 WWHD_SHADER_CACHE=str(live / 'shaders.bin'),
                 WWHD_VK_SHADER_CACHE=str(live / 'vulkan-shaders'),
                 WWHD_VK_PIPELINE_CACHE_DIR=str(live),
-                WWHD_RENDERER_RUNTIME=renderer, WWHD_NO_AUDIO='1', WWHD_HIDDEN_WINDOWS='1')
+                WWHD_RENDERER_RUNTIME=renderer, WWHD_NO_AUDIO='1', WWHD_HIDDEN_WINDOWS='1',
+                WWHD_KEEP_BUILD='1')  # this executable, never the selected code-mod build (#1101)
 
 
 PROGRESS_PREFIX = 'WWHD-PROGRESS '
@@ -319,7 +320,8 @@ def run_process(command, env, cancel, progress):
     with scratch as directory:
         path = Path(directory) / 'output.log'
         with path.open('wb') as output, path.open('rb') as reader:
-            child = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
+            from model_sweep import ProcessTree  # (its processes end with it: #1101)
+            child = ProcessTree(command, env=env, stdout=output, stderr=subprocess.STDOUT)
             pending = b''
             def forward(final=False):
                 nonlocal pending
@@ -347,6 +349,7 @@ def run_process(command, env, cancel, progress):
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait()
+                child.end_tree()
 
 
 def _accepts_keyword(function, name):

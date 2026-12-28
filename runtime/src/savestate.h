@@ -75,6 +75,7 @@ struct SlotInfo {
     bool used = false;
     bool compatible = true;
     bool portable = false;  // the slot's (newer) file is a portable state
+    std::string name;  // the player's name for the slot (slots 1..5, state_names.h; "" none)
     std::string when;  // local time of the save
     std::string controller; // empty for legacy states
     std::string area;  // stage name, if known
@@ -84,6 +85,9 @@ struct SlotInfo {
 };
 SlotInfo slot_info(int slot);           // 1..5 (101..103: crash recovery's automatic states, crashrec.h;
                                         //  110: last session, 111..113: auto saves, save_convenience.h)
+// The player's name for slot 1..5, kept on this computer (state_names.h); cleaned up first, "" removes it. False:
+// it could not be stored and the old name stays.
+bool set_slot_name(int slot, const std::string& name);
 void request_save(int slot);            // the kind full_states() selects (automatic states: always full)
 // request_save, and `done` once the slot file is written (ok) or the save gave up (message in `why`;
 // a portable state is refused while Link is not under the player's control); it runs on a background
@@ -104,7 +108,14 @@ SavePath save_path();                   // auto (Android streaming, desktop fast
 void set_save_path(SavePath path);      // stored beside the full-state option
 bool full_states_forced();              // the environment decides (WWHD_FULL_SAVE_STATES or test variables)
 std::string bug_report_text();          // paths of the newest portable state and of cking.sav, for a bug report
-std::string states_dir();               // where slots live (created on first use)
+std::string states_dir();               // where slots, full states, screenshots and settings live (created on first use)
+// Chosen save folder with portable state sync: synced slots live in `dir` (states/ in the chosen
+// folder); local-only kinds (full states, crash recovery, screenshots, configs, unsynced slots) stay
+// in states_dir(). mode: 0 off, 1 manual slots 1..5, 2 manual slots + Last session and Auto save 1..3.
+// Called once by main after startup, before any state-slot access.
+void set_cloud_states(const std::string& dir, int mode);
+std::string synced_states_dir();        // "" when portable state sync is off
+int state_sync_mode();                  // 0 off, 1 manual slots, 2 manual + autosaved states
 // Main selects immutable identity/paths before recovery or any state-slot access.
 void set_save_profile(const mods::save_profile::Selection&,const mods::save_profile::Paths&);
 std::string last_message();             // short status for the title bar ("" when stale)

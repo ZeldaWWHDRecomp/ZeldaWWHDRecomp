@@ -156,7 +156,7 @@ void start_locked(uint16_t port) {
     if (g_server) return;
     const std::string name = host_name();
     g_server = std::make_shared<Server>(Server::Callbacks{
-        [](const Server::Snapshot& s) { g_turns = -1; g_keyframe = true; g_video = s.video; g_audio = s.audio; g_rumble_reset = true; g_connected = true; },
+        [](const Server::Snapshot&) { g_turns = -1; g_keyframe = true; g_video = g_audio = false; g_rumble_reset = true; g_connected = true; },
         on_input,
         [](const std::string&) { motion::remote_reset(); g_turns = -1; g_video = false; g_audio = false; g_connected = false; },
         [] { g_keyframe = true; },

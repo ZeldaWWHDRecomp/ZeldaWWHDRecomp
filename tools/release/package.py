@@ -624,6 +624,12 @@ def copy_shader_template(source, destination):
     return False
 
 
+def copy_launcher_manifest(source, pkg):
+    """recomplauncher.json (docs/recomplauncher.md) at the release folder's top, so at the top of the zip and, through
+    appimage.py, at the AppImage's root. RecompLauncher and others read it from the release."""
+    copy(os.path.join(source, "recomplauncher.json"), os.path.join(pkg, "recomplauncher.json"))
+
+
 def copy_sdk_headers(pkg):
     """Shared by every platform: public declarations use wwhd/, never a game/ tree."""
     shutil.copytree(os.path.join(ROOT, "runtime", "include"), os.path.join(pkg, "sdk", "include"))
@@ -762,6 +768,7 @@ def main():
         add_setup_gui(pkg, a.platform, a.setup_gui, a.version)
 
     copy(os.path.join(ROOT, "README.md"), os.path.join(pkg, "README.md"))
+    copy_launcher_manifest(ROOT, pkg)
     copy(os.path.join(ROOT, "CHANGELOG.md"), os.path.join(pkg, "CHANGELOG.md"))
     lic = os.path.join(ROOT, "LICENSE")
     if os.path.isfile(lic):

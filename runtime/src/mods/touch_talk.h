@@ -17,7 +17,8 @@
 // - Number entry (the auction's bid): the finger moves like the stick, one push per 60 units (up / down: the
 //   digit, left / right: which digit); a tap takes the number (A).
 // - Shop: a tap on an item brings the cursor to it (stick pushes towards it, one at a time, re-aimed after
-//   each); a tap on the chosen item asks to buy it (A), and its price text goes on by itself to the question.
+//   each; with nothing chosen yet the pushes first get the shop to choose an item); a tap on the chosen item
+//   asks to buy it (A), and its price text goes on by itself to the question.
 //   Nothing else ever presses A in a shop: buying needs a tap on the question's "yes" line.
 // - Wind compass: a finger points the stick from the compass's centre; a tap takes the direction (A).
 // - A system question (the save question after a game over): a tap on one of its buttons moves the cursor there
@@ -337,7 +338,7 @@ private:
                     asks_ = kAskPresses;
                     target_ = -1;
                 } else {
-                    target_ = item, target_pushes_ = 0;
+                    target_ = item, target_pushes_ = 0, pick_ = 0;
                 }
                 return;
             }
@@ -388,7 +389,17 @@ private:
             return;
         }
         const bool from_item = s.selected >= 0 && s.selected < 8 && s.seen[s.selected];
-        const float sx = from_item ? s.x[s.selected] : 0, sy = from_item ? s.y[s.selected] : 0;
+        if (!from_item) {
+            // nothing chosen yet (Beedle's shop opens with mSelectedItemIdx -1): first get the shop to choose
+            // some item, then steer from it. The game's select_list_data_tbl (dShop_get_next_select) picks
+            // the first item for right and the last for left from "none", up and down nothing; a shop may
+            // still ignore a push, so the directions take turns, one per push (right, down, left, up).
+            static constexpr float kPick[4][2] = {{1, 0}, {0, -1}, {-1, 0}, {0, 1}};
+            stick(kPick[pick_ % 4][0], kPick[pick_ % 4][1]);
+            pick_++, target_pushes_++;
+            return;
+        }
+        const float sx = s.x[s.selected], sy = s.y[s.selected];
         const float dx = s.x[target_] - sx, dy = s.y[target_] - sy;
         if (std::fabs(dx) >= std::fabs(dy)) stick(dx > 0 ? 1.0f : -1.0f, 0);
         else stick(0, dy > 0 ? 1.0f : -1.0f);
@@ -404,7 +415,7 @@ private:
     bool pad_hold_ = false, pad_b_ = false;
     bool shop_talk_ = false, peeked_ = false;
     int asks_ = 0;
-    int target_ = -1, target_pushes_ = 0;
+    int target_ = -1, target_pushes_ = 0, pick_ = 0;
     uint32_t holds_ = 0;
 };
 

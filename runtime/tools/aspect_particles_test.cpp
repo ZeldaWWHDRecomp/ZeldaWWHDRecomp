@@ -2,6 +2,7 @@
 #include "savestate.h"
 #include "runtime.h"
 #include "gx2/gx2_cmd.h"
+#include "mods/hud_layout_parts.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -24,12 +25,23 @@ namespace mods { bool play_context_logs_panes() { return false; } }
 static uint32_t faded_pane = 0;
 static float hud_alpha = 1.f;
 namespace mods { float hud_fade_alpha_of(uint32_t p) { return p == faded_pane ? hud_alpha : 1.f; } int hud_pane_hide(uint32_t) { return 0; } }  // HUD fades (mods/hud_fade.cpp)
+// the player's own HUD layout (mods/hud_fade.cpp): `pane` is the rupee counter once a part was changed
+static bool parts_used = false, off_tv = false;
+static mods::hudparts::Place own_place;
+static uint32_t target_regs[0xB000];
+namespace gx2 { uint32_t* regs() { return target_regs; } }
 namespace button_glyphs { void calculate_pane(Cpu* c,PpcFunc fn) { fn(c); } void draw_pane(Cpu* c,PpcFunc fn) { fn(c); } }
 static constexpr uint32_t base=0x20000000, pane=base+0x100, out=base+0x200,
     root=base+0xa00, emitter=base+0x400, projection=base+0x900;
 static float drawn[16];
 static unsigned draws = 0, hud_draws = 0;
-static uint8_t drawn_alpha = 0;
+static uint8_t drawn_alpha = 0, calculated_alpha = 0;
+namespace mods {
+hudparts::Place hud_part_place(int) { return own_place; }
+bool hud_parts_used() { return parts_used; }
+int hud_part_of(uint32_t p) { return parts_used && p == pane ? hudparts::kRupees : -1; }
+bool one_screen_off_tv() { return off_tv; }
+}
 extern "C" void hook_028766CC(Cpu*);
 extern "C" void hook_02877100(Cpu*);
 extern "C" {
@@ -43,6 +55,7 @@ void f_028766CC_orig(Cpu* c) {
         if(!c->r[5] && !(ld8(pane+0x44)&0x10)) return;
         st8(pane+0x44,uint8_t(ld8(pane+0x44)&~0x10));
         stf32(pane+0x54,ldf32(pane+0x1c));stf32(pane+0x64,ldf32(pane+0x20));
+        stf32(pane+0x48,ldf32(pane+0x34));stf32(pane+0x5c,ldf32(pane+0x38));calculated_alpha=ld8(pane+0x45);
     }
 }
 void f_02877100_orig(Cpu*) { ++hud_draws; }
@@ -90,6 +103,52 @@ static void draw(unsigned group) {
     assert(alpha == ld8(emitter+0x247));
 }
 static bool close(float a,float b) { return std::abs(a-b)<0.00001f; }
+static bool about(float a,float b) { return std::abs(a-b)<0.01f; }
+// #937: the player's own place for a part, on top of the anchoring
+static void own_layout() {
+    std::strcpy((char*)mem::ptr(pane+0x80),"L_Rupy_00");
+    st8(pane+0x45,200);st8(emitter+0x247,200);faded_pane=0;
+    const auto target=[](uint32_t w,uint32_t h) { target_regs[0xA030]=w;target_regs[0xA038]=h; };
+    // calculates with the game's own place, and checks that the game's values are left as they were
+    const auto at=[](float x,float y) {
+        pane_at(x,y);
+        assert(ldf32(pane+0x1c)==x&&ldf32(pane+0x20)==y&&ldf32(pane+0x34)==1&&ldf32(pane+0x38)==1&&ld8(pane+0x45)==200);
+    };
+    target(1280,720);
+    mode(aspect::kOriginal);frames(4);at(525,-319);capture();draw(7);
+    assert(ldf32(pane+0x54)==525&&ldf32(pane+0x64)==-319&&drawn[3]==0);
+    // moved: the matrix has it, and the sparkle bound before follows
+    parts_used=true;own_place={-500,-250,100,false};at(525,-319);
+    assert(about(ldf32(pane+0x54),525-640)&&about(ldf32(pane+0x64),-319+180)&&hud_pane_drawn());
+    draw(7);assert(close(drawn[3],-1)&&close(drawn[7],.5f));
+    // the same at 21:9: anchored to the right edge, then half of the wider HUD to the left
+    const float kx=(64.f/27)/(16.f/9);
+    mode(aspect::k21x9);at(525,-319);
+    assert(about(ldf32(pane+0x54),525+640*(kx-1)-640*kx)&&hud_pane_drawn());
+    // resized: from its corner, and the sparkle with it, its emitter on the pane
+    mode(aspect::kOriginal);own_place={0,0,200,false};at(525,-319);
+    assert(ldf32(pane+0x48)==2&&about(ldf32(pane+0x54)+2*128,525+128)&&about(ldf32(pane+0x64)-2*27,-319-27));
+    draw(7);assert(close(drawn[0],2.f/640)&&close(drawn[5],-2.f/360));
+    assert(std::abs(drawn[0]*float(ldf32(emitter+0x22c))+drawn[3]-float(ldf32(pane+0x54))/640)<.0001f);
+    // the game slides it off the screen: a moved part fades instead of showing where it waits
+    own_place={0,-500,100,false};
+    at(525,-362);assert(calculated_alpha==100&&hud_pane_drawn());
+    at(525,-466);assert(!hud_pane_drawn());
+    unsigned before=draws;draw(7);assert(draws==before);
+    // always hidden, with its sparkles
+    own_place={0,0,100,true};at(525,-319);
+    assert(!hud_pane_drawn());before=draws;draw(7);assert(draws==before);
+    // a layout on the GamePad keeps the game's own look, except in Off-TV Play; at 16:9 the target's size tells
+    frames(8);target(854,480);aspect::layout_root_target(root,true);
+    at(525,-319);assert(hud_pane_drawn()&&calculated_alpha==200);
+    off_tv=true;at(525,-319);assert(!hud_pane_drawn());off_tv=false;
+    target(1280,720);aspect::layout_root_target(root,false);at(525,-319);assert(!hud_pane_drawn());
+    // reset: the game's own look again, without the game marking the pane
+    own_place={};at(525,-319);draw(7);
+    assert(ldf32(pane+0x54)==525&&ldf32(pane+0x64)==-319&&ldf32(pane+0x48)==1&&hud_pane_drawn());
+    assert(drawn[3]==0&&drawn[0]==float(ldf32(projection))&&drawn_alpha==200);
+    parts_used=false;
+}
 int main() {
     void* address=mem::ptr(base);
 #ifdef _WIN32
@@ -184,6 +243,8 @@ int main() {
     hud_alpha=.25f;
     for(unsigned group:{7u,8u,9u,10u}) {draw(group);assert(drawn_alpha==50);}
     hud_alpha=1.f;
+    own_layout();
+    std::strcpy((char*)mem::ptr(pane+0x80),"L_Arrow_00");pane_at(390,280);capture();faded_pane=root;
     // A recycled pane address with another name must not move an old emitter.
     hud_alpha=0.f; before=draws;
     std::strcpy((char*)mem::ptr(pane+0x80),"reused");pane_at(-500,-300);draw(7);

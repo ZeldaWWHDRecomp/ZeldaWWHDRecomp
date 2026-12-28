@@ -69,6 +69,8 @@
 //   follows: in first person through the sign of its degrees (filter_pad), in the follow camera through the
 //   sign of its pitch rate (site_0251053C). The game's own aiming inversion (its options) is for the
 //   stick and, as with the gyro, does not apply to the mouse: the mouse looks the same way in every view.
+//   With both on the stick is inverted once in first person, by the game (issue #1029; aim_stick_y). The boat cannon is
+//   the exception for the mouse: it aims through the left stick, where the game's option applies, so the same rule holds.
 //   Manual styles can have descending latitude limits: limited_range_addition then reverses its
 //   delta. @02510DEC cancels that reversal for both inputs at the latitude call only, without
 //   changing the style's limits or its centre-height, radius and field-of-view input.
@@ -137,6 +139,12 @@ bool invert_camera_x_available() {
     }
 #endif
     return true;
+}
+// The game's own aiming inversion (Options > First-Person Camera > Reverse Up/Down): the byte at +2 of SaveMgr's options
+// (027200D0), read where the game reads it. 0 is off, anything else on, as the game tests it.
+static bool game_inverts_aim() {
+    constexpr uint32_t kAimInverted = 0x12C0 + 0x30 + 2;  // from the save area (SaveMgr at +0x12C0)
+    return ld8(ld32(GD(0x101F84DC)) + kAimInverted) != 0;
 }
 // the saved setting, where this build can apply it (the mouse, swipe and stick paths all follow this)
 bool invert_camera_x_on() {
@@ -429,8 +437,9 @@ void filter_pad(input::PadState& s) {
             const float scale = mouse_sensitivity() / camera_swipe::kNominalSensitivity;
             g_cannon_x = camera_mouse::fallback_stick(g_dx * scale) *
                 camera_invert::mouse_yaw_sign(invert_camera_x_on());
-            g_cannon_y = camera_mouse::fallback_stick(-g_dy * scale) *
-                camera_invert::mouse_pitch_sign(input_map::invert_camera_y());
+            // the game applies its own aiming inversion to this stick (daShip_c::procCannon): inverted once, as in first person
+            g_cannon_y = camera_invert::aim_stick_y(camera_mouse::fallback_stick(-g_dy * scale),
+                                                    input_map::invert_camera_y(), game_inverts_aim());
             g_dx = g_dy = 0;
             if (trace_on() && (g_cannon_x != 0 || g_cannon_y != 0))
                 trace("cannon mouse lx=%.3f ly=%.3f", g_cannon_x, g_cannon_y);
@@ -775,18 +784,20 @@ extern "C" void site_02510DEC(Cpu* c) {
 }
 
 // ---- Invert camera up/down: right after the camera's CPad_GET_SUBSTICK_POS_Y calls (f1 = stick y)
-static void camera_stick_y(Cpu* c, const char* site) {
+static void camera_stick_y(Cpu* c, const char* site, bool game_inverts = false) {
     if (!input_map::invert_camera_y()) return;
-    const float y = (float)c->f[1].ps0;
-    c->f[1].ps0 = camera_invert::stick_y(y, true, camera_invert::Use::kCamera);
-    c->f[1].ps1 = c->f[1].ps0;  // lfs result: both halves
+    const float y = (float)c->f[1].ps0, seen = camera_invert::aim_stick_y(y, true, game_inverts);
+    c->f[1].ps0 = c->f[1].ps1 = seen;  // lfs result: both halves
     static uint64_t n = 0;
-    if (y != 0.0f && trace_on() && (n++ % 30) == 0) trace("invert camera: %s stick y %.2f -> %.2f", site, y, -y);
+    if (y != 0.0f && trace_on() && (n++ % 30) == 0) trace("invert camera: %s stick y %.2f -> %.2f", site, y, seen);
 }
+// dCamera_c::CalcSubjectAngle's Y (issue #1029). The game's aiming option is read from the save area (game_inverts_aim),
+// not told from the site: the decomp build has one point for both branches.
+static void subject_stick_y(Cpu* c, const char* site) { camera_stick_y(c, site, game_inverts_aim()); }
 extern "C" void site_024F9DA4(Cpu* c) { camera_stick_y(c, "024F9DA4"); }  // dCamera_c::updatePad
 extern "C" void site_0250074C(Cpu* c) { camera_stick_y(c, "0250074C"); }  // dCamera_c::initPad
-extern "C" void site_02506C68(Cpu* c) { camera_stick_y(c, "02506C68"); }  // dCamera_c::CalcSubjectAngle (first person, aiming)
-extern "C" void site_02506C80(Cpu* c) { camera_stick_y(c, "02506C80"); }  // the same, with the game's inverted-aiming option
+extern "C" void site_02506C68(Cpu* c) { subject_stick_y(c, "02506C68"); }  // dCamera_c::CalcSubjectAngle (first person, aiming)
+extern "C" void site_02506C80(Cpu* c) { subject_stick_y(c, "02506C80"); }  // the same, with the game's inverted-aiming option
 extern "C" void site_02171B1C(Cpu* c) { camera_stick_y(c, "02171B1C"); }  // new_himo2_move: rope-swing event camera
 
 // ---- Invert camera left/right (issue #604): right after the camera's CPad_GET_SUBSTICK_POS_X calls (f1 = stick x)

@@ -2530,7 +2530,7 @@ static bool loaders_idle(std::string& busy) {
     }
     if (matched != report.last) {  // (the loader threads found, logged when the count changes)
         report.last = matched;
-        LOG("[test] WWHD_TEST_SYNC_LOADS: %d loader thread(s) of %zu names found", matched, sync_loads_names().size());
+        LOG("[loads] %d loader thread(s) of %zu names found", matched, sync_loads_names().size());
     }
     return busy.empty();
 }
@@ -2628,6 +2628,12 @@ bool audio_idle_wait(int max_us) {
         std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
     return true;
+}
+void loads_wait(int max_ms) {
+    std::string busy;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(max_ms);
+    while (!loaders_idle(busy) && std::chrono::steady_clock::now() < end)
+        park_sleep_until(std::chrono::steady_clock::now() + std::chrono::microseconds(200));
 }
 static void sync_loads_wait_inner(uint64_t step);
 void sync_loads_wait(uint64_t step) {
