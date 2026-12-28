@@ -6242,6 +6242,9 @@ static bool gamepad_touch(const SDL_Event& event) {
   switch (event.type) {
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
     if (event.button.button != SDL_BUTTON_LEFT) return false;
+    // the world editor's windows have the pointer: the click is theirs, not the GamePad picture's (which in
+    // One screen's Off-TV Play fills the whole TV window, so no left click ever reached the editor, #1145)
+    if (event.button.windowID == tvId && overlay::layer_takes_pointer()) return false;
     if (event.button.windowID == tvId && !overlay::captures() && gfx::view_button_enabled()) {
       float nx, ny;
       tv_window_point(event.button.x, event.button.y, nx, ny);

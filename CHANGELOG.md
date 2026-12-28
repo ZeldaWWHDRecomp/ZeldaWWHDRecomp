@@ -156,6 +156,8 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Windows and Linux: the level editor's buttons work with One screen mode on** (#1145). Left clicks went to the GamePad
+  picture instead of the editor, so **Add**, **New mod...** and the other buttons did nothing.
 - **Vulkan: no more "device lost" at sea on an RX 9070 XT** (#836). The game could freeze for a few seconds and close, most
   often on the Great Sea and at any frame rate. The renderer cleared the sun's shadow map with a transfer command, and
   that card hangs in the pass that draws into it afterwards. Depth buffers are now cleared as a rendering pass begins;
