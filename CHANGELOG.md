@@ -156,6 +156,10 @@ what is on `devel` and not released yet (also in the
   (#1028).
 
 ### Fixed
+- **Vulkan: no more "device lost" at sea on an RX 9070 XT** (#836). The game could freeze for a few seconds and close, most
+  often on the Great Sea and at any frame rate. The renderer cleared the sun's shadow map with a transfer command, and
+  that card hangs in the pass that draws into it afterwards. Depth buffers are now cleared as a rendering pass begins;
+  the picture does not change. Drivers without dynamic rendering keep the old clear (thanks @FoxVisionPro).
 - **Decomp version: the King of Red Lions no longer flickers on the title screen with "Faster rendering"** (#1128).
   At 60 fps and more, the in-between frames placed models that have their own view with the game camera's, so the
   boat was missing from every one of them.
