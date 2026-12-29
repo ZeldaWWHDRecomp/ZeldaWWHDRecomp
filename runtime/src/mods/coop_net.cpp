@@ -32,12 +32,17 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 #include "coop_access.h"
 #include "coop_voice_codec.h"
@@ -118,6 +123,7 @@ std::string g_hello_mods(1, '\0');  // (no mods: a count of 0)
 HelloCheck g_hello_check = nullptr;
 std::string g_refused_mods;
 constexpr uint32_t kTick = 33, kKeepAlive = 1000;  // (a tick each game step: 30 Hz)
+constexpr uint32_t kJoinTimeout = 30000;
 constexpr size_t kMtu = 1200;
 
 #pragma pack(push, 1)
@@ -162,6 +168,52 @@ std::string head(Link& l, uint8_t kind, uint8_t origin, uint32_t ot) {
     const uint32_t now = now_ms();
     Head h{kMagic, (uint16_t)kProto, kind, origin, l.got, now, l.their_t, (uint16_t)std::min<uint32_t>(now - l.their_t_at, 65535), ot};
     return std::string((const char*)&h, sizeof h);
+}
+
+// The game thread drives the transport (poll), and it can stop for seconds at a time: a save or a stage loading, shaders
+// compiling. A second thread then keeps this game's links alive with empty control packets, so that the others don't
+// take it for gone. It only sends, from a copy of the links made at each poll, and gives up after kPulseFor: a game
+// that has hung for good is dropped like one that closed.
+constexpr uint32_t kPulseAfter = 500, kPulseEvery = 250, kPulseFor = 180000;
+struct Pulse {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::thread thread;
+    std::vector<std::pair<sockaddr_in, Head>> links;  // (mu)
+    uint32_t polled = 0;                              // (mu) the game thread's last poll
+    bool quit = false;                                // (mu)
+    void run() {
+        std::unique_lock<std::mutex> lock(mu);
+        while (!quit) {
+            cv.wait_for(lock, std::chrono::milliseconds(kPulseEvery));
+            const uint32_t now = now_ms();
+            if (quit || now - polled < kPulseAfter || now - polled > kPulseFor) continue;
+            for (auto& [to, h] : links) {
+                h.t = now;
+                sendto(g_sock, (const char*)&h, sizeof h, 0, (const sockaddr*)&to, sizeof to);
+            }
+        }
+    }
+    void halt() {  // before the socket closes
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            quit = true, links.clear();
+        }
+        cv.notify_all();
+        if (thread.joinable()) thread.join();
+        quit = false, polled = 0;
+    }
+    ~Pulse() { halt(); }
+} g_pulse;
+
+// (game thread) the links as they are now, for the pulse; `polled` the time of this poll
+void pulse_update(uint32_t polled) {
+    std::lock_guard<std::mutex> lock(g_pulse.mu);
+    g_pulse.polled = polled;
+    g_pulse.links.clear();
+    for (const Link& l : g_link)
+        if (l.on) g_pulse.links.push_back({l.addr, Head{kMagic, (uint16_t)kProto, kControl, (uint8_t)g_me, l.got, 0, 0, 0, 0}});
+    if (!g_pulse.links.empty() && !g_pulse.thread.joinable()) g_pulse.thread = std::thread([] { g_pulse.run(); });
 }
 
 void control(Link& l) {
@@ -430,6 +482,7 @@ void stop(const char* why) {
 #if WWHD_ONLINE
     if (srv::active()) srv::stop(why);
 #endif
+    g_pulse.halt();
     if (g_sock != kNoSocket) {
         for (Link& l : g_link)
             if (l.on) for (int k = 0; k < 3; k++) raw(l.addr, head(l, kControl, (uint8_t)g_me, 0) + std::string("\0\0\0\0", 4) + (char)kBye);
@@ -504,6 +557,11 @@ void poll(Handler& h) {
     VIA_SERVER(poll(h));
     if (g_sock == kNoSocket) return;
     const uint32_t now = now_ms();
+    // this game stood still itself: the others get the whole timeout again to be heard (their packets may not all be
+    // waiting)
+    if (const uint32_t was = g_pulse.polled; was && now - was > 1000)
+        for (Link& l : g_link) if (l.on && (int32_t)(now - l.heard) > 0) l.heard = now;
+    pulse_update(now);
     uint8_t buf[8192];
     sockaddr_in from{};
     socklen_t fl = sizeof from;
@@ -547,8 +605,10 @@ void poll(Handler& h) {
     }
     // gone: 5 s of nothing (test aid: WWHD_COOP_TIMEOUT, in ms), or (guest) the host said so
     static const uint32_t kTimeout = getenv("WWHD_COOP_TIMEOUT") ? (uint32_t)strtoul(getenv("WWHD_COOP_TIMEOUT"), nullptr, 10) : 5000;
+    // (a guest not yet let in waits longer: the host may be loading, and cannot answer until it has)
+    const uint32_t limit = g_role == Role::kGuest && !g_me ? std::max(kTimeout, kJoinTimeout) : kTimeout;
     for (int i = 0; i < kMaxDirect; i++)
-        if (g_link[i].on && (int32_t)(now - g_link[i].heard) > (int32_t)kTimeout) {
+        if (g_link[i].on && (int32_t)(now - g_link[i].heard) > (int32_t)limit) {
             if (g_role == Role::kGuest) g_left_why = g_me ? "Connection lost" : "No answer from the host";
             else drop(i, "Connection lost", h);
         }
@@ -568,6 +628,7 @@ void poll(Handler& h) {
         if (!l.out.empty() || l.sent_got != l.got || now - l.last_ctrl >= kKeepAlive) control(l);
     }
     g_states.clear();
+    pulse_update(now);
     int players = 0, worst = -1;
     for (int i = 0; i < kMaxDirect; i++) players += g_player[i].on, worst = std::max(worst, g_link[i].on ? g_link[i].ping : -1);
     if (g_role == Role::kHost || g_me)

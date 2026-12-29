@@ -3,6 +3,8 @@
 //   - a guest of another game data is refused with a reason;
 //   - the join code: a wrong or missing one is refused, the host's is let in (typed in lower case too), and after five
 //     wrong ones an address is not heard;
+//   - a game that stands still (a long load: no poll for 8 s), host or guest, keeps its players; a guest joining a
+//     host that is loading gets in once it has;
 //   - host migration: a host and two guests; the host goes; one guest hosts, the other joins it;
 //   - malformed packets: random and cut datagrams at the host do not crash it or make a player of them.
 #include "mods/coop_net.h"
@@ -132,6 +134,54 @@ void join_code(int port) {
     check(wait_ok(host) == 0, "join code: the host let in one guest only");
 }
 
+// host and guest connected; then `who` stops polling for 8 s (the timeout is 5 s), and both play on
+void long_load(int port, bool host_stalls) {
+    auto side = [&](bool is_host) {
+        return child([=] {
+            if (!is_host) usleep(200000);
+            Counter c;
+            std::string why;
+            if (!net::start(is_host ? net::Role::kHost : net::Role::kGuest, "127.0.0.1", port, is_host ? "Host" : "Guest", !is_host, why))
+                return 1;
+            run(c, 4000, [] { return connected() == 2; });
+            if (connected() != 2) return 2;
+            run(c, 700, [] { return false; });
+            if (is_host == host_stalls) usleep(8000000);
+            run(c, is_host == host_stalls ? 2000 : 10000, [] { return false; });
+            const bool ok = connected() == 2 && !c.leaves && net::role() == (is_host ? net::Role::kHost : net::Role::kGuest);
+            if (!is_host) return net::stop(nullptr), ok ? 0 : 3;
+            if (!ok) return 3;
+            run(c, 1500, [] { return false; });
+            return 0;
+        });
+    };
+    const pid_t h = side(true), g = side(false);
+    const int rg = wait_ok(g), rh = wait_ok(h);
+    printf("  (host %d, guest %d)\n", rh, rg);
+    check(rh == 0 && rg == 0, host_stalls ? "long load: the host stands still for 8 s and keeps its guest"
+                                          : "long load: the guest stands still for 8 s and stays in");
+}
+
+void join_loading_host(int port) {
+    const pid_t host = child([&] {
+        Counter c;
+        std::string why;
+        if (!net::start(net::Role::kHost, "", port, "Host", 0, why)) return 1;
+        usleep(8000000);
+        run(c, 3000, [] { return false; });
+        return c.joins == 1 ? 0 : 2;
+    });
+    usleep(200000);
+    const pid_t guest = child([&] {
+        Counter c;
+        std::string why;
+        if (!net::start(net::Role::kGuest, "127.0.0.1", port, "Guest", 1, why)) return 1;
+        run(c, 10000, [] { return connected() == 2; });
+        return connected() == 2 ? 0 : 3;
+    });
+    check(wait_ok(guest) == 0 && wait_ok(host) == 0, "long load: a guest joining a host that loads for 8 s gets in");
+}
+
 void migration(int port) {
     const pid_t host = child([&] {
         net::set_access("MNP456", false);
@@ -201,6 +251,9 @@ int main() {
     migration(base + 1);
     malformed(base + 2);
     join_code(base + 3);
+    long_load(base + 4, true);
+    long_load(base + 5, false);
+    join_loading_host(base + 6);
     printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

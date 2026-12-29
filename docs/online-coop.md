@@ -194,6 +194,8 @@ code stays the same); with only two players, the one left keeps playing in their
   pushes them, as it pushes things in its way, without damage.
 - A game checks what the others send it (values in the game's ranges, message sizes and rates) and drops what
   does not fit. Play with people you trust all the same.
+- A player whose game stands still for a while (a long load, shaders compiling) stays in the session, for up to 3
+  minutes; a game that closes or loses the network is gone after 5 seconds.
 - UDP is needed.
 - Only tested with copies on one Mac so far.
 
