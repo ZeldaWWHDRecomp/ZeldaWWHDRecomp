@@ -10,7 +10,6 @@ namespace tb = mods::tingle_bottle;
 int main() {
     // the bottle on any of the buttons, no event running: refused (Miiverse never answers in the port)
     for (uint32_t button = 0; button < tb::kButtons; ++button) assert(tb::refuse(button, tb::kItem, false));
-    assert(!tb::miiverse_available());
     // an event already running: the game's own check does nothing, left to it
     assert(!tb::refuse(0, tb::kItem, true));
     // other items, and a button number out of range: the game as it is

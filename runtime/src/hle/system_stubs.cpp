@@ -38,7 +38,9 @@ HLE(nn_act, GetParentalControlSlotNoEx__Q2_2nn3actFPUcUc) { st8(arg(c, 0), 1); r
 // ---- nn_ac (network connection)
 HLE(nn_ac, Initialize__Q2_2nn2acFv) { ret(c, kResultOk); }
 HLE(nn_ac, Finalize__Q2_2nn2acFv) { ret(c, kResultOk); }
+#ifdef __ANDROID__  // (Tingle Bottle servers, hle/nn_olv.cpp, are not in the Android build)
 HLE(nn_ac, Connect__Q2_2nn2acFv) { ret(c, kResultFail); }
+#endif
 HLE(nn_ac, Close__Q2_2nn2acFv) { ret(c, kResultOk); }
 HLE(nn_ac, GetLastErrorCode__Q2_2nn2acFPUi) { st32(arg(c, 0), 1100); ret(c, kResultOk); }
 
@@ -58,10 +60,12 @@ HLE(nn_boss, IsRegistered__Q3_2nn4boss4TaskCFv) { ret(c, 0); }
 HLE(nn_boss, Register__Q3_2nn4boss4TaskFRQ3_2nn4boss11TaskSetting) { ret(c, kResultFail); }
 HLE(nn_boss, StartScheduling__Q3_2nn4boss4TaskFb) { ret(c, kResultFail); }
 
-// ---- nn_olv (Miiverse)
+// ---- nn_olv (Miiverse): hle/nn_olv.cpp
+#ifdef __ANDROID__
 HLE(nn_olv, Initialize__Q2_2nn3olvFPCQ3_2nn3olv15InitializeParam) { ret(c, kResultFail); }
 HLE(nn_olv, IsInitialized__Q2_2nn3olvFv) { ret(c, 0); }
 HLE(nn_olv, Finalize__Q2_2nn3olvFv) { ret(c, kResultOk); }
+#endif
 
 // OliveOperationMgrThread (Miiverse requests: Tingle Bottles, posts, Yeahs) runs a state machine that
 // re-posts itself to its own message queue until Miiverse answers, which it never does here: about
@@ -84,9 +88,13 @@ HLE(nlibcurl, curl_global_cleanup) {}
 // ---- proc_ui (foreground/background lifecycle)
 HLE(proc_ui, ProcUIInit) {}
 HLE(proc_ui, ProcUIShutdown) {}
+#ifdef __ANDROID__
 HLE(proc_ui, ProcUIRegisterCallback) {}
+#endif
 HLE(proc_ui, ProcUIDrawDoneRelease) {}
+#ifdef __ANDROID__
 HLE(proc_ui, ProcUIProcessMessages) { ret(c, 0); }  // PROCUI_STATUS_IN_FOREGROUND
+#endif
 
 // ---- vpad (GamePad): keyboard / host controllers
 HLE(vpad, VPADRead) {

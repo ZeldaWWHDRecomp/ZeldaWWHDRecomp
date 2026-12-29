@@ -5,6 +5,9 @@
 #include <chrono>
 
 #include "guest_addr.h"
+#ifndef __ANDROID__
+#include "mods/bottles.h"
+#endif
 #include "mods/packages.h"
 #include "mods/play_context.h"
 #include "runtime.h"
@@ -14,6 +17,13 @@ extern "C" __attribute__((weak)) void f_023EF7CC_orig(Cpu*) { fatal("tingle_bott
 extern "C" __attribute__((weak)) void f_0203C118_orig(Cpu*) { fatal("tingle_bottle: OpMgr post 0203C118 is not hooked in this build"); }
 
 namespace {
+bool miiverse_available() {
+#ifdef __ANDROID__
+    return false;
+#else
+    return mods::bottles::active();
+#endif
+}
 const uint32_t kGameInfo = GD(0x1046F0B0);       // g_dComIfG_gameInfo
 const uint32_t kSelectItem = kGameInfo + GI(0x5BBB);  // play.mSelectItem[5]: the item on each button
 const uint32_t kEventRunning = kGameInfo + GI(0x5292);  // the event manager's "an event runs" byte
@@ -45,7 +55,8 @@ void say_why(Cpu* c, bool sound, bool album) {
 extern "C" void hook_023EF7CC(Cpu* c) {
     using namespace mods::tingle_bottle;
     const uint32_t button = c->r[4] & 0xFF;
-    if (!refuse(button, button < kButtons ? ld8(kSelectItem + button) : 0, ld8(kEventRunning) != 0))
+    if (!refuse(button, button < kButtons ? ld8(kSelectItem + button) : 0, ld8(kEventRunning) != 0,
+                miiverse_available()))
         return f_023EF7CC_orig(c);
     say_why(c, true, false);
     c->r[3] = 1;
@@ -55,7 +66,7 @@ extern "C" void hook_023EF7CC(Cpu* c) {
 // pictographs (the menu's send, 026C6A78) comes here without the item use above. The game goes on as before (the
 // post is made and never gets an answer); the notice says why nothing is sent.
 extern "C" void hook_0203C118(Cpu* c) {
-    if (!mods::tingle_bottle::miiverse_available()) {
+    if (!miiverse_available()) {
         static const bool wanted = (mods::play_context_want(true), true);  // the notice goes when the album closes
         (void)wanted;
         say_why(c, false, true);

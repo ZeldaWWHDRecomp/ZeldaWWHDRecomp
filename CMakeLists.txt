@@ -177,6 +177,12 @@ elseif(EXISTS "${GEN_DIR}/online_hooks.txt")
                       "or recompile without --online-hooks")
 endif()
 
+# Tingle Bottles through a server a player chooses (docs/tingle-bottles.md): in the desktop builds, off until the
+# player joins one; wwhd-bottle-server and its test are built with it
+if(NOT ANDROID)
+  add_subdirectory(server/bottles)
+endif()
+
 add_library(gamecode STATIC ${GEN_SOURCES} ${GEN_DIR}/table.c ${GEN_DIR}/imports.c)
 target_include_directories(gamecode PUBLIC runtime/include ${GEN_DIR})
 # exact FP semantics: no contraction into FMA, no fast-math; PowerPC integer arithmetic wraps
@@ -317,6 +323,9 @@ endif()
 # strong HLE definitions replace the generated weak import stubs.
 file(GLOB RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/*.c runtime/src/hle/*.cpp runtime/src/mods/*.cpp runtime/src/motion/*.cpp
                                             runtime/src/overlay/*.cpp runtime/src/editor/*.cpp runtime/src/remote_pad/*.cpp)
+if(ANDROID)  # Tingle Bottle servers are desktop only
+  list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/(mods/bottles[a-z_]*|hle/nn_olv)\\.cpp$")
+endif()
 if(NOT WWHD_ONLINE)  # online co-op (runtime/src/mods/coop_*.cpp)
   list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/mods/coop_[a-z_]*\\.cpp$")
 endif()
@@ -429,6 +438,9 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   target_link_libraries(wwhd PRIVATE ${CMAKE_DL_LIBS})
 endif()
 target_link_libraries(wwhd PRIVATE gamecode cemu_latte wwhd_gcmodel imgui ZLIB::ZLIB Threads::Threads)
+if(NOT ANDROID)
+  target_link_libraries(wwhd PRIVATE wwhd_bottles_core)
+endif()
 if(WWHD_ONLINE)  # online co-op through a server (runtime/src/mods/coop_net_server.cpp)
   target_link_libraries(wwhd PRIVATE wwhd_online_proto)
 endif()
