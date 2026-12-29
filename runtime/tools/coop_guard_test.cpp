@@ -16,6 +16,7 @@
 #include "mods/coop_guard.h"
 #include "mods/coop_join_check.h"
 #include "mods/coop_layout.h"
+#include "mods/coop_voice_codec.h"
 
 using namespace mods::coop;
 
@@ -131,6 +132,18 @@ int main() {
     CHECK(g.locked(1, 1000) && !g.locked(2, 1000) && !g.locked(1, 1000 + access::Guesses::kLockMs));
     for (uint32_t a = 2; a < 40; a++) g.wrong(a, 2000);
     CHECK(g.locked(999, 2000) && !g.locked(999, 1000 + access::Guesses::kLockMs));
+
+    // voice frames
+    CHECK(voice::packet_ok(voice::kFrameBytes) && voice::packet_ok(6 * voice::kFrameBytes));
+    CHECK(!voice::packet_ok(0) && !voice::packet_ok(voice::kFrameBytes + 1) && !voice::packet_ok(7 * voice::kFrameBytes));
+    std::vector<int16_t> wave(voice::kFrame), back(voice::kFrame);
+    for (int i = 0; i < voice::kFrame; i++) wave[i] = (int16_t)(8000 * std::sin(2 * M_PI * 440 * i / 16000.0));
+    const std::string frame = voice::codec::encode(wave.data());
+    CHECK(frame.size() == voice::kFrameBytes);
+    voice::codec::decode((const uint8_t*)frame.data(), back.data());
+    double err = 0, sig = 0;
+    for (int i = 0; i < voice::kFrame; i++) err += std::pow(back[i] - wave[i], 2), sig += std::pow(wave[i], 2);
+    CHECK(err < sig / 100);  // (the tone comes back 20 dB above its error)
 
     // rates
     guard::Bucket b;

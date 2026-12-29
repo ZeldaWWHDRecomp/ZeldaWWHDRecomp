@@ -27,6 +27,7 @@ struct Settings {
     bool internet = false;             // direct play as host: players from internet addresses let in (coop_access.h)
     int character = 0;                 // who this game plays as (coop_pose.h's own_character)
     bool voice = false;                // proximity voice chat (coop_voice.h); off until chosen, as it asks for the microphone
+    bool ptt = false;                  // voice only while the talk key is held
     bool on = false;                   // online switched on by the player (mod.coop.enabled; WWHD_COOP in tests)
     bool server = false;               // through a server (online, the party there) instead of directly to a host
     std::string server_addr = "127.0.0.1";
@@ -43,7 +44,7 @@ struct Settings {
     bool notice_ok = false;            // the privacy notice accepted (its version, online.notice_accepted)
 };
 // the privacy notice's version: a changed notice is shown and accepted again
-constexpr const char* kNoticeVersion = "3";  // (3: what a server keeps)
+constexpr const char* kNoticeVersion = "4";  // (3: what a server keeps; 4: voice chat)
 constexpr const char* kNotice =
     "Online co-op connects your game to other players' games, directly or through a server. Played directly, the "
     "other players see your IP address (and you theirs); through a server, its operator sees it. An IP address can "
@@ -58,7 +59,8 @@ constexpr const char* kDirectNotice =
     "Online co-op connects your game directly to your friends' games. The other players see your IP address (and you "
     "theirs), which can reveal your approximate location. The traffic is not encrypted: over the internet, use a VPN. "
     "Only play with people you trust. Nothing is sent until you switch online co-op on, and it stops when you switch "
-    "it off.";
+    "it off. Voice chat is off until you switch it on: then what you say is sent to the other players who have it on, "
+    "without being recorded.";
 Settings settings();
 void set_settings(const Settings& s);
 void save_settings(const Settings& s);  // the same, and kept (the Settings window, the pause menu's page: main thread)  // the menu (any thread); a running session restarts with them

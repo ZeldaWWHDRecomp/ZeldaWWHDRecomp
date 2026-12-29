@@ -19,6 +19,7 @@
 #include "coop_server_options.h"
 #include "coop_servers.h"
 #include "coop_sync.h"
+#include "coop_voice.h"
 #include "game_settings.h"
 #include "imgui.h"
 #include "../input_map.h"
@@ -326,6 +327,18 @@ void draw_tab() {
         ImGui::SameLine();
         if (ImGui::RadioButton(sync::kTunics[i], s.tunic == i)) hostui::post([i] { change([&](sync::Settings& x) { x.tunic = i; }); });
     }
+    bool voice_on = s.voice;
+    if (ImGui::Checkbox("Voice chat", &voice_on)) hostui::post([voice_on] { change([&](sync::Settings& x) { x.voice = voice_on; }); });
+    ImGui::TextDisabled("Off: your microphone is not used and you hear nobody. On: what you say is sent to the other players who");
+    ImGui::TextDisabled("have it on, not recorded and not encrypted. No echo cancellation: use headphones. Nearer players are louder.");
+    if (s.voice) {
+        bool ptt = s.ptt;
+        if (ImGui::Checkbox("Push to talk", &ptt)) hostui::post([ptt] { change([&](sync::Settings& x) { x.ptt = ptt; }); });
+        const input_map::ShortcutKey k = input_map::current().shortcuts[input_map::kTalk].keys[0];
+        ImGui::TextDisabled("Talk key: %s (Settings > Controls, Online). Off: sent whenever you speak.",
+                            k.code == input_map::kNoKey ? "none bound" : input_map::shortcut_key_label(k).c_str());
+        ImGui::TextDisabled("%s", voice::status().c_str());
+    }
     bool together = s.stay_together;
     if (ImGui::Checkbox("Stay together (play in the host's world)", &together))
         hostui::post([together] { change([&](sync::Settings& x) { x.stay_together = together; }); });
@@ -381,6 +394,12 @@ void draw_tab() {
                 ImGui::BulletText("%s (%s)", net::name(id).c_str(), sync::kTunics[net::tunic(id) & 3]);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Go to")) hostui::post([id] { sync::go_to(id); });
+                if (s.voice && !net::via_server()) {  // (this player's voice alone, until the game closes)
+                    ImGui::SameLine();
+                    const std::string who = net::name(id);
+                    const bool m = voice::muted(who);
+                    if (ImGui::SmallButton(m ? "Unmute voice" : "Mute voice")) voice::mute(who, !m);
+                }
                 if (const uint64_t key = net::player_key(id); key && chat::available()) {  // (the chat: a party member muted here)
                     ImGui::SameLine();
                     const bool m = chat::muted(key);
@@ -545,6 +564,24 @@ void register_items() {
         it.get = [] { return sync::settings().internet ? 1.0f : 0.0f; };
         it.set = [](float v) { change([&](sync::Settings& x) { x.internet = v >= 0.5f; }); };
         it.enabled = [] { return sync::settings().role == 0 && !sync::settings().server; };
+        game_settings::add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "online.voice", it.tab = "online", it.label = "Voice chat", it.kind = Kind::Toggle;
+        it.help = "Off: your microphone is not used and you hear nobody. On: what you say is sent to the other players who have it on, not recorded. Use headphones. Direct play.";
+        it.get = [] { return sync::settings().voice ? 1.0f : 0.0f; };
+        it.set = [](float v) { change([&](sync::Settings& x) { x.voice = v >= 0.5f; }); };
+        it.enabled = [] { return !sync::settings().server; };
+        game_settings::add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "online.ptt", it.tab = "online", it.label = "Push to talk", it.kind = Kind::Toggle;
+        it.help = "Voice is sent only while the talk key is held (Settings > Controls, Online; a keyboard key).";
+        it.get = [] { return sync::settings().ptt ? 1.0f : 0.0f; };
+        it.set = [](float v) { change([&](sync::Settings& x) { x.ptt = v >= 0.5f; }); };
+        it.enabled = [] { return sync::settings().voice && !sync::settings().server; };
         game_settings::add(std::move(it));
     }
     {

@@ -214,6 +214,8 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
     // online co-op's text chat (mods/coop_chat.h): T opens the line to type (Enter, the usual chat key, is the game's
     // Plus, its pause menu); a controller button bound here opens the chat menu with the quick phrases
     {"Chat", "Chat", "Online", {kVK_ANSI_T}, {}},
+    // online co-op's voice chat with push-to-talk on: held while talking (a key; coop_voice.cpp reads it held)
+    {"Talk", "Push to talk (voice chat)", "Online", {kVK_ANSI_Y}, {}},
 #endif
     {"PiP", "GamePad picture-in-picture", "Display and audio", {}, {}},
     {"Performance", "Performance overlay", "Display and audio", {}, {}},

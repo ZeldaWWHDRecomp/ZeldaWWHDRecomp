@@ -40,6 +40,7 @@
 #include <map>
 
 #include "coop_access.h"
+#include "coop_voice_codec.h"
 #include "mods.h"
 #include "../savestate.h"
 
@@ -535,6 +536,8 @@ void poll(Handler& h) {
             }
             take(li, d, dn, h);
         } else {
+            // voice: whole frames only, so the host passes nothing else on as voice (from admitted guests: a link)
+            if (hd.kind == voice::kStateKind && !voice::packet_ok(dn)) continue;
             const int origin = g_role == Role::kHost ? li : hd.origin % kMaxDirect;
             if (g_role == Role::kHost)  // passed on as it comes
                 for (int i = 1; i < kMaxDirect; i++)

@@ -98,7 +98,7 @@ enum Shortcut { kSettings, kFullscreen, kPhoto, kQuit, kSave1, kSave2, kSave3, k
     kLoad1, kLoad2, kLoad3, kLoad4, kLoad5, kResolution, kAO, kAOHires, kAniso,
     kInterpolation, kFXAA,
 #if WWHD_ONLINE
-    kEmote1, kEmote2, kEmote3, kEmote4, kEmote5, kChat,
+    kEmote1, kEmote2, kEmote3, kEmote4, kEmote5, kChat, kTalk,
 #endif
     kPiP, kPerformance, kMute, kVolumeDown, kVolumeUp,
     kAimStick,  // switches First-person aiming: Right stick (HD) / Left stick (classic) (#666; unbound)

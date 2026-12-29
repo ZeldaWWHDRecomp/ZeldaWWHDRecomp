@@ -2,7 +2,7 @@
 // The microphone service's backend for the SDL host (mic.h): Windows, Linux, the Steam Deck and Android. On Android
 // the RECORD_AUDIO runtime permission is asked here, the first time a mod wants the microphone (declared in the
 // manifest, never asked at install or start); then an SDL recording stream gives 48 kHz mono floats, which go straight
-// to the pitch analysis (mic::feed) and nowhere else.
+// to mic::feed (mic.h says what takes them).
 #include <SDL3/SDL.h>
 
 #include <atomic>

@@ -18,7 +18,7 @@
         <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
     </queries>
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- code mods' microphone (Mod SDK wwhd_mic_*): asked only when the player turns a singing option on -->
+    <!-- code mods' microphone (Mod SDK wwhd_mic_*) and online voice chat: asked only when the player turns one of them on -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />

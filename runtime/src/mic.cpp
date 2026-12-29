@@ -2,10 +2,12 @@
 // The microphone service's core (mic.h): who wants it, its state, the pitch of the newest window.
 #include "mic.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <mutex>
 #include <set>
 #include <vector>
@@ -25,6 +27,24 @@ PitchStream* g_stream = nullptr;
 int g_stream_rate = 0;
 Pitch g_latest;
 uint64_t g_serial = 0;
+#if WWHD_ONLINE
+constexpr int kPcmOwner = -1;  // (mods are 0 and up)
+std::deque<int16_t> g_pcm;     // (g_mu)
+double g_pcm_sum = 0, g_pcm_pos = 0;
+int g_pcm_count = 0;
+// the device's samples brought to kPcmRate, each output one the mean of those it covers (g_mu held)
+void keep_pcm(const float* mono, size_t frames, int rate) {
+    const double step = (double)rate / kPcmRate;
+    for (size_t i = 0; i < frames; i++) {
+        g_pcm_sum += mono[i], g_pcm_count++;
+        if (++g_pcm_pos < step) continue;
+        g_pcm_pos -= step;
+        const float v = std::clamp((float)(g_pcm_sum / g_pcm_count), -1.f, 1.f);
+        for (g_pcm_sum = 0, g_pcm_count = 0; g_pcm.size() >= (size_t)kPcmRate;) g_pcm.pop_front();
+        g_pcm.push_back((int16_t)(v * 32767));
+    }
+}
+#endif
 
 // ---- test aids
 struct Tone {
@@ -94,12 +114,30 @@ void feed(const float* mono, size_t frames, int rate) {
         g_stream = new PitchStream(rate);
         g_stream_rate = rate;
     }
+#if WWHD_ONLINE
+    if (g_owners.count(kPcmOwner)) keep_pcm(mono, frames, rate);
+#endif
     Pitch p;
     if (g_stream->push(mono, frames, p) > 0) {  // (the samples stop here: only the pitch is kept)
         g_latest = p;
         g_serial++;
     }
 }
+
+#if WWHD_ONLINE
+void want_pcm(bool on) {
+    want(kPcmOwner, on);
+    if (on) return;
+    std::lock_guard lock(g_mu);
+    g_pcm.clear(), g_pcm_sum = g_pcm_pos = 0, g_pcm_count = 0;
+}
+size_t take_pcm(int16_t* out, size_t most) {
+    std::lock_guard lock(g_mu);
+    const size_t n = std::min(most, g_pcm.size());
+    for (size_t i = 0; i < n; i++) out[i] = g_pcm.front(), g_pcm.pop_front();
+    return n;
+}
+#endif
 
 void started(State s) {
     if (!g_running.load()) {  // stopped meanwhile: the device the backend opened goes again

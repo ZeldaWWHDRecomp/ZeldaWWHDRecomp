@@ -14,6 +14,7 @@
 #include "coop_decoder_stubs.h"
 #include "mods/coop_join_check.h"
 #include "mods/coop_layout.h"
+#include "mods/coop_voice_codec.h"
 
 using namespace mods::coop;
 
@@ -48,7 +49,14 @@ std::string mutate(Rng& r, std::string b) {
 }
 
 int fails = 0;
-size_t poses_taken = 0, merges_taken = 0, worlds_taken = 0;
+size_t poses_taken = 0, merges_taken = 0, worlds_taken = 0, frames_taken = 0;
+
+void one_voice(const std::string& b) {
+    if (!voice::packet_ok(b.size())) return;
+    int16_t pcm[voice::kFrame];
+    for (size_t o = 0; o + voice::kFrameBytes <= b.size(); o += voice::kFrameBytes, frames_taken++)
+        voice::codec::decode((const uint8_t*)b.data() + o, pcm);
+}
 
 void one_pose(const std::string& b) {
     Pose p;
@@ -110,10 +118,11 @@ int main() {
     for (long i = 0; i < iters; i++) {
         one_pose(i & 1 ? mutate(r, pose) : bytes(r, 1200));
         one_merge(i & 1 ? mutate(r, progress) : bytes(r, 1000));
+        if (i % 8 == 0) one_voice(r.below(2) ? bytes(r, 7 * voice::kFrameBytes) : bytes(r, 0) + std::string((1 + r.below(6)) * voice::kFrameBytes, (char)r.next()));
         if (i % 20 == 0) one_world(r.below(4) ? mutate(r, world) : bytes(r, 2000));
     }
     if (!poses_taken || !merges_taken || !worlds_taken) fails++;  // (the generator reaches what it is meant to test)
-    printf("coop_fuzz: %ld rounds, %zu poses, %zu merges, %zu worlds, %d FAILED\n", iters, poses_taken, merges_taken,
-           worlds_taken, fails);
+    printf("coop_fuzz: %ld rounds, %zu poses, %zu merges, %zu worlds, %zu voice frames taken, %d FAILED\n", iters, poses_taken, merges_taken,
+           worlds_taken, frames_taken, fails);
     return fails != 0;
 }

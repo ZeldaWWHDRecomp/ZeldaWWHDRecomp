@@ -24,7 +24,7 @@ cmake --build build-online -j 4
 Online co-op connects your game to the other players' games. **They see your IP address, and you see theirs.** An
 IP address can reveal your approximate location. Only play with people you trust.
 
-**The traffic is not encrypted.** Someone on the network between you could read it or forge it.
+**The traffic is not encrypted.** Someone on the network between you could read it (voice chat too) or forge it.
 Play on a local network or a VPN such as [Tailscale](https://tailscale.com); over the open internet a VPN is what
 we recommend.
 
@@ -81,6 +81,21 @@ going somewhere the host isn't asks the host first, and you go back to the title
 For scripted tests the environment variables `WWHD_COOP=host[:port]` or `WWHD_COOP=join:<address>[:port]`,
 `WWHD_COOP_NOTICE_OK=1`, `WWHD_COOP_CODE` (the join code, on every side), `WWHD_COOP_NAME` and
 `WWHD_COOP_TUNIC=0..3` do the same.
+
+## Voice chat
+
+**Voice chat** (Settings > Online, or the Online page of the pause menu) is **off by default**, and each player
+switches it on for themselves. While it is off, your microphone is not used and you hear nobody. While it is on,
+what you say is sent to the other players who have it on (through the host, for guests). It is not recorded or
+stored, and like the rest of the traffic it is not encrypted. The system asks for the microphone the first time.
+
+- You are heard at your Link, from the camera: full volume close by, quieter further off, silent beyond about two
+  ship lengths, and not at all from another area.
+- It opens when you speak, or with **Push to talk** on, only while you hold the talk key (**Y** unless you change
+  it in Settings > Controls, under Online). There is no controller button for it.
+- **There is no echo cancellation or noise suppression.** Use headphones, or the others hear themselves.
+- **Mute voice** next to a player in Settings > Online stops their voice until you close the game.
+- About 65 kbit/s for each player talking, nothing in silence.
 
 ## What is shared
 

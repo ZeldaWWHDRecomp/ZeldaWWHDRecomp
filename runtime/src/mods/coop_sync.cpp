@@ -12,6 +12,8 @@
 // the file system from then (hle/fs.cpp) and it goes back to the title screen when the host is gone (or it leaves).
 #include "coop_access.h"
 #include "coop_guard.h"
+#include "coop_voice.h"
+#include "coop_voice_codec.h"
 #include "coop_server_options.h"
 #include "coop_join_check.h"
 #include "mod_stages.h"
@@ -62,6 +64,7 @@
 namespace hlefs { extern std::atomic<bool> g_block_saves; }
 
 namespace mods::coop::sync {
+static_assert((int)kVoice == voice::kStateKind);
 bool together();  // (below)
 namespace {
 
@@ -528,7 +531,8 @@ struct Handler : net::Handler {
     }
     void state(int from, uint8_t kind, uint32_t ms, const uint8_t* d, size_t n) override {
         Remote& r = g_remote[from];
-        if (kind == kVoice) return;  // (voice chat: not in this build yet)
+        if (kind == kVoice)  // (direct play alone: a server's players are not heard)
+            return void(net::via_server() ? 0 : r.voice += voice::received(from, d, n, r.shown ? r.at : nullptr));
         if (kind == kMid || kind == kFar) return far_pose(r, from, kind, ms, d, n);
         r.is_far = false;
         r.clock.seen(ms, net::now_ms());
@@ -672,6 +676,8 @@ Settings settings() {
         if (hostui::get("mod.coop.name", v) && !v.empty()) g_set.name = v;
         if (hostui::get("mod.coop.tunic", v)) g_set.tunic = atoi(v.c_str()) & 3;
         if (hostui::get("mod.coop.voice", v)) g_set.voice = atoi(v.c_str()) != 0;
+        if (hostui::get("mod.coop.ptt", v)) g_set.ptt = atoi(v.c_str()) != 0;
+        if (const char* e = getenv("WWHD_COOP_PTT")) g_set.ptt = atoi(e) != 0;  // (tests)
         if (hostui::get("mod.coop.enabled", v)) g_set.on = atoi(v.c_str()) != 0;
         if (hostui::get("mod.coop.stay_together", v)) g_set.stay_together = atoi(v.c_str()) != 0;
         if (hostui::get("online.strangers", v)) g_set.strangers = atoi(v.c_str()) == 1;
@@ -743,6 +749,7 @@ void retry() {
 
 void save_settings(const Settings& s) {
     set_settings(s);
+    hostui::set("mod.coop.voice", s.voice ? "1" : "0"), hostui::set("mod.coop.ptt", s.ptt ? "1" : "0");
     hostui::set("mod.coop.enabled", s.on ? "1" : "0");
     hostui::set("online.notice_accepted", s.notice_ok ? kNoticeVersion : "");
     hostui::set("mod.coop.choice", std::to_string(s.role));
@@ -912,6 +919,8 @@ void poll(Cpu* c, bool on) {
         g_status = "Not started: accept the privacy notice first (other players see your IP address)";
         on = false;
     }
+    // voice chat: only when this player has it on, in a direct session
+    voice::step(on && s.voice && s.notice_ok && net::role() != net::Role::kOff && !net::via_server(), s.ptt, arrived());
     {  // who may join: as set, also while the session runs (a new code or the internet switch keeps the players in)
         static std::string code;
         static int internet = -1;
