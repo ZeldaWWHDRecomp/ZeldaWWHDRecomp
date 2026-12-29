@@ -10,14 +10,19 @@ The online co-op code comes from [Galvakron's ZeldaWWHDRecompMP](https://github.
 
 ## Building it
 
-Online co-op is only in builds made for it; a normal build has none of it.
-Translate the game code with the online hooks, into its own folder, and configure with `WWHD_ONLINE=ON`:
+The desktop releases (macOS, Linux, Windows) have online co-op, switched off until you turn it on in Settings. The
+Android app and the optional [decomp build](decomp-build.md) don't have it yet.
+
+From source, translate the game code with the online hooks. CMake then turns `WWHD_ONLINE` on for a new desktop build
+folder (in a folder configured before, add `-DWWHD_ONLINE=ON`):
 
 ```sh
-python3 tools/recomp/recomp.py game/code/cking.rpx build-online/gen --online-hooks
-cmake -S . -B build-online -DCMAKE_BUILD_TYPE=Release -DGEN_DIR=$PWD/build-online/gen -DWWHD_ONLINE=ON
-cmake --build build-online -j 4
+python3 tools/recomp/recomp.py game/code/cking.rpx build/gen --online-hooks
+cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cmake -j 4
 ```
+
+A build without the two has none of the online code.
 
 ## Before you start: privacy and safety
 

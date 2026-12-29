@@ -696,6 +696,8 @@ def main():
         # replaces the one before, and keys the prepared shaders by its pipeline identity
         "build_identity": 1,
     }
+    if on(cache_value(build, "WWHD_ONLINE")):
+        manifest["online"] = True  # setup translates the game with recomp.py --online-hooks
     if a.decomp_fast_build and not a.decomp_build:
         sys.exit("--decomp-fast-build needs --decomp-build (the plain build stays available: setup --decomp-plain)")
     if a.decomp_build:
@@ -713,9 +715,10 @@ def main():
         copy(os.path.join(ROOT, rel), os.path.join(pkg, rel))
     copy_shader_template(ROOT, pkg)
     for hp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp"))):
+        # online_hooks.txt: recomp.py --online-hooks (a release with online co-op)
         # decomp_only_* and decomp_hostrt_hooks.txt: the decomp version's translation in setup (recomp.py --decomp-hooks;
         # without the host runtime list the runtime's hostrt hooks miss their originals f_X_orig at the link)
-        if re.match(r"(decomp_only_|decomp_hostrt_)?hooks.*\.txt$", hp):
+        if re.match(r"(decomp_only_|decomp_hostrt_|online_)?hooks.*\.txt$", hp):
             copy(os.path.join(ROOT, "tools", "recomp", hp), os.path.join(pkg, "tools", "recomp", hp))
     # the address maps of the builds the port can be made from (tools/recomp/builds.py, docs/builds.md)
     for bp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp", "builds"))):

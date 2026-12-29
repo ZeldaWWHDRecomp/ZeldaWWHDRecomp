@@ -126,7 +126,7 @@ if(WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC" OR WWHD_BUNDLED_DEPS)
   include(cmake/WindowsDependencies.cmake)
 endif()
 if(WIN32 AND CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
-  add_compile_definitions(NOMINMAX _CRT_SECURE_NO_WARNINGS)
+  add_compile_definitions(NOMINMAX _CRT_SECURE_NO_WARNINGS _USE_MATH_DEFINES)
   # The MSVC ABI links no compiler runtime, but clang lowers 128-bit division to compiler-rt calls
   # (__udivti3; on ARM64 nothing in the MSVC libraries provides them): link clang's builtins.
   set(WWHD_CLANG_TARGET_ARG)
@@ -150,10 +150,23 @@ if(WWHD_RANDO)
 endif()
 
 # online play (docs/online-server.md): the shared protocol library and wwhd-online-server
-option(WWHD_ONLINE "online play: the protocol library (runtime/src/online/proto) and wwhd-online-server" OFF)
+# Player builds turn it on (release.yml, and the desktop CI builds): online co-op is then in the game, off until a
+# player turns it on in Settings. Not in the decomp build (its functions would bypass the co-op hooks).
+# A local desktop build needs only the recompiler's flag: the option's default follows the game code.
+set(WWHD_ONLINE_DEFAULT OFF)
+if(EXISTS "${GEN_DIR}/online_hooks.txt" AND NOT ANDROID AND NOT WWHD_DECOMP)
+  set(WWHD_ONLINE_DEFAULT ON)
+endif()
+option(WWHD_ONLINE "online co-op in the game (needs game code from recomp.py --online-hooks)" ${WWHD_ONLINE_DEFAULT})
+option(WWHD_ONLINE_SERVER_BUILD "with WWHD_ONLINE: wwhd-online-server and its tests too (release builds: OFF)" ON)
 if(WWHD_ONLINE)
+  if(WWHD_DECOMP)
+    message(FATAL_ERROR "WWHD_ONLINE: online co-op is not in the decomp build")
+  endif()
   add_subdirectory(runtime/src/online/proto)
-  add_subdirectory(server)
+  if(WWHD_ONLINE_SERVER_BUILD)
+    add_subdirectory(server)
+  endif()
   # everywhere but the game code, which does not read it (the hooks come from recomp.py --online-hooks)
   add_compile_definitions("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,gamecode>>:WWHD_ONLINE=1>")
   if(NOT EXISTS "${GEN_DIR}/online_hooks.txt")
