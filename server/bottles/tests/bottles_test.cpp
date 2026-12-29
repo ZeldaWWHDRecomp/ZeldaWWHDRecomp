@@ -175,6 +175,14 @@ static void live(const std::string& scratch, bool open) {
         CHECK(x.open(addr, pin, why) && x.auth(bob, c.secret, why));
         CHECK(x.put(p, i2, why) && x.put(p, i2, why) && !x.put(p, i2, why));
     }
+    if (open) {  // only three new keys a day from one address, and asking again doesn't help
+        Session x;
+        const Identity fourth = Identity::generate(), third = Identity::generate();
+        CHECK(x.open(addr, pin, why) && x.auth(third, c.secret, why));
+        CHECK(x.open(addr, pin, why) && !x.auth(fourth, c.secret, why));
+        CHECK(x.open(addr, pin, why) && !x.auth(fourth, c.secret, why));
+        CHECK(x.open(addr, pin, why) && x.auth(bob, c.secret, why));
+    }
     {  // another server's key is refused
         uint8_t other[32] = {1};
         Session x;

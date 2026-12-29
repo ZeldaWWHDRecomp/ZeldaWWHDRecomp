@@ -11,7 +11,7 @@ platforms), with no Cemu runtime and no GPU command emulation.
 
 How it works and how it differs from running the game in Cemu: [docs/how-it-works.md](docs/how-it-works.md).
 
-Tingle Bottles through a server somebody hosts (experimental, not yet tested in the game):
+Tingle Bottles through a server somebody hosts (experimental and not usable yet: received text does not show):
 [docs/tingle-bottles.md](docs/tingle-bottles.md), [hosting one](docs/tingle-bottles-hosting.md).
 
 The project has three parts:

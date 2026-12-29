@@ -53,7 +53,7 @@ Public, open to anyone who has the address:
 A public server needs a `contact`, and new bottles **wait for your approval** (`approval = false` turns that off;
 think twice). Other settings, with their defaults: `port = 7790`, `listen = 0.0.0.0`, `data = bottle-data`,
 `expire_days = 30`, `max_posts = 500`, `max_pending = 100`, `posts_per_hour = 6`, `requests_per_minute = 120`,
-`new_keys_per_ip_per_day = 5`. The config is read at start; restart after a change.
+`new_keys_per_ip_per_day = 5` (public servers only). The config is read at start; restart after a change.
 
 ## Moderation
 

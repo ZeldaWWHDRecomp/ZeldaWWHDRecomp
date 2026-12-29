@@ -77,6 +77,7 @@ private:
     void serve(intptr_t fd, std::string ip);
     bool handle(Link& link, const Bytes& in, Bytes& out, struct Peer& peer);
     bool allow(const std::string& what, int per, int seconds);
+    bool recent(const std::string& what, int seconds);
 
     Config cfg_;
     Store store_;

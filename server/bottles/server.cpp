@@ -335,6 +335,14 @@ void Server::run(const std::atomic<bool>& stop) {
     while (active_) std::this_thread::sleep_for(std::chrono::milliseconds(20));
 }
 
+bool Server::recent(const std::string& what, int seconds) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = rate_.find(what);
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    return it != rate_.end() && !it->second.empty() && now - it->second.back() < seconds;
+}
+
 // at most `per` of `what` in the last `seconds`
 bool Server::allow(const std::string& what, int per, int seconds) {
     std::lock_guard<std::mutex> lk(mu_);
@@ -399,10 +407,13 @@ bool Server::handle(Link& link, const Bytes& in, Bytes& out, Peer& peer) {
         }
         Store::Lock lock(store_);
         if (store_.banned(key, peer.ip)) return fail(out, "you are banned from this server"), false;
-        // each new key an address brings counts once a day
+        // a public server takes only so many new keys from one address a day (a private one has its secret)
         const std::string seen = "seen " + peer.ip + " " + to_hex(key, 32);
-        if (allow(seen, 1, 86400) && !allow("keys " + peer.ip, cfg_.new_keys_per_ip_per_day, 86400))
-            return fail(out, "too many new players from your address today"), false;
+        if (cfg_.open && !recent(seen, 86400)) {
+            if (!allow("keys " + peer.ip, cfg_.new_keys_per_ip_per_day, 86400))
+                return fail(out, "too many new players from your address today"), false;
+            allow(seen, 1, 86400);
+        }
         std::memcpy(peer.key, key, 32);
         peer.author = author_of(key);
         peer.authed = true;

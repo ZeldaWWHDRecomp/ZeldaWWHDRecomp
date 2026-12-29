@@ -14,6 +14,7 @@
 
 // The builds whose hook list has 023EF7CC and 0203C118 call these hooks; without it nothing calls them.
 extern "C" __attribute__((weak)) void f_023EF7CC_orig(Cpu*) { fatal("tingle_bottle: checkNewItemChange 023EF7CC is not hooked in this build"); }
+extern "C" __attribute__((weak)) void f_02036474_orig(Cpu*) { fatal("tingle_bottle: the JPEG decode request 02036474 is not hooked in this build"); }
 extern "C" __attribute__((weak)) void f_0203C118_orig(Cpu*) { fatal("tingle_bottle: OpMgr post 0203C118 is not hooked in this build"); }
 
 namespace {
@@ -72,4 +73,18 @@ extern "C" void hook_0203C118(Cpu* c) {
         say_why(c, false, true);
     }
     f_0203C118_orig(c);
+}
+
+// The game's JPEG decoder thread, asked to decode a picture (0 while it is busy). The Miiverse thread storing a
+// received bottle (OliveOperationMgr, 0203D3D4..0203DA00) asks and then busy-waits: the decoder has the higher
+// priority and on the console runs at once, on the same core. The port's scheduler does not switch there, so the
+// wait would never end; this thread gives up the core until the picture is done. Other callers are unchanged.
+extern "C" void hook_02036474(Cpu* c) {
+    const uint32_t manager = c->r[3];
+    const bool bottle = c->lr >= GC(0x0203D3D4) && c->lr < GC(0x0203DA00);
+    f_02036474_orig(c);
+    if (!bottle) return;
+    const auto nap = [] { threads::park_sleep_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(1)); };
+    if (!c->r[3]) return nap();  // busy: the game asks again
+    for (int i = 0; i < 5000 && !ld8(manager + 0x18); i++) nap();  // done (OperationJpegJob +0x18)
 }
