@@ -10,11 +10,11 @@ game; this project never provides game files.
 
 | | |
 |---|---|
-| **On-screen controls** | Both sticks, the D-pad, A B X Y, L R ZL ZR and + −. The 🎮 button under the view button (top left) shows or hides them. They hide while a controller is connected and come back on the next touch. A Bluetooth or USB controller works too. Hold 🎮 to edit the touch layout: drag a control, tap it and use Size −/+ to resize it, then tap Done. Reset restores the original layout. Positions and sizes are saved on this device and stay on screen after rotation. Editing releases held controls and does not send touches to the game. **R3** (first person) is there by default; in the editor, **Add button** / **Remove button** also adds **L3** and **HUD** (shows the faded HUD for 5 s; visible only while the HUD fades, e.g. with Minimal HUD), and **Always visible** keeps one button on screen while the context buttons hide the others. |
-| **Touch styles** | Settings → Display → Touch controls → **Touch style**. **Flexible** (the default) keeps the buttons where the layout puts them, but a stick appears where your thumb lands: the left half moves Link, the right half turns the camera, by swiping (the default; **Swipe speed**, and **Swipe speed on the boat** while sailing) or as a camera stick (**Right half**). **Classic** keeps both sticks at fixed places, as before; once chosen, it stays. Classic shows every button all the time; the context buttons (only the buttons that do something now, with the game's words and pictures of Link) are part of Flexible. **Show sticks** off makes the floating sticks invisible. **Left stick follows the thumb** (both styles) pulls the stick along when your thumb slides past its edge. The view button and the GamePad picture keep their touches. Each style has its own layout; a layout you made before the styles existed is used for both. In the layout editor, Size −/+ sets 75–130 % of a control's size, and **Shape**, **Opacity** and **Fill** change its look; **Grid** snaps controls to a grid mirrored about the screen's centre; **Layouts…** has the default and Arc layouts, saved layouts, and export or import as a file. (Idea from the GreenNaugahyde Android fork.) |
-| **Phone vibration** | Controls → Controller → Phone vibration defaults to **Touch only**: game rumble vibrates the phone while playing by touch. Controller or keyboard input stops phone feedback; using touch controls selects the phone again. **Touch or no rumble controller** also vibrates the phone when no connected controller has rumble. **Off** disables phone feedback; the main **Rumble** switch silences both phone and controllers. Android's vibration settings and touch-feedback switch apply. `WWHD_PHONE_RUMBLE=0`, `touch` or `fallback` overrides the saved startup choice. |
-| **The GamePad screen on pause** | Press + and the picture switches to the GamePad screen (map and items), like the pause menu of the GameCube version. Press + again to go back. |
-| **60 fps that keeps the game's speed** | On fast Android devices the game shows 60 frames a second. When the Android device gets hot it switches to a steady 30 by itself, so the game never slows down. |
+| **On-screen controls** | Both sticks, the D-pad, A B X Y, L R ZL ZR and + −. The 🎮 button under the view button (top left) shows or hides them. With **Touch buttons** set to **Automatic**, a connected controller hides them. Tap near the top left during play to reveal them for five seconds, or choose **Always show** in **Settings → Controls → Touch**. A Bluetooth or USB controller works too. Hold 🎮 to edit the touch layout: drag a control, tap it and use Size −/+ to resize it, then tap Done. Reset restores the original layout. Positions and sizes are saved on this device and stay on screen after rotation. Editing releases held controls and does not send touches to the game. **R3** (first person) is there by default; in the editor, **Add button** / **Remove button** also adds **L3** and **HUD** (shows the faded HUD for 5 s; visible only while the HUD fades, e.g. with Minimal HUD), and **Always visible** keeps one button on screen while the context buttons hide the others. |
+| **Touch styles** | Settings → Controls → Touch → **Touch style**. **Flexible** (the default) keeps the buttons where the layout puts them, but a stick appears where your thumb lands: the left half moves Link, the right half turns the camera, by swiping (the default; **Swipe speed**, and **Swipe speed on the boat** while sailing) or as a camera stick (**Right half**). **Classic** keeps both sticks at fixed places, as before; once chosen, it stays. Classic shows every button all the time; the context buttons (only the buttons that do something now, with the game's words and pictures of Link) are part of Flexible. **Show sticks** off makes the floating sticks invisible. **Left stick follows the thumb** (both styles) pulls the stick along when your thumb slides past its edge. The view button and the GamePad picture keep their touches. Each style has its own layout; a layout you made before the styles existed is used for both. In the layout editor, Size −/+ sets 75–130 % of a control's size, and **Shape**, **Opacity** and **Fill** change its look; **Grid** snaps controls to a grid mirrored about the screen's centre; **Layouts…** has the default and Arc layouts, saved layouts, and export or import as a file. (Idea from the GreenNaugahyde Android fork.) |
+| **Phone vibration** | In **Settings → Controls → Sticks and vibration → Rumble on**, **Automatic** uses the phone when you play by touch and the controller otherwise. The second automatic option also uses the phone for controllers without rumble. Choose **Controller**, **This device** or **Both** to pick the motors yourself. The main **Rumble** switch and Android's vibration settings still apply. `WWHD_PHONE_RUMBLE` accepts `0`, `touch`, `fallback`, `device` or `both` for one launch. |
+| **The GamePad screen on pause** | Press + to open the pause menu and + again to go back. On a [dual-screen handheld](#dual-screen-handhelds), you can also use the GamePad screen directly. |
+| **60 fps** | In **Settings → Performance → Frame rate**, **60 fps** interpolates between 30 game steps per second. The decomp version also offers **60 fps (true logic)**. It runs gameplay at 60 steps per second, with events, messages, menus and stage changes at 30. |
 | **Older Android devices** | If your Adreno GPU's driver is too old, the error screen offers to install a custom driver such as Mesa Turnip. |
 | **GPU recovery** | After a GPU device-lost error, the next start names the driver and offers the system driver, another installed driver, or the existing driver ZIP picker before starting Vulkan. Continuing keeps your current choice; an unfinished first-start probe still falls back to the system driver. |
 | **Saves** | Export and import your save files and keep them in Android's backup. Saves from a real Wii U (USA or Europe) work too. |
@@ -29,7 +29,7 @@ change. To turn it off, set `WWHD_INTERP_EVEN_PACING=0` in a developer build.
 
 ### 40 fps
 
-**Settings → Graphics → Frame rate → 40 fps** draws 4 frames for every 3 game steps. It's smoother
+**Settings → Performance → Frame rate → 40 fps** draws 4 frames for every 3 game steps. It's smoother
 than 30 fps and uses less power and heat than 60 fps. The game keeps its speed either way.
 
 40 fps needs a screen that runs at 40, 80 or 120 Hz, so that every frame stays on screen equally
@@ -40,7 +40,7 @@ rate. In that case choose 30 or 60 fps.
 
 ### 90 fps
 
-**Settings → Graphics → Frame rate → 90 fps** draws 3 frames for every game step, 11.1 ms apart:
+**Settings → Performance → Frame rate → 90 fps** draws 3 frames for every game step, 11.1 ms apart:
 smoother than 60 fps and lighter than 120 fps. Many phones have a 90 Hz mode (or 90 Hz screens),
 which the game asks for. Phones with an adaptive refresh rate (Android 16 and an LTPO panel) also show
 90 fps evenly when their screen stays at 120 Hz. On a phone whose screen runs at 60 Hz, or at a fixed
@@ -52,7 +52,7 @@ frame its own step), on the same screens; where 60 fps are drawn instead it runs
 
 ### Dynamic resolution
 
-**Settings → Graphics → Dynamic resolution** lowers the resolution by itself while the phone's
+**Settings → Performance → Resolution → Dynamic resolution** lowers the resolution by itself while the phone's
 graphics chip can't keep up with the frame rate, and raises it again when there is room. Choose
 **Down to 75%** or **Down to 50%**: the lowest share of the internal resolution it may use. It is
 **off** by default.
@@ -84,6 +84,23 @@ frame). *Game speed* is the game's logic steps per second: 30 is full speed.
 You need a 64-bit Android device with Android 13 or newer and Vulkan 1.3 (or a custom driver on Adreno),
 and a few GB of free storage.
 
+## Dual-screen handhelds
+
+On the AYN Thor, the TV picture appears on the upper screen and the GamePad on the lower one.
+**One screen (handheld)** defaults to off when a second screen is available. Touch the GamePad
+picture to choose a file or use the item menu. On the Thor's 1240 × 1080 panel the 16:9 picture
+is centred. The space above and below it can show the menu background and does not accept taps.
+
+Press Android Back to open **Settings → Picture → GamePad screen**. Check **Show GamePad screen**
+if the lower screen is blank. On the Thor this box can be checked even when **View** says **Off**.
+**Swap TV and GamePad displays** moves the GamePad picture and its touch input together.
+See [GamePad display modes](gamepad-display.md).
+
+With both screens active on an AYN Thor (Android 13, Adreno 740, v0.6.3), the upper screen averaged
+59.9 fps over 25 seconds of movement and camera turns at the Outset Island lookout, measured from
+SurfaceFlinger presentation timestamps. The game reported 30 logic steps per second with
+interpolation. This short check used a different view from the benchmarks above.
+
 ## 60 fps and heat
 
 60 fps draws twice as many pictures as 30 fps, so the device works harder and gets warmer. When the
@@ -93,7 +110,7 @@ game speed. Once the device has cooled down, 60 fps comes back by itself.
 Handhelds with a cooling fan (AYANEO, KONKR, AYN Odin and Thor, Retroid) can stay at 60 fps longer
 than phones, so the game waits longer on them before it pauses 60 fps.
 
-You can change this in **Settings → Graphics → Heat guard**, next to the frame rate:
+Choose a mode in **Settings → Performance → Frame rate → Heat guard**.
 
 - **Normal** (default): the right limit for your kind of device.
 - **Relaxed**: waits longer before pausing 60 fps, on any device.
@@ -108,7 +125,7 @@ Android processors have cores of different speeds. The one or two fastest ones u
 The game normally runs on those (and, if there is only one, on the next fastest too), because a steady frame rate
 needs them on many devices.
 
-**Settings → Graphics → Keep off the fastest cores** (off by default) leaves them free: the game, the renderer and
+**Settings → Performance → Frame rate → Keep off the fastest cores** (off by default) leaves them free: the game, the renderer and
 the second graphics thread then run on the next fastest cores, and everything else (sound, shader compiling)
 on any other core. It applies at once and is saved.
 
@@ -130,7 +147,7 @@ raise the clocks, now of the cores the game uses. (The idea comes from Nycolazs'
 
 ## Gyro aiming with your phone
 
-Open **Settings > Controls > Controller > Gyro**, then choose **Device gyro (phone/tablet)**.
+Open **Settings → Controls → Sticks and vibration → Gyro**, then choose **Device gyro (phone/tablet)**.
 This is off by default and needs both a gyroscope and an accelerometer. Rest the
 phone for a second to calibrate. Enable **Options > Gyro** in the game and aim in
 first person, keeping the right stick at rest. The axes follow the displayed screen
@@ -274,8 +291,8 @@ Moon jump is an optional cheat in **Gameplay → Cheats**, off by default. Enabl
 ## Questions
 
 **Do I need a controller?**
-No. The on-screen controls cover the whole GamePad. A controller works too and hides the touch
-buttons while it is connected.
+No. The on-screen controls cover the whole GamePad. To keep them visible with a controller
+connected, set **Settings → Controls → Touch → Touch buttons** to **Always show**.
 
 **Which version of the game?**
 The Wii U release of The Wind Waker HD, USA, Europe or Japan. Saves from a real USA or European Wii U work too.

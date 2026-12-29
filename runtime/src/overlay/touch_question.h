@@ -27,7 +27,7 @@ inline Answer frame(bool back, Marks* marks = nullptr) {
     ImGui::TextDisabled("%s", "New: a stick appears where your left thumb lands, swipe the right half to turn the "
                               "camera, and only the buttons that do something now show.");
     ImGui::TextDisabled("%s", "Classic: the sticks and buttons stay where the layout puts them.");
-    ImGui::TextDisabled("%s", "You can change it any time: Settings, Display, Touch controls.");
+    ImGui::TextDisabled("%s", "You can change this in Settings > Controls > Touch.");
     Answer answer = kNone;
     if (ImGui::Button("Yes, the new controls (recommended)")) answer = kNew;
     if (marks) marks->yes = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
