@@ -154,6 +154,8 @@ std::optional<Value> read(const std::string& key) {
     if(key=="input.face_layout")return Value{std::string("labels"),7};
     if(key=="render.true60")return Value{true,8};
     if(key=="display.aspect")return Value{21.0/9,9};
+    if(key=="randomizer.active")return Value{true,10};
+    if(key=="randomizer.permalink")return Value{std::string("PERMALINK"),11};
     return {};
 }
 }
@@ -1151,6 +1153,13 @@ int main() {
     assert(read_setting("input.face_layout",1,data_base+0xFFFF,32)==0);
     assert(read_setting("render.true60",2,target,4)==4&&ld32(target)==1);
     assert(read_setting("display.aspect",4,target,8)==8&&ldf64(target)==21.0/9);
+    // the randomizer seed: a switch and the permalink (docs/mod-sdk-v2.md "Port settings")
+    assert(read_setting("randomizer.active",2,target,4)==4&&ld32(target)==1);
+    assert(read_setting("randomizer.active",1,target,32)==0);
+    assert(read_setting("randomizer.permalink",1,target,32)==10);
+    assert(std::string(reinterpret_cast<char*>(mem::ptr(target)))=="PERMALINK");
+    assert(read_setting("randomizer.permalink",1,0,0)==10);
+    assert(read_setting("randomizer.permalink",2,target,32)==0);
     // Optional structured map query: exact buffer bounds, ownership, live marker
     // refresh and image revisions, without importing a new required host service.
     assert(read_setting("mod-stage.current-room-map",5,0,0)==808);

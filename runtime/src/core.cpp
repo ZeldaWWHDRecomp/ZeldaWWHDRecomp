@@ -381,7 +381,7 @@ bool seal_native_text() noexcept {try{
 bool native_text_sealed() noexcept{try{auto mutation=native_text_seal.lock();return native_text_seal.current()&&sealed_text_table&&sealed_text_table==g_text_table;}catch(...){return false;}}
 
 PpcFunc lookup(uint32_t addr) {
-    if (addr - kTextBase < kTextSize) return g_text_table[(addr - kTextBase) >> 2];
+    if (addr - kTextBase < kTextSize) [[likely]] return g_text_table[(addr - kTextBase) >> 2];
     if (addr - kSlotBase < kSlotSize && !(addr & 3)) return g_slot_table[(addr - kSlotBase) >> 2].load(std::memory_order_relaxed);
     if (addr - mem::kHleFuncBase < kHostSize && !(addr & 7))
         return g_host_table[(addr - mem::kHleFuncBase) >> 3].load(std::memory_order_relaxed);
@@ -411,9 +411,10 @@ extern "C" void ppc_host_call(Cpu* c, PpcFunc fn) {
 }
 
 extern "C" void ppc_dispatch(Cpu* c) {
-    if (mainprof::on(c)) mainprof::bump(mainprof::g_dispatches);
-    PpcFunc f = dispatch::lookup(c->pc);
-    if (!f) {
+    if (mainprof::on(c)) [[unlikely]] mainprof::bump(mainprof::g_dispatches);
+    const uint32_t pc = c->pc;
+    PpcFunc f = dispatch::lookup(pc);
+    if (!f) [[unlikely]] {
         // a call through a vtable or function pointer: r3 is usually the object; its first words and, when one
         // of them points into guest memory, the words there (the vtable) say which object and slot was null
         const auto rd = [](uint32_t a) {
@@ -433,14 +434,18 @@ extern "C" void ppc_dispatch(Cpu* c) {
         }
         fatal("indirect branch to unknown address %08X (lr=%08X ctr=%08X)", c->pc, c->lr, c->ctr);
     }
-    if (c->pc - dispatch::kSlotBase < dispatch::kSlotSize ||
-        c->pc - mem::kHleFuncBase < dispatch::kHostSize) {
-        ppc_host_call(c, f);
-        return;
-    }
-    if (c->pc - guestmods::kRegionStart < guestmods::kRegionSize) {
-        guestmods::invoke_module_entry(c, f);
-        return;
+    // One musttail site only: Xcode 16.4's clang (1700.0.13.5) fails in its backend ("failed to perform tail
+    // call elimination on a call site marked musttail") with a second one in this function at -O3 on arm64.
+    if (pc - dispatch::kTextBase >= dispatch::kTextSize) [[unlikely]] {
+        if (pc - dispatch::kSlotBase < dispatch::kSlotSize ||
+            pc - mem::kHleFuncBase < dispatch::kHostSize) {
+            ppc_host_call(c, f);
+            return;
+        }
+        if (pc - guestmods::kRegionStart < guestmods::kRegionSize) {
+            guestmods::invoke_module_entry(c, f);
+            return;
+        }
     }
     MUSTTAIL return f(c);
 }

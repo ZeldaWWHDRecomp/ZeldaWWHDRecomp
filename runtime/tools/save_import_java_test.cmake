@@ -9,6 +9,7 @@ execute_process(COMMAND "${JAVAC}" -d "${WORK}"
   "${SOURCE}/runtime/tools/save_session_android_stubs/android/system/ErrnoException.java"
   "${SOURCE}/runtime/tools/save_session_android_stubs/android/system/OsConstants.java"
   "${SOURCE}/runtime/tools/save_session_android_stubs/android/system/Os.java"
+  "${SOURCE}/runtime/tools/save_session_android_stubs/org/wwhdrecomp/wwhd/SyncFolder.java"
   "${SOURCE}/runtime/tools/SaveSessionTest.java"
   "${SOURCE}/runtime/tools/SaveImportTest.java" RESULT_VARIABLE result)
 if(NOT result EQUAL 0)

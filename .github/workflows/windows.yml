@@ -62,10 +62,10 @@ jobs:
 
       - name: Configure
         run: |
-          python tools/recomp/stubgen.py build/gen-stub
+          python tools/recomp/stubgen.py build/gen-stub --online-hooks
           cmake -S . -B build/windows -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DGEN_DIR="$PWD/build/gen-stub"
+            -DWWHD_ONLINE=ON -DWWHD_ONLINE_SERVER_BUILD=OFF -DGEN_DIR="$PWD/build/gen-stub"
 
       - name: Build
         run: |

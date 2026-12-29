@@ -40,7 +40,8 @@ jobs:
             libcurl4-openssl-dev libvulkan-dev glslang-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers xvfb weston \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libegl1-mesa-dev libdecor-0-dev xcursor-themes \
-            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev ccache
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev ccache \
+            libavcodec-dev  # linux-gamepad's picture decoder: its test then decodes, not skips
 
       - name: Cache SDL3
         id: sdl3
@@ -69,10 +70,10 @@ jobs:
 
       - name: Configure
         run: |
-          python3 tools/recomp/stubgen.py build/gen-stub
+          python3 tools/recomp/stubgen.py build/gen-stub --online-hooks
           cmake -S . -B build/linux -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-            -DGEN_DIR="$PWD/build/gen-stub" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DWWHD_SETUP_GUI=ON
+            -DWWHD_ONLINE=ON -DGEN_DIR="$PWD/build/gen-stub" -DCMAKE_PREFIX_PATH="$HOME/sdl3" -DWWHD_SETUP_GUI=ON
 
       - name: Build
         run: |

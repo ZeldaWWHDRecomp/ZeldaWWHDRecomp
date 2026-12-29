@@ -1,0 +1,54 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "repo": "ZeldaWWHDRecomp/ZeldaWWHDRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Wind Waker HD (USA, Europe or Japan): disc image, Cemu archive or game folder",
+      "help": "Your own dump: a .wux or .wud disc image with its keys, a .wua, or an extracted folder with code, content and meta.",
+      "formats": [
+        { "type": "file", "extensions": ["wux", "wud"], "requires": ["disc-key", "common-key"] },
+        { "type": "file", "extensions": ["wua"] },
+        { "type": "folder" }
+      ]
+    },
+    {
+      "id": "disc-key",
+      "label": "The disc key of your disc image",
+      "help": "The .key file that came with your dump, or a Cemu keys.txt.",
+      "role": "key",
+      "formats": [{ "type": "file", "extensions": ["key", "txt", "bin"] }]
+    },
+    { "id": "common-key", "label": "Your Wii U common key", "role": "key", "shared": "wiiu.common-key" }
+  ],
+  "start": {
+    "program": ["Wind Waker HD.exe", "Wind Waker HD.app", "WindWakerHD.AppImage", "wind-waker-hd"]
+  },
+  "prepare": {
+    "program": ["Wind Waker HD.exe", "tools/setup-in-terminal.sh", "tools/Setup in Terminal.command"],
+    "args": [
+      "--console-setup",
+      "--yes",
+      "--no-launch",
+      "--source={input:game}",
+      "--disc-key={input:disc-key}",
+      "--common-key={input:common-key}"
+    ],
+    "label": "Building the game from your copy (several minutes)"
+  },
+  "settings": [
+    {
+      "id": "window",
+      "label": "Window",
+      "help": "How the TV window starts.",
+      "in": "args",
+      "choices": [
+        { "label": "As you left it", "args": [] },
+        { "label": "Full screen", "args": ["--fullscreen"] },
+        { "label": "Windowed", "args": ["--windowed"] }
+      ]
+    }
+  ],
+  "saves": ["{install}/data/save"]
+}

@@ -331,6 +331,23 @@ static void cancel_and_touch() {
     in.buttons = kButtonBits[0], in.now = d.t, in.touch = true, in.finger = f;
     d.ring.filter(in, d.env, d.last);
     assert(d.ring.sel() == -1);
+    // the finger lifts before the button's release arrives (#1112): the pick stays, letting go takes it
+    f.dx = x * 2, f.dy = -y * 2;
+    in.buttons = kButtonBits[0], in.now = d.t, in.touch = true, in.finger = f;
+    d.ring.filter(in, d.env, d.last);
+    assert(d.ring.sel() == 3);
+    const Finger up{};
+    for (int i = 0; i < 20; i++) {  // longer than the dwell: nothing changes while only the finger is up
+        d.t += 1.0 / 30;
+        in = PadIn{};
+        in.buttons = kButtonBits[0], in.now = d.t, in.touch = true, in.finger = up;
+        d.ring.filter(in, d.env, d.last);
+        assert(d.ring.open() && d.ring.sel() == 3 && d.ring.bag() == -1);
+    }
+    in = PadIn{};
+    in.buttons = 0, in.now = d.t, in.touch = true, in.finger = up;
+    d.ring.filter(in, d.env, d.last);
+    assert(!d.ring.open() && d.last.kind != Action::kNoAction);
     std::puts("cancel and touch ok");
 }
 

@@ -18,6 +18,7 @@
 // This file is the host-independent part (no SDL), so the selection rules are tested on any host
 // (motion_test); input_sdl.cpp applies them.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -69,5 +70,18 @@ Role role(bool on, const Pad& pad, const std::vector<Pad>& present);
 // Whether a sensor-only device's gyro feeds the Controller gyro source now: only while the controller in
 // use has no motion sensors of its own (no controller in use yet: yes), so two gyros never fight.
 bool sensor_only_feeds(bool active_known, bool active_has_motion);
+
+// ---- switching the Deck's gyro on (issue #1127) ----
+// SDL's HIDAPI Steam Deck driver reads the motion sensors but never switches them on, so in Game Mode they
+// only ran while Steam's controller layout used the gyro (or Steam's menu was open). While the Controller
+// gyro wants them, the port sends the controller the same "IMU mode" setting SDL's Steam Controller
+// driver sends: raw accelerometer and raw gyro. Sent again every second, since Steam writes its own
+// settings whenever it changes layout. It is never switched off again (that would take away Steam's gyro);
+// Steam's next layout change does that. WWHD_DECK_IMU=0 turns the sending off.
+constexpr uint64_t kImuResendMs = 1000;
+// a feature report: report id 0, "set settings values" (0x87), 3 bytes: setting 48 (IMU mode) = 0x0018
+using ImuReport = std::array<uint8_t, 65>;
+ImuReport imu_on_report();
+bool imu_report_due(uint64_t now_ms, uint64_t last_sent_ms);  // last_sent_ms 0: never sent
 
 }  // namespace deck_gyro

@@ -4,6 +4,8 @@
 // A Hello takes the GamePad when nobody has it, when it comes from the phone that has it (it
 // reconnected), or when the phone that has it stopped sending (kTimeout). Inputs are kept only from the
 // phone with the session and only when newer. Silence for kTimeout or a Bye ends the session.
+// Video, audio, rumble and text wait for the phone's first packet with its session: a Hello's source address
+// may be forged. A wrong session from that address puts this off by kGuessGap, so that guessing gets nowhere.
 //
 // Threads: the callbacks run on the server thread with its lock held: they must be short and must not
 // call back into the Server. Everything else is safe from any thread; stop() joins the thread.
@@ -23,7 +25,7 @@ namespace remote_pad {
 
 class Server {
 public:
-    static constexpr std::chrono::milliseconds kTimeout{1500};
+    static constexpr std::chrono::milliseconds kTimeout{1500}, kGuessGap{250};
 
     struct Snapshot {
         bool connected = false;
@@ -40,7 +42,7 @@ public:
         std::function<void(const Input&)> input;         // a newer Input from it
         std::function<void(const std::string& why)> disconnected;
         std::function<void()> keyframe;                  // the phone lost a piece of video
-        std::function<void(const Snapshot&)> flags;      // a repeated Hello changed what the phone wants
+        std::function<void(const Snapshot&)> flags;      // the phone takes video or audio from now on, or changed what it wants
         std::function<void(const std::string& name, uint32_t code)> pairing;  // show this code (a new one)
         std::function<void(const std::string& name)> paired;                 // trusted now (save the list)
         std::function<void(const TextInput&)> text_input;                    // the phone's text for a prompt
@@ -93,6 +95,8 @@ private:
     uint32_t peer_len_ = 0;
     std::chrono::steady_clock::time_point seen_{}, keepalive_{};
     uint32_t hello_nonce_ = 0;
+    bool confirmed_ = false;         // mu_: a packet with the session came from the phone's address
+    std::chrono::steady_clock::time_point guess_{};  // mu_: the last wrong session from an unconfirmed peer
     uint32_t video_frame_ = 0;       // mu_
     uint32_t rumble_seq_ = 0;        // mu_
     uint32_t audio_seq_ = 0;         // mu_

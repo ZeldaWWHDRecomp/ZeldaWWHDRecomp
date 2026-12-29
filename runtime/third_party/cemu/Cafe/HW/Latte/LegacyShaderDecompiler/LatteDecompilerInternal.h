@@ -232,6 +232,10 @@ struct LatteDecompilerShaderContext
 		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitUsesTexelCoordinates;
 		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitUsesLodBias; // WWHD: declares texNLodBias (options->emulateSamplerLodBias)
 		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitUsesSharpText; // WWHD: declares texNSharp (options->sharpTextTextures)
+		// WWHD: units read more than once, or with a texel offset (a pixel shader reading its own render target there
+		// reads other pixels than its own: no framebuffer fetch, LatteDecompiler_analyze)
+		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitFetchedOnce;
+		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitReadsElsewhere;
 		std::bitset<LATTE_NUM_MAX_TEX_UNITS> texUnitSetsCubeMapIndex; // WWHD: units a SET_CUBEMAP_INDEX writes (declares cubeMapArrayIndexN)
 		bool hasCubeMapTexture; // set to true if a cubemap texture is used
 		bool hasGradientLookup; // set to true if texture lookup with custom gradients is used

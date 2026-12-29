@@ -78,6 +78,47 @@ class MacSdkFallback(unittest.TestCase):
             with self.assertRaises(setup.SetupError):
                 setup.link_with_sdk_fallback(["clang++"], {"SDKROOT": "/chosen.sdk"})  # the player chose the SDK
             self.assertEqual(run.call_count, 1)
+class LinkerCrashRetry(unittest.TestCase):
+    # issue #1115 (Retroid Pocket 5): lld aborted by Android's pointer-tag check, both runs
+    CRASH = ("linking the game failed:\nPointer tag for 0xa8c8000000060106 was truncated, see "
+             "'https://source.android.com/devices/tech/debug/tagged-pointers'.\n"
+             "1  libwwhd-ld.lld-driver.so 0x0000005754f2eba4 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 68\n"
+             "libwwhd-clang-driver: error: linker command failed due to signal (use -v to see invocation)")
+
+    def _run(self, results):
+        cmds = []
+        def link(cmd, env):
+            cmds.append(cmd)
+            r = results[len(cmds) - 1]
+            if r:
+                raise setup.SetupError(r)
+        with mock.patch.object(setup, "link_with_sdk_fallback", side_effect=link), \
+             mock.patch.object(setup, "say") as say, mock.patch.object(setup.LOG, "write"):
+            try:
+                setup.link_retrying_crashed_lld(lambda a: ["clang++"] + a, ["-o", "game"], {})
+            finally:
+                self.cmds, self.said = cmds, " ".join(str(c) for c in say.call_args_list)
+        return cmds
+
+    def test_crashed_lld_links_again_on_one_thread(self):
+        self.assertEqual(self._run([self.CRASH, None]),
+                         [["clang++", "-o", "game"], ["clang++", "-o", "game", "-Wl,--threads=1"]])
+        self.assertIn("one thread", self.said)
+
+    def test_one_retry_only(self):
+        with self.assertRaises(setup.SetupError):
+            self._run([self.CRASH, self.CRASH])
+        self.assertEqual(len(self.cmds), 2)
+
+    def test_link_errors_and_other_linkers_are_not_retried(self):
+        with self.assertRaises(setup.SetupError):
+            self._run(["linking the game failed (exit code 1):\nld.lld: error: undefined symbol: foo"])
+        self.assertEqual(len(self.cmds), 1)
+        with self.assertRaises(setup.SetupError):  # ld64 / zig: no --threads=1 for them
+            self._run(["linking the game failed: clang: error: linker command failed due to signal"])
+        self.assertEqual(len(self.cmds), 1)
+
+
 class ShaderPreparationBoundary(unittest.TestCase):
     def test_unexpected_preparation_error_does_not_abort_setup(self):
         import shader_prebuild

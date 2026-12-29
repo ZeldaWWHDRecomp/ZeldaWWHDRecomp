@@ -11,3 +11,7 @@
 @028704CC # CalcLineRectImpl: after the automatic line break position is taken (the same, at spaces)
 0286E8B4  # nw::font::CharWriter::PrintGlyph: pen position and display list entry of each glyph
 028785C8  # nw::lyt::TextBox::DrawSelf: the text box (width, position, alignment) of the text being printed
+# The pirate password door (d_a_knob00), for Arabic translations that ask for the overheard password to be
+# given automatically (docs/rtl-text.md "Pirate password"). Both sites do nothing without that request.
+@021A4924 # daKnob00_c::actionPassward2: storing the keyboard state (r9) after the riddle
+@021A4784 # daKnob00_c::chkPassward: beq (CR0.EQ) to return today's answer, after the story check

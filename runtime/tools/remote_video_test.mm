@@ -214,6 +214,9 @@ int main() {
         hello.token = paired->token;
         phone.send(encode_hello(hello));
         assert(phone.frame() == std::nullopt && phone.session != 0);  // (the Welcome)
+        assert(!video_wanted());  // not before the phone shows that it got the Welcome
+        phone.send(encode_controller_info(phone.session, {}));
+        for (int i = 0; i < 100 && !video_wanted(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         assert(video_wanted());
 
         Decoder dec;

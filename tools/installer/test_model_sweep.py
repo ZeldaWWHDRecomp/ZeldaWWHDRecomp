@@ -40,6 +40,10 @@ class FakeGame:
         archives = [l for l in Path(env['WWHD_DSWEEP_ARCHIVES']).read_text().splitlines() if l]
         action = self.script.pop(0)
         progress = state / 'progress.txt'
+        if action == 'switch':  # #1101: an older game hands over to the selected code-mod build and ends
+            stdout.write(model_sweep.SWITCH_LINE.encode() + b'code-builds/0123/bin/wwhd\n')
+            stdout.flush()
+            return Proc(0)
         if action in ('title-lost', 'title-lost-stall'):
             # #690: the title went to the file select before the sweep began: no progress line; the game ends the
             # attempt (or, before the fix, stays there until setup's start-up time runs out)
@@ -143,7 +147,8 @@ class ModelSweepTests(unittest.TestCase):
         self.assertEqual(command[1:3], ['--game', str(self.game)])
         for key, value in (('WWHD_NO_AUDIO', '1'), ('WWHD_HIDDEN_WINDOWS', '1'), ('WWHD_NO_HOST_INPUT', '1'),
                            ('WWHD_DSWEEP', 'title,1,2'), ('WWHD_DSWEEP_EXIT', '1'), ('WWHD_RENDERER_RUNTIME', 'vulkan'),
-                           ('WWHD_SHADER_CACHE', 'live/shaders.bin'), ('WWHD_UNCAPPED', '1')):
+                           ('WWHD_SHADER_CACHE', 'live/shaders.bin'), ('WWHD_UNCAPPED', '1'),
+                           ('WWHD_KEEP_BUILD', '1')):  # #1101: this executable, not the selected code-mod build
             self.assertEqual(env[key], value)
         self.assertEqual(env['WWHD_HEADSTART'], '0')
         self.assertIn('door10', env['WWHD_DSWEEP_SKIP'].split(','))  # names that stop the game outside their room
@@ -199,6 +204,15 @@ class ModelSweepTests(unittest.TestCase):
         game = FakeGame(self, ['title-lost', 'title-lost', ('crash', 'Kn'), 'title-lost', 'title-lost', 'ok'])
         self.assertEqual(self.run_sweep(game), 'done')
         self.assertEqual(len(game.calls), 6)
+
+    def test_a_game_that_starts_another_build_fails_at_once_and_says_so(self):
+        # #1101: the game started the selected code-mod build and ended (exit 0); every attempt would do the same
+        game = FakeGame(self, ['switch', 'ok'])
+        log = []
+        self.assertEqual(self.run_sweep(game, log=log.append), 'failed')
+        self.assertEqual(len(game.calls), 1)
+        self.assertEqual(log[-1], 'Model preparation attempt 1 stopped: the game started another build '
+                                  '(code-builds/0123/bin/wwhd) instead of preparing models; giving up')
 
     def test_a_restart_during_the_sweep_skips_nothing_and_resumes(self):
         game = FakeGame(self, [('restart', 'Kn'), 'ok'])

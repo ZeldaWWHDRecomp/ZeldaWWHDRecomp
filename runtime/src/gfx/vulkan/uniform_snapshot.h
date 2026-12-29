@@ -93,6 +93,59 @@ public:
     return slice;
   }
 
+  // Zero-copy miss path for caller-owned render-thread scratch buffers (supportUniforms):
+  // when !directReads, swaps `ownedBytes` into the cache entry on a miss instead of copying it.
+  template<class Factory>
+  Slice get_owned(Device device, uint64_t generation, size_t slot,
+                  std::vector<uint8_t>& ownedBytes, bool directReads, Factory&& factory) {
+    if (!initialized_ || device_ != device || generation_ != generation) {
+      for (auto& entry : entries_) entry.clear();  // keeps the copies' capacity
+      device_ = device;
+      generation_ = generation;
+      initialized_ = true;
+    }
+    ++counters.lookups;
+    const size_t size = ownedBytes.size();
+    const void* bytes = size ? ownedBytes.data() : nullptr;
+    if (slot >= slotCount)
+      return std::forward<Factory>(factory)(bytes, size);
+    auto& last = entries_[slot];
+    if (last.valid && last.size == size) {
+      ++counters.checks;
+      bool equal;
+      if (!size) equal = true;
+      else {
+        ++counters.comparisons;
+        equal = last.knownZero ? all_zero(bytes, size)
+              : std::memcmp(bytes, last.direct ? last.slice.mapped : last.bytes.data(), size) == 0;
+      }
+      if (equal) {
+        ++counters.hits;
+        counters.reusedBytes += last.slice.size;
+        return last.slice;
+      }
+    }
+    const void* source = nullptr;
+    if (directReads) {
+      last.bytes.clear();
+      source = bytes;
+    } else if (size) {
+      last.bytes.swap(ownedBytes);
+      source = last.bytes.data();
+    }
+    auto slice = std::forward<Factory>(factory)(source, size);
+    if (slice.buffer && slice.mapped && slice.size == (size < 16 ? 16 : size)) {
+      last.slice = slice;
+      last.size = size;
+      last.valid = true;
+      last.knownZero = !size;
+      last.direct = directReads;
+    } else {
+      last.clear();
+    }
+    return slice;
+  }
+
   void reset() {
     for (auto& entry : entries_) entry.clear();
     initialized_ = false;

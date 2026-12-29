@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a placeholder build/gen for build checks without the game.
 
-usage: stubgen.py OUTDIR [--decomp-hooks FILE]
+usage: stubgen.py OUTDIR [--decomp-hooks FILE | --online-hooks]
 
 recomp.py needs your own cking.rpx. This script instead emits the same file layout (funcs.h,
 code_000.c, table.c, imports.c) with every guest function the runtime refers to (hooks and direct
@@ -10,6 +10,8 @@ runtime and renderer on any host, so CI and porting work can check the build; th
 cannot run the game (startup refuses it: the entry point matches no RPX).
 --decomp-hooks FILE: the same for the decomp build (CMake WWHD_DECOMP=ON): the listed functions are hooks
 as with recomp.py --decomp-hooks.
+--online-hooks: the same for online co-op (CMake WWHD_ONLINE=ON): online_hooks.txt's functions are hooks, as with
+recomp.py --online-hooks.
 """
 import glob
 import os
@@ -21,12 +23,14 @@ here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.normpath(os.path.join(here, "..", ".."))
 
 
-def hook_lists(decomp=False):
+def hook_lists(decomp=False, online=False):
     hooks, sites = set(), set()
     files = [os.path.join(here, "hooks.txt")] + sorted(glob.glob(os.path.join(glob.escape(here), "hooks_*.txt")))
     if decomp:  # the decomp build's own runtime replacements, as recomp.py --decomp-hooks reads them
         files += sorted(glob.glob(os.path.join(glob.escape(here), "decomp_only_hooks_*.txt")))
         files.append(os.path.join(here, "decomp_hostrt_hooks.txt"))  # the guest runtime's host replacements
+    if online:
+        files.append(os.path.join(here, "online_hooks.txt"))
     for hp in files:
         for line in open(hp):
             line = line.split("#")[0].strip()
@@ -56,9 +60,9 @@ def decomp_list(path):
     return out
 
 
-def main(outdir, decomp_hooks=None):
+def main(outdir, decomp_hooks=None, online=False):
     os.makedirs(outdir, exist_ok=True)
-    hooks, sites = hook_lists(decomp=bool(decomp_hooks))
+    hooks, sites = hook_lists(decomp=bool(decomp_hooks), online=online)
     if decomp_hooks:
         hooks |= decomp_list(decomp_hooks)
     funcs = sorted(runtime_refs() | hooks)
@@ -104,15 +108,24 @@ def main(outdir, decomp_hooks=None):
         f.write("placeholder from stubgen.py: %d stub functions, %d hooks, %d sites\n" % (len(funcs), len(hooks), len(sites)))
     if decomp_hooks:
         shutil.copyfile(decomp_hooks, os.path.join(outdir, "decomp_hooks.txt"))
+    # the marker CMake checks against WWHD_ONLINE, as recomp.py writes it
+    marker = os.path.join(outdir, "online_hooks.txt")
+    if online:
+        shutil.copyfile(os.path.join(here, "online_hooks.txt"), marker)
+    elif os.path.exists(marker):
+        os.remove(marker)
     print("wrote %s: %d stub functions, %d hooks, %d sites" % (outdir, len(funcs), len(hooks), len(sites)))
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
     decomp = None
+    online = len(args) == 2 and args[1] == "--online-hooks"
+    if online:
+        args = args[:1]
     if len(args) == 3 and args[1] == "--decomp-hooks":
         decomp = args[2]
         args = args[:1]
     if len(args) != 1:
         sys.exit(__doc__)
-    main(args[0], decomp)
+    main(args[0], decomp, online)

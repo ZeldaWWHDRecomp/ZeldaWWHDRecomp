@@ -125,7 +125,7 @@ MAC_SETUP_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleVersion</key><string>%s</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option or online voice chat. Singing: analysed for its pitch, never stored or sent. Voice chat: sent to the other players, never stored.</string>
 </dict></plist>
 """
 LINUX_SETUP_DESKTOP = """[Desktop Entry]
@@ -167,6 +167,8 @@ VENDORED_LICENSES = {
     "fmt (MIT)": "runtime/third_party/fmt/LICENSE",
     "ImGuizmo (MIT)": "runtime/third_party/imguizmo/LICENSE",
     "metal-cpp (Apache-2.0)": "runtime/third_party/metal-cpp/LICENSE.txt",
+    "SMAA (MIT)": "runtime/third_party/smaa/LICENSE.txt",
+    "AMD FidelityFX SDK, FSR 3 (MIT)": "runtime/third_party/fsr3/LICENSE.txt",
     "xxHash (BSD-2-Clause)": "runtime/third_party/xxhash/LICENSE",
 }
 # tools/bin/wwhd-rando (tools/rando, CMake -DWWHD_RANDO=ON): the in-app randomizer and its libraries
@@ -622,6 +624,12 @@ def copy_shader_template(source, destination):
     return False
 
 
+def copy_launcher_manifest(source, pkg):
+    """recomplauncher.json (docs/recomplauncher.md) at the release folder's top, so at the top of the zip and, through
+    appimage.py, at the AppImage's root. RecompLauncher and others read it from the release."""
+    copy(os.path.join(source, "recomplauncher.json"), os.path.join(pkg, "recomplauncher.json"))
+
+
 def copy_sdk_headers(pkg):
     """Shared by every platform: public declarations use wwhd/, never a game/ tree."""
     shutil.copytree(os.path.join(ROOT, "runtime", "include"), os.path.join(pkg, "sdk", "include"))
@@ -688,6 +696,8 @@ def main():
         # replaces the one before, and keys the prepared shaders by its pipeline identity
         "build_identity": 1,
     }
+    if on(cache_value(build, "WWHD_ONLINE")):
+        manifest["online"] = True  # setup translates the game with recomp.py --online-hooks
     if a.decomp_fast_build and not a.decomp_build:
         sys.exit("--decomp-fast-build needs --decomp-build (the plain build stays available: setup --decomp-plain)")
     if a.decomp_build:
@@ -705,9 +715,10 @@ def main():
         copy(os.path.join(ROOT, rel), os.path.join(pkg, rel))
     copy_shader_template(ROOT, pkg)
     for hp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp"))):
+        # online_hooks.txt: recomp.py --online-hooks (a release with online co-op)
         # decomp_only_* and decomp_hostrt_hooks.txt: the decomp version's translation in setup (recomp.py --decomp-hooks;
         # without the host runtime list the runtime's hostrt hooks miss their originals f_X_orig at the link)
-        if re.match(r"(decomp_only_|decomp_hostrt_)?hooks.*\.txt$", hp):
+        if re.match(r"(decomp_only_|decomp_hostrt_|online_)?hooks.*\.txt$", hp):
             copy(os.path.join(ROOT, "tools", "recomp", hp), os.path.join(pkg, "tools", "recomp", hp))
     # the address maps of the builds the port can be made from (tools/recomp/builds.py, docs/builds.md)
     for bp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp", "builds"))):
@@ -760,6 +771,7 @@ def main():
         add_setup_gui(pkg, a.platform, a.setup_gui, a.version)
 
     copy(os.path.join(ROOT, "README.md"), os.path.join(pkg, "README.md"))
+    copy_launcher_manifest(ROOT, pkg)
     copy(os.path.join(ROOT, "CHANGELOG.md"), os.path.join(pkg, "CHANGELOG.md"))
     lic = os.path.join(ROOT, "LICENSE")
     if os.path.isfile(lic):

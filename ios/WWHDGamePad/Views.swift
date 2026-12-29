@@ -65,7 +65,7 @@ struct ConnectView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let problem = link.browseProblem { Text(problem).foregroundStyle(.orange) }
-                        Text("On the Mac: Settings > Controls > iPhone GamePad > Use an iPhone as the GamePad. The Mac and this phone must be on the same Wi-Fi network.")
+                        Text("On the Mac: Settings > Controls > Phone GamePad > Use a phone as the GamePad. The Mac and this phone must be on the same Wi-Fi network.")
                     }
                 }
 

@@ -1,0 +1,98 @@
+# This build also compiles the game app's shared touch sources and their tests, so changes there run it, as does a
+# change to the game's protocol (ProtocolTest reads protocol.h and holds the reference bytes of protocol.cpp and
+# ProtocolTests.swift).
+name: android-gamepad
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android-gamepad/**"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchLayout.java"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchPresets.java"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchStick.java"
+      - "tools/android/TouchLayoutTest.java"
+      - "tools/android/TouchPresetsTest.java"
+      - "tools/android/TouchStickTest.java"
+      - "runtime/src/remote_pad/protocol.h"
+      - "runtime/src/remote_pad/protocol.cpp"
+      - "ios/WWHDGamePadTests/ProtocolTests.swift"
+      - ".github/workflows/android-gamepad.yml"
+  pull_request:
+    paths:
+      - "android-gamepad/**"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchLayout.java"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchPresets.java"
+      - "android/app/src/main/java/org/wwhdrecomp/wwhd/TouchStick.java"
+      - "tools/android/TouchLayoutTest.java"
+      - "tools/android/TouchPresetsTest.java"
+      - "tools/android/TouchStickTest.java"
+      - "runtime/src/remote_pad/protocol.h"
+      - "runtime/src/remote_pad/protocol.cpp"
+      - "ios/WWHDGamePadTests/ProtocolTests.swift"
+      - ".github/workflows/android-gamepad.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SDK_PLATFORM: platforms;android-36
+      SDK_BUILD_TOOLS: build-tools;35.0.0
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # As .github/actions/gradle-cache, under this build's own key: that action hashes android/ only, so a
+      # save from here would take android.yml's key. Saved on devel and main, restored elsewhere.
+      - name: Gradle cache key
+        id: gradle-key
+        run: |
+          echo "key=gradle-gamepad-v1-$ImageOS-${{ runner.arch }}-${{ hashFiles('android-gamepad/settings.gradle', 'android-gamepad/build.gradle', 'android-gamepad/app/build.gradle', 'android-gamepad/gradle.properties', 'android-gamepad/gradle/wrapper/gradle-wrapper.properties', 'android-gamepad/gradle/verification-metadata.xml') }}" >> "$GITHUB_OUTPUT"
+          echo "prefix=gradle-gamepad-v1-$ImageOS-${{ runner.arch }}-" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/.gradle
+          printf '%s\n' 'systemProp.org.gradle.internal.repository.max.tentatives=6' \
+            'systemProp.org.gradle.internal.repository.initial.backoff=2000' >> ~/.gradle/gradle.properties
+
+      - name: Gradle downloads (cached, saved)
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/devel' || github.ref == 'refs/heads/main')
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle-key.outputs.key }}
+          restore-keys: ${{ steps.gradle-key.outputs.prefix }}
+
+      - name: Gradle downloads (cached)
+        if: github.event_name == 'pull_request' || (github.ref != 'refs/heads/devel' && github.ref != 'refs/heads/main')
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle-key.outputs.key }}
+          restore-keys: ${{ steps.gradle-key.outputs.prefix }}
+
+      - name: Install the SDK packages
+        timeout-minutes: 15
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "$SDK_PLATFORM" "$SDK_BUILD_TOOLS"
+
+      - name: Build and test
+        run: android-gamepad/gradlew -p android-gamepad --no-daemon test assembleDebug

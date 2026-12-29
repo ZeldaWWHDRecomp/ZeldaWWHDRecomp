@@ -18,7 +18,7 @@
         <provider android:authorities="org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker" />
     </queries>
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- code mods' microphone (Mod SDK wwhd_mic_*): asked only when the player turns a singing option on -->
+    <!-- code mods' microphone (Mod SDK wwhd_mic_*) and online voice chat: asked only when the player turns one of them on -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -146,6 +146,9 @@
             </intent-filter>
         </activity>
 
+        <!-- Sync folder: the copy after playing, in its own process so it can wait for the game's to end -->
+        <service android:name=".SyncFolderJob" android:process=":savesync" android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- save export/import (launcher shortcuts); own process, so they can stop the game's -->
         <activity android:name=".ExportSaveActivity"
             android:label="@string/save_export"

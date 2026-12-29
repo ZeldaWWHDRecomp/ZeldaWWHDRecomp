@@ -92,6 +92,8 @@ jobs:
           java -cp build/setup-job-cleanup-test org.wwhdrecomp.wwhd.SetupJobCleanupTest
           javac -d build/setup-picker-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPicker.java tools/android/SetupPickerTest.java
           java -cp build/setup-picker-test org.wwhdrecomp.wwhd.SetupPickerTest
+          javac -d build/save-sync-test android/app/src/main/java/org/wwhdrecomp/wwhd/SaveSync.java android/app/src/test/java/org/wwhdrecomp/wwhd/SaveSyncTest.java
+          java -ea -cp build/save-sync-test org.wwhdrecomp.wwhd.SaveSyncTest
           javac -d build/fold-layout-test android/app/src/main/java/org/wwhdrecomp/wwhd/FoldLayout.java tools/android/FoldLayoutTest.java
           java -cp build/fold-layout-test FoldLayoutTest
           javac -d build/guest-tools-config-test android/app/src/main/java/org/wwhdrecomp/wwhd/GuestToolsConfig.java tools/android/GuestToolsConfigTest.java

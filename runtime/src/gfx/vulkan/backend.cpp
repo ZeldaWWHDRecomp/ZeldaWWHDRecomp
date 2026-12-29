@@ -40,6 +40,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "pass.h"
 #include "rendering_path.h"
 #include "stereo.h"
+#include "leiasr_present.h"
 #include "../hdr.h"
 #include "serial_pipelines.h"
 #include "bc_decoder_choice.h"
@@ -77,6 +78,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "present.h"
 #include "present_worker.h"
 #include "reproj.h"
+#include "hud_layout.h"
 #include "hidden_tv.h"  // WWHD_VK_SKIP_HIDDEN_TV (gpusave, on by default)
 #include "android_isolated_presenter.h"
 #include "presentation_queue.h"
@@ -107,6 +109,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "platform/touch_options.h"
 #include "runtime.h"
 #include "screenshot.h"
+#include "remote_pad/host_video.h"
 #include "shaders.h"
 #include "settings.h"
 #include "gpu_start_guard.h"
@@ -205,6 +208,38 @@ namespace gx2 { uint64_t flips_presented(); void checkpoint_vulkan_caches(); voi
 #else
 #define DRAWOFF_GPU_TIMING() false
 #define DRAWOFF_GPU_INTERVAL(ns) ((void)0)
+#endif
+// VK_KHR_portability_subset (MoltenVK): Vulkan headers 1.4.370 no longer declare it (it was in vulkan_beta.h). The
+// extension and its structures are unchanged on the drivers that report it, so the 1.4.363 declarations stand in.
+#ifndef VK_KHR_portability_subset
+#define VK_KHR_portability_subset 1
+#define VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"
+static constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR = VkStructureType(1000163000);
+static constexpr VkStructureType VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_PROPERTIES_KHR = VkStructureType(1000163001);
+typedef struct VkPhysicalDevicePortabilitySubsetFeaturesKHR {
+    VkStructureType sType;
+    void* pNext;
+    VkBool32 constantAlphaColorBlendFactors;
+    VkBool32 events;
+    VkBool32 imageViewFormatReinterpretation;
+    VkBool32 imageViewFormatSwizzle;
+    VkBool32 imageView2DOn3DImage;
+    VkBool32 multisampleArrayImage;
+    VkBool32 mutableComparisonSamplers;
+    VkBool32 pointPolygons;
+    VkBool32 samplerMipLodBias;
+    VkBool32 separateStencilMaskRef;
+    VkBool32 shaderSampleRateInterpolationFunctions;
+    VkBool32 tessellationIsolines;
+    VkBool32 tessellationPointMode;
+    VkBool32 triangleFans;
+    VkBool32 vertexAttributeAccessBeyondStride;
+} VkPhysicalDevicePortabilitySubsetFeaturesKHR;
+typedef struct VkPhysicalDevicePortabilitySubsetPropertiesKHR {
+    VkStructureType sType;
+    void* pNext;
+    uint32_t minVertexInputBindingStrideAlignment;
+} VkPhysicalDevicePortabilitySubsetPropertiesKHR;
 #endif
 
 extern uint32_t g_latteCpuVertexClasses;
@@ -858,7 +893,9 @@ static UploadSlice upload_slice(VkDeviceSize& size, VkDeviceSize& alignment, boo
   size = std::max<VkDeviceSize>(size,16);
   alignment = std::max<VkDeviceSize>(alignment,4);
   auto slice = [&](Renderer::UploadBlock& block) {
-    VkDeviceSize offset = ((block.used + alignment - 1) / alignment) * alignment;
+    VkDeviceSize offset = (alignment & (alignment - 1)) == 0
+        ? ((block.used + alignment - 1) & ~(alignment - 1))
+        : (((block.used + alignment - 1) / alignment) * alignment);
     if (offset > block.buffer.size || size > block.buffer.size - offset)
       return UploadSlice{};
     block.used = offset + size;
@@ -1299,6 +1336,9 @@ bool transition_image(Surface *s, VkImageLayout layout,
 #ifdef WWHD_DECOMP_FAST
   if (cheapib::g_b1_capturing) cheapib::b1_note_image(s);  // (cheapib b1: layouts before and after a captured call)
 #endif
+  if (!narrow_barriers() && s->layout == layout &&
+      layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && access == VK_ACCESS_SHADER_READ_BIT)
+    return false;
   const bool conservativePassBreak = s->layout != layout ||
       layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || access != VK_ACCESS_SHADER_READ_BIT;
   if (conservativePassBreak) stereo_release_texture(s);  // a texture both eyes sample
@@ -1663,6 +1703,13 @@ static void submit(VkSemaphore wait = VK_NULL_HANDLE,
     activate_submission(R.activeSubmission);
   }
 }
+#ifdef _WIN32
+void submit_before_external_work() {
+  const size_t slot = R.activeSubmission;
+  submit(VK_NULL_HANDLE, VK_NULL_HANDLE, true);
+  resolve_retained_submission(R.submissions[slot]);
+}
+#endif
 unsigned submission_pool_slots() { return submissionPoolSlots; }
 void peek_submitted() { peekSubmission = lastSubmissionSerial; }
 void peek_retire() {
@@ -3026,6 +3073,9 @@ static bool present(Screen &s) {
   if (&s == &R.tv && quest_theater::active() && !quest_theater::visible()) return false;
 #endif
   if (&s == &R.tv) present_held(true);  // the previous frame, if it is still held
+#ifdef _WIN32
+  if (&s == &R.tv) leiasr_frame();
+#endif
   if (handoff_trace::enabled()) handoff_trace::set_producer_frame(R.frame);
   if (presentObservation && &s == &R.tv) poll_present_observer();
   if(active_deferred_commands) {
@@ -3543,7 +3593,10 @@ void hidden_tv_materialize(const char* why) {
 }
 static void copy_to_scan_now(uint32_t cb, uint32_t target) {
   Surface *src = surface_from_color_buffer(cb);
-  if (target == 4 && !stereoEye) gamepad_backdrop_scan(src);
+  if (target == 4 && !stereoEye) {
+    gamepad_backdrop_scan(src);
+    reproj::gamepad_scan_source(src);  // (Off-TV Play's game picture, #988)
+  }
   copy_surface_to_scan(src, target);
 }
 static void copy_surface_to_scan(Surface* src, uint32_t target) {
@@ -3628,9 +3681,17 @@ static void copy_surface_to_scan(Surface* src, uint32_t target) {
   resample(src, s.buildingScan.get(), 1);
   // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
   // title, stereo 3D eyes) gets them on its scan, the whole picture, after FXAA (done here too, then)
-  if (target != 4 && render::post_color_active() && src->postFrame != R.frame &&
-      reproj::color_scan(s.buildingScan.get(), render::fxaa_before_hud() && !s.buildingScan->smoothed))
+  // (SMAA, #1033: such a picture is smoothed here too, the window composition has no SMAA of its own)
+  if (target != 4 && (render::post_color_active() || (render::smaa_before_hud() && !s.buildingScan->smoothed)) &&
+      src->postFrame != R.frame &&
+      reproj::color_scan(s.buildingScan.get(), (render::fxaa_before_hud() || render::smaa_before_hud()) && !s.buildingScan->smoothed))
     s.buildingScan->smoothed = true;
+  // Off-TV Play (One screen mode, #988; hud_layout.h): the game picture is on the GamePad scan. Without its own HUD
+  // point this frame (reproj.cpp layout) it gets sharpening and colour saturation here, on the whole picture.
+  // (Anti-aliasing stays the window composition's there, as before.)
+  if (target == 4 && render::post_color_active() && src->postFrame != R.frame &&
+      hud_layout::gamepad_game_picture(src->width, src->height))
+    reproj::color_scan(s.buildingScan.get(), false, "the GamePad picture, whole");
   if (target & 1)
     draw_mod_overlay(*s.buildingScan,s.buildingScanDisplayExtent);
   mark_gpu_written(s.buildingScan.get());
@@ -3771,6 +3832,19 @@ static void take_screenshots(const gfx::PresentPlan &plan) {
   LOG("[screenshot] frame %llu: recorded in %.2f ms (render thread)", (unsigned long long)(R.frame + 1),
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
+// true: that submission completed on the GPU. Never waits. `serial` 0 (recorded in this swap): set, not completed
+static bool readback_completed(size_t index, uint64_t &serial) {
+  auto &slot = R.submissions[index];
+  if (!serial) {  // the submission of that slot holds it now
+    serial = slot.serial;
+    return false;
+  }
+  // a slot reused for a newer submission retired ours first
+  if (!slot.pending && !slot.retainedUnsubmitted) return true;
+  if (slot.serial != serial) return true;
+  if (slot.retainedUnsubmitted || !try_record_submission(slot)) return false;
+  return vkGetFenceStatus(R.device, slot.fence) == VK_SUCCESS;
+}
 static void service_screenshots() {
   {
     std::lock_guard<std::mutex> lk(shotBuffersMu);
@@ -3779,17 +3853,7 @@ static void service_screenshots() {
     shotBuffersDone.clear();
   }
   for (auto it = pendingShots.begin(); it != pendingShots.end();) {
-    auto &slot = R.submissions[it->slot];
-    if (!it->serial) {  // recorded in this swap: the submission of that slot holds it now
-      it->serial = slot.serial;
-      ++it;
-      continue;
-    }
-    // a slot reused for a newer submission retired ours first
-    if(slot.retainedUnsubmitted && slot.serial==it->serial) { ++it;continue; }
-    if (slot.pending && slot.serial==it->serial && !try_record_submission(slot)) { ++it; continue; }
-    const bool done = !slot.pending || slot.serial != it->serial || vkGetFenceStatus(R.device, slot.fence) == VK_SUCCESS;
-    if (!done) {
+    if (!readback_completed(it->slot, it->serial)) {
       ++it;
       continue;
     }
@@ -3801,6 +3865,82 @@ static void service_screenshots() {
     screenshot::write_async(it->path, it->width, it->height, size_t(it->width) * 4, static_cast<const uint8_t *>(b.mapped),
                             std::move(owner), it->frame, it->tv, it->bgra);
     it = pendingShots.erase(it);
+  }
+}
+// A phone's GamePad screen (remote_pad/host_video.h): drawn and read back at each swap as screenshots are, never waiting.
+// All slots in use (the GPU or the encoder is behind): that frame is skipped.
+namespace {
+struct PhonePicture {
+  Surface target;
+  Buffer buffer{};
+  uint32_t width = 0, height = 0;
+  bool srgb = false, bgra = false, recorded = false;
+  VkFormat tvFormat = VK_FORMAT_UNDEFINED;
+  size_t slot = 0;
+  uint64_t serial = 0;  // 0: not submitted yet
+  uint64_t timeNs = 0;
+  std::atomic<bool> encoding{false};  // the encoder reads the buffer
+};
+std::array<PhonePicture, 3> phonePictures;
+void free_phone_picture(PhonePicture &p) {
+  if (p.target.image) destroy_surface_image(&p.target);
+  if (p.buffer.buffer) defer_buffer(p.buffer);
+  p.target = {};
+  p.buffer = {};
+}
+}  // namespace
+int phone_pictures_kept() {
+  return int(std::count_if(phonePictures.begin(), phonePictures.end(), [](const PhonePicture &p) { return p.target.image != VK_NULL_HANDLE; }));
+}
+static void take_phone_picture() {
+  const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
+  Surface *drc = R.drc.scan && R.drc.scan->image ? R.drc.scan.get() : nullptr;
+  int w = 0, h = 0;
+  if (!remote_pad::host_video_wanted()) {
+    for (auto &p : phonePictures)
+      if (p.target.image && !p.recorded && !p.encoding.load(std::memory_order_acquire)) free_phone_picture(p);
+    return;
+  }
+  if (!drc || !remote_pad::host_video_size(nominal_width(drc), nominal_height(drc), &w, &h)) return;
+  for (auto &p : phonePictures) {
+    if (p.recorded || p.encoding.load(std::memory_order_acquire)) continue;
+    const VkFormat tvFormat = R.tv.swapchain ? R.tv.swapFormat : VK_FORMAT_UNDEFINED;
+    if (p.width != uint32_t(w) || p.height != uint32_t(h) || p.srgb != R.drc.scanSrgb || p.tvFormat != tvFormat)
+      free_phone_picture(p);
+    p.width = uint32_t(w);
+    p.height = uint32_t(h);
+    p.srgb = R.drc.scanSrgb;
+    p.tvFormat = tvFormat;
+    try {
+      if (!record_gamepad_picture(p.target, p.buffer, p.width, p.height, p.bgra)) return;
+    } catch (const std::exception &e) {
+      LOG("[remote video] the GamePad picture was not drawn: %s", e.what());
+      free_phone_picture(p);
+      return;
+    }
+    p.recorded = true;
+    p.slot = R.activeSubmission;
+    p.serial = 0;
+    p.timeNs = now;
+    return;
+  }
+}
+static void service_phone_pictures() {
+  for (auto &p : phonePictures)
+    if (p.recorded && !p.serial) readback_completed(p.slot, p.serial);
+  for (;;) {  // oldest first
+    PhonePicture *oldest = nullptr;
+    for (auto &p : phonePictures)
+      if (p.recorded && (!oldest || p.timeNs < oldest->timeNs)) oldest = &p;
+    if (!oldest || !readback_completed(oldest->slot, oldest->serial)) return;
+    PhonePicture &p = *oldest;
+    p.recorded = false;
+    p.encoding.store(true, std::memory_order_relaxed);
+    remote_pad::host_video_frame({static_cast<const uint8_t *>(p.buffer.mapped), p.bgra, int(p.width), int(p.height), p.timeNs,
+        std::shared_ptr<const void>(&p, [](const void *q) {
+          const_cast<PhonePicture *>(static_cast<const PhonePicture *>(q))->encoding.store(false, std::memory_order_release);
+        })});
   }
 }
 namespace {
@@ -3890,7 +4030,23 @@ void begin_pipeline_pending_frame() {
     nextPipelineRepeatNs = std::max(nextPipelineRepeatNs, stutter::now() + uint64_t(16666667));
   }
 }
+int pending_present_hold_test() {
+  static const int value = [] {
+    const char* e = std::getenv("WWHD_TEST_1091_NO_HOLD");
+    const int v = e && *e ? std::atoi(e) : 0;
+    if (v) LOG("[vulkan] test: WWHD_TEST_1091_NO_HOLD=%d (a draw's descriptor binding does not hold back pending presentation%s)",
+               v, v >= 2 ? ", and crossed sets are bound" : "");
+    return v;
+  }();
+  return value;
+}
 void present_completed_frame_while_pipeline_pending() {
+  // a draw between its descriptor sets and their bind: no submission boundary now (PendingPresentHold, #1091)
+  if (pending_present_held()) {
+    static bool logged = false;
+    if (!logged) { logged = true; LOG("[vulkan] a pending pipeline inside a draw's descriptor binding: no repeated frame until the draw is bound (#1091)"); }
+    return;
+  }
   if(active_deferred_commands)active_deferred_commands->finish_exact();
   const auto started = stutter::now();
   if (!completedPresentPlanValid || started < nextPipelineRepeatNs) return;
@@ -4073,6 +4229,7 @@ void swap() {
     if(s==&R.drc)gamepad_backdrop_publish();
   }
   service_screenshots();
+  service_phone_pictures();
   const auto swapPhaseStarted=std::chrono::steady_clock::now();
 #ifdef __ANDROID__
   // Notify Java when it decided with another value: a setting transition, or the
@@ -4223,6 +4380,7 @@ void swap() {
   set_overlay_draw(overlayFrame);
   compose_headless_diagnostic(R.tv);
   take_screenshots(plan);
+  take_phone_picture();
   hidden_tv::end_frame();  // (hidden_tv.h: the TV copy was not needed)
 #ifdef __ANDROID__
   prepare_secondary_snapshot();
@@ -4310,6 +4468,7 @@ void swap() {
   }
   set_present_plan(nullptr);
   service_screenshots();  // this frame's: the submission that holds them
+  service_phone_pictures();
   backdropDemandFrame.publish();
   gamepad_backdrop_maintain();
   fallback_stats::complete_frame(R.frame);
@@ -5216,6 +5375,23 @@ static void init_device(std::vector<const char *> extensions,
     enabled12.samplerMirrorClampToEdge = VK_TRUE;
   }
   R.samplerMirrorClampToEdge = enabled12.samplerMirrorClampToEdge;
+#ifdef _WIN32
+  // sharing with Direct3D, for glasses-free 3D monitors (leiasr_present.h)
+  if (vulkan12 && available12.timelineSemaphore && has_extension(des, "VK_KHR_external_memory_win32") &&
+      has_extension(des, "VK_KHR_external_semaphore_win32")) {
+    de.push_back("VK_KHR_external_memory_win32");
+    de.push_back("VK_KHR_external_semaphore_win32");
+    enabled12.timelineSemaphore = VK_TRUE;
+    leiasr_device_supported(true);
+  } else {
+    // (a line for each missing piece: the LeiaSR status says "the log says why")
+    if (!vulkan12) LOG("[leiasr] not available: the device has no Vulkan 1.2");
+    else if (!available12.timelineSemaphore) LOG("[leiasr] not available: the device has no timeline semaphores");
+    if (!has_extension(des, "VK_KHR_external_memory_win32")) LOG("[leiasr] not available: the device has no VK_KHR_external_memory_win32");
+    if (!has_extension(des, "VK_KHR_external_semaphore_win32")) LOG("[leiasr] not available: the device has no VK_KHR_external_semaphore_win32");
+    leiasr_device_supported(false);
+  }
+#endif
 #ifdef WWHD_NATIVE_DRAW
   // shadow-slice instancing of described J3D depth draws (native_draw/j3d_desc_depth.h; off by default): gl_Layer
   // written by the vertex stage
@@ -5721,6 +5897,9 @@ void init() {
   if (!gfx::hidden::mode().presents())
     R.tv.visible = R.drc.visible = false;  // no drawables: pictures only reach frame / present dumps
   set_window_icons();
+#if defined(__linux__) && !defined(__ANDROID__)
+  remote_pad::load_boot_image(config::game_dir + "/meta/bootDrcTex.tga");  // (a phone GamePad's background)
+#endif
   uint32_t n;
   const char *const *se = SDL_Vulkan_GetInstanceExtensions(&n);
   if (!se)
@@ -6063,6 +6242,9 @@ static bool gamepad_touch(const SDL_Event& event) {
   switch (event.type) {
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
     if (event.button.button != SDL_BUTTON_LEFT) return false;
+    // the world editor's windows have the pointer: the click is theirs, not the GamePad picture's (which in
+    // One screen's Off-TV Play fills the whole TV window, so no left click ever reached the editor, #1145)
+    if (event.button.windowID == tvId && overlay::layer_takes_pointer()) return false;
     if (event.button.windowID == tvId && !overlay::captures() && gfx::view_button_enabled()) {
       float nx, ny;
       tv_window_point(event.button.x, event.button.y, nx, ny);
@@ -6407,13 +6589,15 @@ void run_main_loop() {
       if ((exitFrame && frame_count() >= exitFrame) || dsweep::exit_requested()) {
         SDL_Event quit{};quit.type=SDL_EVENT_QUIT;SDL_PushEvent(&quit);
       }
-      char title[160];
+      char title[192], limited[40] = "";
       int mode = interp::mode();
+      if (res_scale() < requested_res_scale() - 0.01f)
+        std::snprintf(limited, sizeof limited, " (limited to %.3gx)", double(res_scale()));
       std::snprintf(title, sizeof title,
-          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s",
+          "The Legend of Zelda: The Wind Waker HD (Vulkan) — %.0f fps%s%s · %gx%s%s",
           double(frames - titleFrames) / elapsed,
           mode ? " · " : "", mode ? interp::mode_name() : "",
-          double(requested_res_scale()), fxaa_enabled() ? " · FXAA" : "");
+          double(requested_res_scale()), limited, fxaa_enabled() ? " · FXAA" : "");
       if (gx2::uncapped()) std::strncat(title, " · UNCAPPED (debug)", sizeof title - std::strlen(title) - 1);
       SDL_SetWindowTitle(R.tv.window, title);
       titleFrames = frames;

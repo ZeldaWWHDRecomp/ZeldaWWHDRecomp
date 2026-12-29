@@ -98,6 +98,10 @@ void device_reset();  // discard pending motion/bias on rotation, background or 
 // rotation. Used under kDevice and kAuto like this device's own sensors, as a device of its own.
 void remote_sample(uint64_t timestamp_ns, const float gyro[3], const float accel[3], int quarter_turns);
 void remote_reset();  // the phone disconnected or rotated: discard its pending motion and bias
+// the SDL host, every update: Steam's menu pauses the controllers, so remote_sample drops the phone's
+// samples meanwhile, as the host drops its controllers' sensor events (macOS never sets it); resuming
+// discards the phone's bias and pending motion, as a reconnect does
+void set_remote_paused(bool paused);
 bool wants_device_sensors();
 void set_device_sensors_available(bool available);
 bool wants_controller_sensors();

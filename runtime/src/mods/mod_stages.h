@@ -133,6 +133,8 @@ bool switch_state(const std::string& mod, const std::string& name, int number, b
 // A stage name a save state names that can't be loaded now: a mod stage's name (by its form) that no
 // installed package makes and the game files don't have.
 bool missing(const std::string& stage);
+// a stage this game can load: a mod stage, or one its content has (a name another game sent: online co-op's join)
+bool exists(const std::string& stage);
 
 // The stages of the player's game files a mod stage can take as its template (the stage builder's --templates:
 // {stage, rooms, sky, doors}), read once; empty with `why` when the builder can't run.

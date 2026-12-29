@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // The microphone service's backend for the AppKit host (mic.h): macOS asks for permission the first time (the app's
 // NSMicrophoneUsageDescription; a plain binary started from a terminal gets the terminal's permission), then an
-// AudioQueue records 48 kHz mono floats, which go straight to the pitch analysis (mic::feed) and nowhere else.
+// AudioQueue records 48 kHz mono floats, which go to mic::feed (mic.h says
+// what takes them from there).
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <Foundation/Foundation.h>

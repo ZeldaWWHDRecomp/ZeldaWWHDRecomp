@@ -1,5 +1,8 @@
 // The common settings list (game_settings.h).
 #include "game_settings.h"
+#if WWHD_ONLINE
+#include "coop_settings.h"
+#endif
 #include "game_progress_host.h"
 #include "achievements_host.h"
 #include "achievements_page.h"
@@ -7,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <cstdio>
 #include <map>
 #include <atomic>
@@ -52,7 +56,7 @@ std::vector<Item>& registry() {
 }
 std::map<std::string, float> g_pending;  // id -> value posted, not yet applied (g_mu)
 
-const char* const kTabOrder[] = {"camera", "controls", "screen", "graphics", "game", "mods"};
+const char* const kTabOrder[] = {"camera", "controls", "screen", "graphics", "game", "online", "mods"};
 
 // a built-in mod's switch (mods/manager.cpp: the same entry the Mods tab switches)
 Item builtin_toggle(const char* tab, const char* mod_id, const char* label, const char* help) {
@@ -132,6 +136,7 @@ std::string tab_label(const std::string& tab) {
     if (tab == "screen") return "Screen";
     if (tab == "graphics") return "Graphics";
     if (tab == "game") return "Game";
+    if (tab == "online") return "Online";
     if (tab == "mods") return "Mods";
     return tab;
 }
@@ -605,11 +610,24 @@ void register_graphics() {
     }
     {
         Item it;
-        it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Edge smoothing (FXAA)", it.kind = Kind::Toggle;
-        it.help = "Softens jagged edges, at a small cost in sharpness.";
-        it.get = [backend] { return backend() && render::fxaa() ? 1.0f : 0.0f; };
-        it.set = [](float v) { saved([v] { render::set_fxaa(v >= 0.5f); }); };
-        it.enabled = [backend] { return backend() && render::feature_available(render::kFeatureFXAA); };
+        it.id = "graphics.depth-of-field", it.tab = "graphics", it.label = "Depth of field", it.kind = Kind::Toggle;
+        it.help = "The game's blur of distant objects. Off shows them sharply.";
+        it.get = [] { return render::depth_of_field() ? 1.0f : 0.0f; };
+        it.set = [](float v) { saved([v] { render::set_depth_of_field(v >= 0.5f); }); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        // (the id stays: the Settings page's saved place) Original, Off, FXAA, SMAA or Temporal (#1033, #1056; shown in
+        // render::aa::kShown's order)
+        it.id = "graphics.fxaa", it.tab = "graphics", it.label = "Anti-aliasing", it.kind = Kind::Choice;
+        it.help = "Smooths jagged edges. Original: the game's own, as on the Wii U. Off: none. FXAA: fast, a little soft. "
+                  "SMAA: sharper, a little more work for the GPU. Temporal (experimental): smoothest on still pictures, can "
+                  "leave trails behind moving things.";
+        it.choices.assign(std::begin(render::aa::kShownNames), std::end(render::aa::kShownNames));
+        it.get = [backend] { return backend() ? float(render::aa::shown_index(render::aa_mode())) : 0.0f; };
+        it.set = [](float v) { saved([v] { render::set_aa_mode(render::aa::mode_of_shown(int(std::lround(v)))); }); };
+        it.enabled = [backend] { return backend(); };
         add(std::move(it));
     }
     {
@@ -1064,6 +1082,9 @@ void register_builtin() {
 #endif
     register_graphics();
     register_game();
+#if WWHD_ONLINE
+    mods::coop::settings_ui::register_page_items();  // the Online tab (coop_settings.cpp)
+#endif
     register_mod_options();
 }
 

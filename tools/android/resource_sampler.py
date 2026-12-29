@@ -61,6 +61,10 @@ class ResourceSampler:
     def _read(self, *command):
         return self.shell(*command).decode()
 
+    def _processes(self, role):
+        tree = process_tree(self._read("ps", "-A", "-o", "PID,PPID,NAME"), self.package)
+        return {pid for pid, found in tree.items() if found == role}
+
     def _sample(self):
         started = time.monotonic()
         sample = {"start_seconds": started - self.origin, "processes": []}
@@ -76,7 +80,17 @@ class ResourceSampler:
             selected = process_tree(self._read("ps", "-A", "-o", "PID,PPID,NAME"), self.package)
             missing = []
             reasons = {}
-            for pid, role in selected.items():
+            # A compiler child lives for seconds and each read takes a part of one: children go first,
+            # before the app's own processes, which stay for the whole build.
+            children = [pid for pid, role in selected.items() if role == "native_child"]
+            apps = [pid for pid, role in selected.items() if role == "app"]
+            changed = False
+            for pid in children + apps:
+                if apps and pid == apps[0]:
+                    # The children just measured must still be the whole set. One that ends or starts
+                    # while the app's processes are read next takes nothing from that.
+                    changed = self._processes("native_child") != set(children)
+                role = selected[pid]
                 if self.done.is_set() or time.monotonic() - started > 10:
                     missing.append(pid)
                     continue
@@ -91,10 +105,9 @@ class ResourceSampler:
                     missing.append(pid)
                     reasons[str(pid)] = {"role": role, "error_type": type(failure).__name__,
                                          "output": " ".join(output.split())[:200]}
-            after = process_tree(self._read("ps", "-A", "-o", "PID,PPID,NAME"), self.package)
             sample["missing_pids"] = missing
             if reasons: sample["missing_reasons"] = reasons
-            sample["process_set_changed"] = set(after) != set(selected)
+            sample["process_set_changed"] = changed or self._processes("app") != set(apps)
             sample["memory_complete"] = bool(selected) and not missing and not sample["process_set_changed"]
             sample["sum_pss_bytes"] = sum(p["pss_bytes"] for p in sample["processes"])
             sample["sum_rss_bytes"] = (sum(p["rss_bytes"] for p in sample["processes"])
@@ -128,7 +141,7 @@ class ResourceSampler:
         gaps = [b["start_seconds"] - a["start_seconds"] for a, b in zip(self.samples, self.samples[1:])]
         return {
             "scope": "app processes and descendants; sequential PSS/RSS reads; app-private allocated blocks; shared /data free blocks",
-            "limitations": "Sampled maxima can miss short-lived children and peaks. Reads are not simultaneous. RSS sums double-count shared pages. /data free-space changes include unrelated system work. Sampling adds work to the emulator. APK/native installation and external storage are excluded from private allocation.",
+            "limitations": "Sampled maxima can miss short-lived children and peaks. Reads are not simultaneous: native children first, checked as an unchanged set, then the app processes. RSS sums double-count shared pages. /data free-space changes include unrelated system work. Sampling adds work to the emulator. APK/native installation and external storage are excluded from private allocation.",
             "requested_delay_seconds": self.interval,
             "max_observed_start_gap_seconds": max(gaps, default=0),
             "max_sample_duration_seconds": max((s["duration_seconds"] for s in self.samples), default=0),

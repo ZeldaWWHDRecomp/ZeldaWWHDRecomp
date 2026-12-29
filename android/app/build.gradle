@@ -84,7 +84,13 @@ android {
             if (toolchainPackage != null || extractorPackage != null || randoPackage != null) keepDebugSymbols += ['**/libwwhd-*.so']  // preserve pinned tool bytes
         }
     }
-    lint { abortOnError = false }
+    // No lint pass in release builds (lintVitalAnalyzeRelease): it never failed one (abortOnError is off), but it
+    // downloads lint's own dependencies from Maven Central on every release job, which the Gradle cache
+    // (.github/actions/gradle-cache) did not hold, and Maven Central answers that burst with 429.
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
 }
 
 dependencies {

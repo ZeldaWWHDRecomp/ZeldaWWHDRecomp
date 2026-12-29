@@ -64,6 +64,9 @@ void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's dr
 // runtime allocations) and guest memory (MEM2, runtime objects, fixed slots, foreground bucket,
 // MEM1; all-zero 64 KiB chunks are left out).
 #include "savestate.h"
+#if WWHD_ONLINE
+#include "mods/coop_pose.h"
+#endif
 #include "aspect.h"
 #include "savestate_native_gate.h"
 #include "mods/story_native_restore_resume.h"
@@ -102,6 +105,8 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "crashrec.h"
 #include "portable_state.h"
 #include "portable_restart.h"
+#include "state_files.h"
+#include "state_names.h"
 #include "fixed_seed.h"
 #include "hle/os_time.h"
 #include "state_memory.h"
@@ -154,6 +159,9 @@ mods::save_profile::Selection g_save_profile;
 mods::save_profile::Paths g_save_profile_paths;
 bool g_save_profile_configured=false,g_profile_state_dir_used=false;
 std::string g_profile_state_directory;
+// Chosen save folder's states/ (set by main after save_folder::startup) and the sync mode.
+std::string g_cloud_states_directory;
+int g_cloud_state_sync = 0;
 mods::save_profile::StateIdentity current_profile_identity() {
     return {g_save_profile.namespace_key(),g_save_profile.owner,g_save_profile.fingerprint};
 }
@@ -327,6 +335,24 @@ std::string state_dir() {
 }
 bool is_auto(int slot) { return slot > crashrec::kAutoBase && slot <= crashrec::kAutoBase + crashrec::kAutoSlots; }
 namespace conv = convenience;
+static_assert(state_files::kManualSlots == kSlots, "portable state slots must match state_files.h");
+static_assert(state_files::kAutoSaves == conv::kAutoSaves, "auto save slots must match state_files.h");
+// Synced portable slots live in the chosen save folder's states/; everything else stays local.
+bool slot_synced(int slot) {
+    if (g_cloud_states_directory.empty() || g_cloud_state_sync <= 0) return false;
+    if (slot >= 1 && slot <= kSlots) return state_files::sync_manual(slot, g_cloud_state_sync);
+    if (slot == conv::kLastSessionSlot) return state_files::sync_last_session(g_cloud_state_sync);
+    if (conv::is_auto_save(slot)) return state_files::sync_auto(slot - conv::kAutoSaveBase, g_cloud_state_sync);
+    return false;
+}
+std::string portable_state_dir(int slot) {
+    if (slot_synced(slot)) {
+        std::error_code ec;
+        std::filesystem::create_directories(g_cloud_states_directory, ec);
+        return g_cloud_states_directory;
+    }
+    return state_dir();
+}
 std::string slot_label(int slot) {
     if(slot==-1)return "Editor state";
     if (slot == conv::kLastSessionSlot) return "Last session";
@@ -334,15 +360,19 @@ std::string slot_label(int slot) {
     return is_auto(slot) ? "Automatic state " + std::to_string(slot - crashrec::kAutoBase) : "Slot " + std::to_string(slot);
 }
 std::string slot_path(int slot, const char* ext = "bin") {
+    const std::string extension = ext ? ext : "bin";
+    // Only the portable state file follows the cloud folder; full states, screenshots and temporary
+    // files of full states stay in the local states folder.
+    const std::string dir = extension == state_files::kExtension ? portable_state_dir(slot) : state_dir();
     // the convenience slots (save_convenience.h) hold portable states only
-    if (slot == conv::kLastSessionSlot) return state_dir() + "/last_session." + ext;
+    if (slot == conv::kLastSessionSlot) return dir + "/" + state_files::kLastSessionBase + "." + extension;
     if (conv::is_auto_save(slot)) {
         std::error_code ec;
-        std::filesystem::create_directories(state_dir() + "/autosave", ec);
-        return state_dir() + "/autosave/autosave" + std::to_string(slot - conv::kAutoSaveBase) + "." + ext;
+        std::filesystem::create_directories(dir + "/" + state_files::kAutoSubdir, ec);
+        return dir + "/" + state_files::kAutoSubdir + "/" + state_files::auto_base(slot - conv::kAutoSaveBase) + "." + extension;
     }
-    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + ext;  // crashrec.cpp
-    return state_dir() + "/slot" + std::to_string(slot) + "." + ext;
+    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + extension;  // crashrec.cpp
+    return dir + "/" + state_files::manual_base(slot) + "." + extension;
 }
 
 void build_uuid(uint8_t out[16]) {
@@ -964,6 +994,9 @@ bool do_load(const std::shared_ptr<Snapshot>& s) {
     r = s->section(kSecGx2);
     gx2_ss_load(r);
     guestmods::state_loaded();
+#if WWHD_ONLINE
+    mods::coop::state_loaded();  // (online co-op's puppets: GAPS C11)
+#endif
     interp::ss_reset();
     aspect::ss_load_particles(s->section(kSecAspectParticles));
     {  // the calendar clock continues from the state's (os_time::restored_bias)
@@ -1558,6 +1591,15 @@ bool write_text(const std::string& path, const std::string& text) {
 // right after capture_portable, so the mod progress is that same moment's. Both are written to temporary files
 // first: when either fails, the slot keeps its previous pair. Without story mods a file left beside the slot is
 // removed (it would belong to another state anyway).
+// A cloud app can hold a file open right when the rename lands (Windows): retry for about a second.
+bool replace_retry(const std::string& from, const std::string& to, int tries = 10, int wait_ms = 100) {
+    for (int i = 0; i < tries; i++) {
+        if (host::replace_file(from, to)) return true;
+        if (i + 1 < tries) std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+    }
+    return false;
+}
+
 bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
     std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
     if (text.empty()) return false;
@@ -1570,14 +1612,14 @@ bool write_portable(const std::string& path, const pstate::State& s, std::string
         why = "cannot write " + tmp;
         return false;
     }
-    if (!host::replace_file(tmp, path)) {
+    if (!replace_retry(tmp, path)) {
         remove(tmp.c_str());
         if (with_mods) remove(records_tmp.c_str());
         why = "write failed";
         return false;
     }
     if (with_mods) {
-        if (!host::replace_file(records_tmp, records)) {
+        if (!replace_retry(records_tmp, records)) {
             remove(records_tmp.c_str());
             why = "the mod progress could not be written";
             LOG("[savestate] %s: %s", records.c_str(), why.c_str());
@@ -1852,6 +1894,20 @@ int full_env() {  // 1 / 0 forced by the environment, -1 not forced
     return v;
 }
 
+// the player's names for slots 1..5 (state_names.h), read once
+std::mutex g_names_mu;
+bool g_names_read = false;
+state_names::Names g_names;
+std::string names_path() { return state_dir() + "/" + state_names::kFile; }
+const state_names::Names& slot_names() {  // (under g_names_mu)
+    if (!g_names_read) {
+        g_names_read = true;
+        std::string text, why;
+        if (read_text(names_path(), text, why)) g_names = state_names::parse(text);
+    }
+    return g_names;
+}
+
 // which file of a slot to load: the newer one
 bool newer_is_portable(int slot) {
     struct stat a{}, b{};
@@ -1982,7 +2038,27 @@ SlotInfo slot_info(int slot) {
         info.older_other = true;
         info.older_bytes = (uint64_t)st.st_size;
     }
+    if (info.used && slot >= 1 && slot <= kSlots) {
+        std::lock_guard<std::mutex> lk(g_names_mu);
+        info.name = slot_names()[size_t(slot)];
+    }
     return info;
+}
+
+bool set_slot_name(int slot, const std::string& name) {
+    if (slot < 1 || slot > kSlots) return false;
+    std::lock_guard<std::mutex> lk(g_names_mu);
+    state_names::Names names = slot_names();
+    names[size_t(slot)] = state_names::clean(name);
+    if (names == g_names) return true;
+    const std::string path = names_path(), tmp = path + ".tmp";
+    if (!write_text(tmp, state_names::format(names)) || !host::replace_file(tmp, path)) {
+        remove(tmp.c_str());
+        LOG("[savestate] %s could not be written: the names stay as they were", path.c_str());
+        return false;
+    }
+    g_names = names;
+    return true;
 }
 
 void request_save_full(int slot) {
@@ -2014,6 +2090,26 @@ void request_save(int slot, std::function<void(bool ok, const std::string& why)>
 void request_save(int slot) { request_save(slot, nullptr); }
 
 bool in_gameplay() { return quitprompt::gameplay_stage(stage_name()); }
+
+// online co-op's join (mods/coop_sync.cpp): the game as a portable state's text, taken now on the game thread, and a
+// load of one into the Quest Log being played (`done` once Link has arrived in its stage, or refused)
+bool capture_portable_text(Cpu* c, std::string& out, std::string& why) {
+    pstate::State s;
+    bool retry = false;
+    if (!gameplay_ready(why, retry) || !player_has_control(c, why) || !capture_portable(c, s, why)) return false;
+    out = pstate::write(s, why);
+    return !out.empty();
+}
+void request_load_portable_state(std::shared_ptr<pstate::State> s, std::function<void(bool,const std::string&)> done) {
+    LoadResult result(std::move(done)), replaced;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        replaced = g_pload.result;
+        g_pload = PendingPortable{std::move(s), 0, "", result};
+    }
+    replaced.complete(false, "superseded by a newer load request");
+}
+std::string area_name(const char* stage) { return area_label(stage); }
 
 void request_load_portable_file(const std::string& path) { request_load_portable_file(path,{}); }
 
@@ -2259,6 +2355,19 @@ void set_save_profile(const mods::save_profile::Selection& selected,const mods::
 }
 
 std::string states_dir() { return state_dir(); }
+uint64_t game_data_id() { return game_id(); }
+void set_cloud_states(const std::string& dir, int mode) {
+    mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
+    if (dir.empty() || mode == 0) {
+        g_cloud_states_directory.clear();
+        g_cloud_state_sync = 0;
+        return;
+    }
+    g_cloud_states_directory = dir;
+    g_cloud_state_sync = mode;
+}
+std::string synced_states_dir() { return g_cloud_states_directory; }
+int state_sync_mode() { return g_cloud_states_directory.empty() ? 0 : g_cloud_state_sync; }
 
 // ---- conveniences (save_convenience.h) ----
 namespace {
@@ -2373,7 +2482,7 @@ bool last_session_from_auto_save(const std::string& why) {
         out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         if (!in || bytes.empty() || !out) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
     }
-    if (!host::replace_file(tmp, target)) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    if (!replace_retry(tmp, target)) { remove(tmp.c_str()); LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
     LOG("[savestate] Last session written from %s (Link's place couldn't be saved at the quit: %s)", slot_label(slot).c_str(), why.c_str());
     return true;
 }
@@ -2482,7 +2591,14 @@ void service(Cpu* c) {
             int room = 0, point = 0, angle = 0, layer = -1;
             float x = 0, y = 0, z = 0;
             double secs = -1.0;
-            if (sscanf(item.c_str(), "%llu:%15[^:]:%d:@%f:%f:%f:%d", &frame, stage, &room, &x, &y, &z, &angle) == 7) {
+            if (sscanf(item.c_str(), "%llu:%15[^:]:%d:%d:%f:%f:%f", &frame, stage, &room, &point, &x, &y, &z) == 7) {
+                // (frame:stage:room:point:x:y:z: at that place, point ignored, as "go to" warps)
+                Warp w;
+                w.stage = stage, w.room = room, w.point = point, w.at_position = true;
+                w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
+                v.push_back({frame, w});
+                warp_secs.push_back(-1.0);
+            } else if (sscanf(item.c_str(), "%llu:%15[^:]:%d:@%f:%f:%f:%d", &frame, stage, &room, &x, &y, &z, &angle) == 7) {
                 Warp w;
                 w.stage = stage, w.room = room, w.angle = angle, w.at_position = true;
                 w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
@@ -2785,10 +2901,19 @@ void service_warp(Cpu* c) {
         st8(rs + 0, (uint8_t)p.w.room);
         st16(rs + 0x16, (uint16_t)p.w.angle);
         for (int i = 0; i < 3; i++) stf32(rs + 0x18 + 4 * i, p.w.pos[i]);
-        st32(rs + 0x24, (uint32_t)(p.w.room & 0x3F) | 0xFF000000u);
+        st32(rs + 0x24, (uint32_t)(p.w.room & 0x3F) | (p.w.on_ship ? 2u << 12 | 0x100u : 0u) | 0xFF000000u);
         stf32(rs + 0x28, 0.0);
         st32(rs + 0x2C, 0);
         point = 0xFFFF;
+        if (p.w.on_ship) {  // (as apply_portable: the turn-restart record with the boat at Link's place, start mode 2)
+            CallScope scope(c);
+            const uint32_t buf = scratch();
+            for (int i = 0; i < 3; i++) stf32(buf + 4 * i, p.w.pos[i] + (i == 1 ? 149.f : 0.f)), stf32(buf + 0x10 + 4 * i, p.w.pos[i]);  // (Link 149 over the boat, the sea_boat state)
+            const uint32_t param = (uint32_t)(p.w.room & 0x3F) | (2u << 12) | 0xFF000000u | 0x100u;
+            guest_call(c, fn_turnRestartSet, {sv + kTurnRestart, buf, (uint32_t)(uint16_t)p.w.angle, (uint32_t)(uint8_t)p.w.room, param,
+                                              buf + 0x10, (uint32_t)(uint16_t)p.w.angle, 1});
+            point = 0xFFFD;
+        }
     }
     for (int i = 0; i < 8; i++) st8(kNextStage + i, (uint8_t)name[i]);
     st16(kNextStage + 8, point);

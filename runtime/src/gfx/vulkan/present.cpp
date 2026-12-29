@@ -1,3 +1,4 @@
+#include "leiasr_present.h"
 #include "gamepad_backdrop_demand.h"
 #include "gamepad_backdrop.h"
 #include "gamepad_backdrop_present.h"
@@ -22,6 +23,8 @@
 #include "shaders.h"
 #include "settings.h"
 #include "mods/climb.h"
+#include "mods/cutscene_race.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/mods.h"  // MoveHud: the run/swim boost's bar (draw_mod_overlay)
 #include "overlay/guest_hud.h"
 #include "gfx/display_modes.h"
@@ -73,8 +76,14 @@ void main() {
  }
  vec3 c;
  if(params.aa!=0)c=fxaa(at);
+ else if(params.foot>4.0) {  // 5x / 6x in a small window: 4x4 bilinear taps, up to 8 texels wide
+  vec2 d=0.25*min(params.foot,8.0)/size;
+  c=vec3(0.0);
+  for(int y=0;y<4;++y)for(int x=0;x<4;++x)c+=texture(image,at+(vec2(x,y)-1.5)*d).rgb;
+  c*=1.0/16.0;
+ }
  else if(params.foot>1.25) {
-  vec2 d=0.25*min(params.foot,4.0)/size;
+  vec2 d=0.25*params.foot/size;
   c=0.25*(texture(image,at+vec2(-d.x,-d.y)).rgb+texture(image,at+vec2(d.x,-d.y)).rgb+
           texture(image,at+vec2(-d.x,d.y)).rgb+texture(image,at+vec2(d.x,d.y)).rgb);
  }else c=texture(image,at).rgb;
@@ -199,6 +208,13 @@ enum Kind : uint32_t { kImage, kImageBlend, kSolid, kHud, kMoveHud, kBackdrop,
 struct ScreenResources {
  bool drawable=false,captureTransfer=false; std::vector<VkImageView> views;
  Surface hdrTarget{}; // HDR10 output: the linear FP16 composition before PQ encoding
+};
+struct RunningPicture {  // a skipped cutscene's painted frames, blended (mods/cutscene_race.h)
+ Surface pictures[2]{};
+ unsigned current=0;
+ uint64_t frame=0;
+ bool shown=false;
+ std::chrono::steady_clock::time_point time{};
 };
 struct PresentCapture {
  std::string path;
@@ -428,6 +444,7 @@ void prepare_present_screen(Screen& screen,bool colorAttachmentSupported,bool ca
 // ---------------------------------------------------------------- composition
 namespace {
 const gfx::PresentPlan* currentPlan=nullptr;
+RunningPicture runningPicture;
 GamepadBackdropDemand backdropDemand;
 bool linear_filtering(VkFormat format) {
  const auto& properties=format_properties(format);
@@ -473,6 +490,11 @@ std::vector<char> hidden_quads(const std::vector<ComposeQuad>& quads,VkExtent2D 
  }
  return hidden;
 }
+// LeiaSR: the two eyes are side by side in the picture given to the weaver (and in screenshots); everything else
+// composed while the mode is on shows the left eye alone.
+bool leiaPair=false;
+struct LeiaPair { LeiaPair(){leiaPair=true;} ~LeiaPair(){leiaPair=false;} };
+bool eyes_packed() { return stereo::frame.mode!=stereo::Off&&(stereo::frame.mode!=stereo::LeiaSR||leiaPair); }
 // draw the quads into `view` (cleared to black first); `layout` is the target image's current layout
 void compose(VkImage image,VkImageView view,VkImageLayout& layout,VkExtent2D extent,VkFormat format,
              const std::vector<ComposeQuad>& quads,VkImageLayout finalLayout,int filter,bool fxaa,ImDrawData* overlay=nullptr,ResourceUse* use=nullptr,bool hdrOutput=false,
@@ -583,7 +605,7 @@ void compose(VkImage image,VkImageView view,VkImageLayout& layout,VkExtent2D ext
  record::vkCmdSetScissor(cmd,0,1,&scissor);
  if(gamepadOverlay)overlay_draw(gamepadOverlay,cmd,format,extent,targetLinear,-1,whiteScale);
  if(overlay) {
-  if (overlay == overlayDraw && overlayFrame.stereo_packed(stereo::frame.mode != stereo::Off, bool(stereoRight.scan))) {
+  if (overlay == overlayDraw && overlayFrame.stereo_packed(eyes_packed(), bool(stereoRight.scan))) {
    overlay_draw(overlay,cmd,format,extent,targetLinear,0,whiteScale);
    overlay_draw(overlay,cmd,format,extent,targetLinear,1,whiteScale);
   } else overlay_draw(overlay,cmd,format,extent,targetLinear,-1,whiteScale);
@@ -911,25 +933,63 @@ static void add_gamepad_backdrop(std::vector<ComposeQuad>& quads,VkExtent2D targ
  }
  insert_backdrop_bars(quads,index,bars);
 }
+// The game's picture among the quads becomes the running picture while a cutscene is skipped: once per frame the new
+// picture is blended over the last one.
+static void show_running_picture(std::vector<ComposeQuad>& quads) {
+ const auto view=mods::cutscene_skip_view();
+ if(!mods::cutrace::blends(view.since_begin,view.since_end)) { runningPicture.shown=false;return; }
+ const auto main=std::max_element(quads.begin(),quads.end(),[](const ComposeQuad& a,const ComposeQuad& b) {
+  const auto area=[](const ComposeQuad& q) { return q.solid||!q.image?-1.f:q.box.w*q.box.h; };
+  return area(a)<area(b);
+ });
+ if(main==quads.end()||main->solid||!main->image||!linear_filtering(main->image->fmt.pixel))return;
+ auto& running=runningPicture;
+ if(!running.shown||running.frame!=R.frame) {
+  const VkExtent2D extent{main->image->extent.width,main->image->extent.height};
+  const Surface& last=running.pictures[running.current];
+  const bool keep=running.shown&&last.image&&last.extent.width==extent.width&&last.extent.height==extent.height;
+  const unsigned next=1-running.current;
+  auto& picture=running.pictures[next];
+  if(picture.image&&(picture.extent.width!=extent.width||picture.extent.height!=extent.height))destroy_surface_image(&picture);
+  if(!picture.image) {
+   picture.width=picture.pitch=extent.width;picture.height=extent.height;picture.slices=picture.mips=1;picture.dim=1;
+   picture.format=0x820;picture.fmt=format_info(0x820,false); // GX2 FLOAT_R16_G16_B16_A16
+   create_surface_image(&picture,true,VkExtent3D{extent.width,extent.height,1});
+  }
+  const auto now=std::chrono::steady_clock::now();
+  std::vector<ComposeQuad> layers;
+  ComposeQuad layer;layer.box={0,0,float(extent.width),float(extent.height)};
+  if(keep) { layer.image=&running.pictures[running.current];layers.push_back(layer); }
+  layer.image=main->image;layer.sourceLinear=main->sourceLinear;
+  if(keep)layer.alpha=float(mods::cutrace::share(std::chrono::duration<double>(now-running.time).count()));
+  layers.push_back(layer);
+  compose(picture.image,picture.view,picture.layout,extent,picture.fmt.pixel,layers,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,0,false,nullptr,&picture.use);
+  running.current=next;running.frame=R.frame;running.time=now;running.shown=true;
+ }
+ main->image=&running.pictures[running.current];main->sourceLinear=false;
+}
 std::vector<ComposeQuad> screen_quads(Screen& screen,VkExtent2D target,int& filter) {
- if (&screen != &R.tv || stereo::frame.mode == stereo::Off) {
-  auto quads=screen_quads_mono(screen,target,filter);add_gamepad_backdrop(quads,target);return quads;
+ if (&screen != &R.tv || !eyes_packed()) {
+  auto quads=screen_quads_mono(screen,target,filter);
+  if(&screen==&R.tv)show_running_picture(quads);
+  add_gamepad_backdrop(quads,target);return quads;
  }
  // A selected stereo mode must never silently present a mono frame.
  // Wait for both eye scan buffers to be available.
  if (!stereoRight.scan) return {};
  auto logical = target;
- if (stereo::frame.mode == stereo::FullSBS) logical.width = std::max(1u,target.width/2);
+ const bool fullWidth=stereo::frame.mode==stereo::FullSBS||stereo::frame.mode==stereo::LeiaSR;
+ if (fullWidth) logical.width = std::max(1u,target.width/2);
  auto mono = screen_quads_mono(screen,logical,filter);
  add_gamepad_backdrop(mono,logical);
  std::vector<ComposeQuad> result;
  for (int eye=0;eye<2;++eye) for (auto q:mono) {
   if (q.image == screen.scan.get() && (eye != int(stereo::frame.swap))) q.image = stereoRight.scan.get();
   if (q.clipped) {
-   if(stereo::frame.mode==stereo::FullSBS)q.clip.x+=eye*logical.width;
+   if(fullWidth)q.clip.x+=eye*logical.width;
    else { auto r=stereo::pack({q.clip.x,q.clip.y,q.clip.w,q.clip.h},float(target.width),float(target.height),stereo::frame.mode,eye);q.clip={r.x,r.y,r.w,r.h}; }
   }
-  if (stereo::frame.mode == stereo::FullSBS) q.box.x += eye * logical.width;
+  if (fullWidth) q.box.x += eye * logical.width;
   else {
    auto r=stereo::pack({q.box.x,q.box.y,q.box.w,q.box.h},float(target.width),float(target.height),stereo::frame.mode,eye);
    q.box={r.x,r.y,r.w,r.h};
@@ -967,14 +1027,32 @@ bool draw_present_screen(Screen& screen,uint32_t imageIndex) {
   set_graphics_feature_available(GraphicsFeature::ScaleFilter,linear);
  }
  if(fxaa_enabled()&&!linear)exception_report::raise("FXAA requires linear scan-buffer filtering");
- int filter=0;auto quads=screen_quads(screen,screen.swapExtent,filter);
+ int filter=0;Surface* woven=nullptr;
+#ifdef _WIN32
+ // A glasses-free 3D monitor: both eyes side by side, woven for the panel, and the result 1:1 into the window.
+ // Not possible now (no runtime, the window on another monitor): the left eye alone, below.
+ if(&screen==&R.tv&&stereo::frame.mode==stereo::LeiaSR&&stereoRight.scan)if(Surface* pair=leiasr_begin(screen)) {
+  {
+   LeiaPair both;
+   const VkExtent2D extent{pair->width,pair->height};
+   auto eyes=screen_quads(screen,extent,filter);
+   compose(pair->image,pair->view,pair->layout,extent,pair->fmt.pixel,eyes,VK_IMAGE_LAYOUT_GENERAL,filter,fxaa_enabled(),
+           screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height),&pair->use);
+  }
+  woven=leiasr_weave();filter=0;
+ }
+#endif
+ std::vector<ComposeQuad> quads;
+ if(woven) {
+  ComposeQuad q;q.image=woven;q.box={0,0,float(woven->width),float(woven->height)};quads.push_back(q);
+ } else quads=screen_quads(screen,screen.swapExtent,filter);
  // Inspect actual guest quads, including GamePad PiP and the second stereo eye, not
  // the FP16 intermediate used for PQ encoding. Unknown/float formats need Peak metadata.
  screen.hdrScanBounded=std::all_of(quads.begin(),quads.end(),[](const ComposeQuad& q) {
   return q.solid || !q.image || q.box.w<=0 || q.box.h<=0 || bounded_color_format(q.image->fmt.pixel);
  });
  screen.hdrCompositionReady=true;
- auto* overlay=screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height);
+ auto* overlay=woven?nullptr:screen_overlay(screen,screen.swapExtent.width,screen.swapExtent.height);  // (in the pair already)
  if(screen.hdrPq) {
   // HDR10: compose and blend in linear FP16 scRGB exactly as for scRGB output, then
   // encode the whole picture to PQ (blending PQ-encoded values would not be linear).
@@ -1163,34 +1241,57 @@ std::vector<uint8_t> compose_offscreen(Screen& screen,uint32_t width,uint32_t he
  return rgba;
 }
 
+// an 8-bit image of the TV window's format: its pipeline exists (the GamePad window may have none)
+static void create_readback_target(Surface& target,uint32_t width,uint32_t height,bool srgb) {
+ target.width=width;target.height=height;target.format=srgb?0x41a:0x1a;target.fmt=format_info(target.format,false);
+ const VkFormat sf=R.tv.swapchain?R.tv.swapFormat:VK_FORMAT_UNDEFINED;
+ if(sf==VK_FORMAT_B8G8R8A8_UNORM||sf==VK_FORMAT_B8G8R8A8_SRGB||sf==VK_FORMAT_R8G8B8A8_UNORM||sf==VK_FORMAT_R8G8B8A8_SRGB)
+  target.fmt.pixel=sf;
+ create_surface_image(&target,true,VkExtent3D{width,height,1});
+}
+static bool bgra_target(const Surface& target) {
+ return target.fmt.pixel==VK_FORMAT_B8G8R8A8_UNORM||target.fmt.pixel==VK_FORMAT_B8G8R8A8_SRGB;
+}
+static void record_readback(Surface& target,const std::vector<ComposeQuad>& quads,int filter,Buffer& buffer) {
+ const VkExtent2D extent{target.extent.width,target.extent.height};
+ compose(target.image,target.view,target.layout,extent,target.fmt.pixel,quads,
+         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,filter,fxaa_enabled(),nullptr,&target.use);
+ if(!buffer.buffer)buffer=create_readback_buffer(VkDeviceSize(extent.width)*extent.height*4);
+ transition_image(&target,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+ transition_buffer(buffer,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
+ auto cmd=command_buffer();
+ VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={extent.width,extent.height,1};
+ record::vkCmdCopyImageToBuffer(cmd,target.image,target.layout,buffer.buffer,1,&region);
+ transition_buffer(buffer,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+}
+
+bool record_gamepad_picture(Surface& target,Buffer& buffer,uint32_t width,uint32_t height,bool& bgra) {
+ const Screen& drc=R.drc;
+ if(!drc.scan||!drc.scan->image||!sampleable(*drc.scan))return false;
+ if(!target.image)create_readback_target(target,width,height,drc.scanSrgb);
+ bgra=bgra_target(target);
+ ComposeQuad q;q.image=drc.scan.get();q.sourceLinear=drc.scanSrgb;q.box={0,0,float(width),float(height)};
+ record_readback(target,{q},0,buffer);
+ return true;
+}
+
 bool record_screenshot(Screen& screen,Buffer& buffer,uint32_t& width,uint32_t& height,bool& bgra) {
  if(!screen.scan||!screen.scan->image||!sampleable(*screen.scan))return false;
  const auto display=scan_display_extent(screen);
  width=display.width;height=display.height;
- if(&screen==&R.tv&&stereo::frame.mode==stereo::FullSBS)width*=2;
+ // (LeiaSR: the pair itself; the woven picture is only right on the panel, at its size)
+ LeiaPair both;
+ if(&screen==&R.tv&&(stereo::frame.mode==stereo::FullSBS||stereo::frame.mode==stereo::LeiaSR))width*=2;
  if(!width||!height)return false;
- const bool srgb=screen.scanSrgb;
- Surface target;target.width=width;target.height=height;target.format=srgb?0x41a:0x1a;target.fmt=format_info(target.format,false);
- // the TV window's format for both pictures: its pipeline exists (the GamePad window may have none)
- const VkFormat sf=R.tv.swapchain?R.tv.swapFormat:VK_FORMAT_UNDEFINED;
- if(sf==VK_FORMAT_B8G8R8A8_UNORM||sf==VK_FORMAT_B8G8R8A8_SRGB||sf==VK_FORMAT_R8G8B8A8_UNORM||sf==VK_FORMAT_R8G8B8A8_SRGB)
-  target.fmt.pixel=sf;
- bgra=target.fmt.pixel==VK_FORMAT_B8G8R8A8_UNORM||target.fmt.pixel==VK_FORMAT_B8G8R8A8_SRGB;
- create_surface_image(&target,true,VkExtent3D{width,height,1});
+ Surface target;
+ create_readback_target(target,width,height,screen.scanSrgb);
+ bgra=bgra_target(target);
  try {
   int filter=0;
   ComposeQuad q;q.image=screen.scan.get();q.sourceLinear=screen.scanSrgb;q.box={0,0,float(width),float(height)};
   auto quads=&screen==&R.tv&&stereo::frame.mode!=stereo::Off
       ? screen_quads(screen,{width,height},filter) : std::vector<ComposeQuad>{q};
-  compose(target.image,target.view,target.layout,VkExtent2D{width,height},target.fmt.pixel,quads,
-          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,0,fxaa_enabled(),nullptr,&target.use);
-  buffer=create_readback_buffer(VkDeviceSize(width)*height*4);
-  transition_image(&target,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_READ_BIT);
-  auto cmd=command_buffer();
-  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};region.imageExtent={width,height,1};
-  record::vkCmdCopyImageToBuffer(cmd,target.image,target.layout,buffer.buffer,1,&region);
-  derive_dependency(buffer.use,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT);
-  transition_buffer(buffer,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_HOST_READ_BIT);
+  record_readback(target,quads,0,buffer);
  }catch(...){destroy_surface_image(&target);if(buffer.buffer){defer_buffer(buffer);buffer={};}throw;}
  destroy_surface_image(&target);  // deferred: freed when this submission retired
  return true;
