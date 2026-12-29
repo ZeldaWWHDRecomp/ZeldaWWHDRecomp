@@ -22,9 +22,13 @@ HD (wwhd_src on decomp-actors, all functions verified against the binary):
   02720848/027207B0 (map, 220 B, zero); file trailer: format word 4 (0271FF4C stores it at
   +0x4D0 = save+0x1790) and the CRC-32 of the extra data (027201E4 -> 0273B264).
 """
+import os
 import struct
+import sys
 import unicodedata
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the release Python leaves this folder out (#280)
 
 # --------------------------------------------------------------------------------------------
 # Packed per-file save data (dSv_save_c_PACKED, 0x768 bytes) as both games write it to the card.
@@ -485,6 +489,38 @@ def repair_medli(raw, file=1):
     return bytes(out)
 
 
+def repair_gc(raw, resolve):
+    """Repair the Quest Logs an earlier gc2hd.py left without some HD rewards (#1151, gc_rules.py).
+    -> (new cking.sav, notes, [(Quest Log, name, places still without an answer)]). Only the save
+    blocks and their checksums change."""
+    import gc2hd
+    import gc_rules
+    slots, extras, _ = read_hd(raw)
+    out, notes, missing = bytearray(raw), [], []
+    for s, slot in enumerate(slots):
+        if get(slot, HD_FIELDS, "info.save_count") == b"\0\0":
+            continue
+        buf, mine = bytearray(slot), []
+        if gc_rules.never_saved_in_hd(buf):   # it still has GameCube meanings
+            buttons = get(buf, HD_FIELDS, "status_a.select_item")
+            mine += gc_rules.prepare(buf)
+            if any(v in (1, 2) for v in buttons[:3]):
+                mine.append("sail and Wind Waker taken off the item buttons")
+        elif not gc_rules.broken(slot):
+            continue
+        unanswered = gc2hd.resolve_places(buf, resolve, mine)
+        if unanswered:
+            missing.append((s + 1, _name_from_utf16(extras[s]["name"]), unanswered))
+        notes += ["Quest Log %d: %s" % (s + 1, n) for n in mine]
+        if not mine:
+            continue
+        start = s * HD_SLOT
+        out[start:start + GAMEDATA_SIZE] = buf
+        struct.pack_into(">II", out, start + HD_SLOT_USED, *hd_slot_checksum(out[start:start + HD_SLOT]))
+    read_hd(bytes(out))
+    return bytes(out), notes, missing
+
+
 def main():
     import argparse
     from pathlib import Path
@@ -495,12 +531,35 @@ def main():
     p.add_argument("save", type=Path, help="source cking.sav; never modified")
     p.add_argument("--file", type=int, choices=(1, 2, 3), default=1, help="Quest Log (default: 1)")
     p.add_argument("-o", "--output", type=Path, required=True, help="output folder (files must not already exist)")
+    p = sub.add_parser("repair-gc", help="repair a save an earlier gc2hd.py left without some HD rewards (#1151)")
+    p.add_argument("save", type=Path, help="source cking.sav; never modified")
+    p.add_argument("--resolve", action="append", metavar="[PLACE=]done|replay", help="without it: only report")
+    p.add_argument("-o", "--output", type=Path, help="output folder (files must not already exist)")
     a = ap.parse_args()
     try:
         raw = a.save.read_bytes()
-        repaired = repair_medli(raw, a.file)
+        if a.command == "repair-medli":
+            repaired, what = repair_medli(raw, a.file), "Quest Log %d restored to Hero's Sword" % a.file
+            suffix = "medli"
+        else:
+            import gc2hd
+            if "randomizer" in str(a.save.resolve()).lower():
+                raise HdError("this looks like a randomized game's save: its chests hold other items, so it "
+                              "is left alone")
+            resolve = gc2hd.parse_resolve(a.resolve)
+            repaired, notes, missing = repair_gc(raw, resolve)
+            if missing:
+                print(gc2hd.NeedsChoice(missing).text())
+                print("Nothing was written.")
+                ap.exit(gc2hd.NEEDS_CHOICE)
+            if not notes:
+                print("%s: nothing to repair" % a.save)
+                return
+            if a.output is None:
+                raise HdError("give -o OUTDIR")
+            what, suffix = "; ".join(notes), "gc"
         target = a.output / "cking.sav"
-        backup = a.output / "cking.sav.before-medli.bak"
+        backup = a.output / ("cking.sav.before-%s.bak" % suffix)
         if target.resolve() == a.save.resolve() or target.exists() or backup.exists():
             raise HdError("choose a new output folder; source and existing files cannot be overwritten")
         a.output.mkdir(parents=True, exist_ok=True)
@@ -509,9 +568,9 @@ def main():
             f.write(raw)
         with target.open("xb") as f:
             f.write(repaired)
-    except (HdError, OSError) as e:
+    except (HdError, GciError, OSError) as e:
         ap.exit(1, "%s\n" % e)
-    print("%s: Quest Log %d restored to Hero's Sword; other progress unchanged" % (target, a.file))
+    print("%s: %s; other progress unchanged" % (target, what))
     print("Original backup: %s (source was not modified)" % backup)
 
 

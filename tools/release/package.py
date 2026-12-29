@@ -77,6 +77,8 @@ TOOL_FILES = [
     "tools/story_mods/actor_animation.py",  # original skeletal clips in the native format
     "tools/savegame/gc2hd.py",
     "tools/savegame/wwsave.py",
+    "tools/savegame/gc_rules.py",
+    "tools/savegame/gcpicture.py",
     "tools/savegame/README.md",
 ]
 INSTALLER_FILES = [
@@ -168,6 +170,7 @@ VENDORED_LICENSES = {
     "ImGuizmo (MIT)": "runtime/third_party/imguizmo/LICENSE",
     "metal-cpp (Apache-2.0)": "runtime/third_party/metal-cpp/LICENSE.txt",
     "SMAA (MIT)": "runtime/third_party/smaa/LICENSE.txt",
+    "ww-gc2hd (MIT)": "tools/savegame/LICENSE.ww-gc2hd",
     "AMD FidelityFX SDK, FSR 3 (MIT)": "runtime/third_party/fsr3/LICENSE.txt",
     "xxHash (BSD-2-Clause)": "runtime/third_party/xxhash/LICENSE",
 }

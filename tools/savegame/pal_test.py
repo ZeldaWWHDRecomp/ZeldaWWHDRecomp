@@ -34,7 +34,7 @@ class PalTest(unittest.TestCase):
                     self.assertEqual(struct.unpack_from(">II", block), (language, 0))
                     self.assertEqual(struct.unpack_from(">I", block, 0x1FFC)[0], W.gc_checksum_card(block))
                 self.assertEqual(W.gc_pal_language(raw), language)
-                code, hd, report = gc2hd.convert_gci(bytes(raw))
+                code, hd, report = gc2hd.convert_gci(bytes(raw), rules=False)
                 self.assertEqual(code, b"GZLP01")
                 converted, extras, _ = W.read_hd(hd)
                 self.assertEqual([W.hd_name(e) for e in extras], ["André", "Œœ", "Link"])
@@ -49,13 +49,13 @@ class PalTest(unittest.TestCase):
                 _, restored = W.read_gci(back)
                 self.assertEqual(restored, converted)
                 self.assertEqual(W.gc_pal_language(back), language)
-                self.assertEqual(gc2hd.convert_gci(back)[1], hd)
+                self.assertEqual(gc2hd.convert_gci(back, rules=False)[1], hd)
 
     def test_card_language_is_not_slot_counter(self):
         raw = bytearray(W.write_gci(b"GZLP01", slots(), pal_language=4))
         struct.pack_into(">I", raw, W.GCI_HEADER + W.CARD_BLOCK, 0xFFFFFFFF)
         self.assertEqual(W.gc_pal_language(raw), 0)  # tww Restore clamps invalid language
-        converted, _, _ = W.read_hd(gc2hd.convert_gci(bytes(raw))[1])
+        converted, _, _ = W.read_hd(gc2hd.convert_gci(bytes(raw), rules=False)[1])
         self.assertEqual(W.get(converted[0], W.HD_FIELDS, "info.save_count"), b"\0\1")
         self.assertEqual(W.get(converted[2], W.HD_FIELDS, "info.save_count"), b"\0\0")
 
@@ -64,11 +64,11 @@ class PalTest(unittest.TestCase):
         off = W.GCI_HEADER + W.CARD_BLOCK + 8 + 0x770
         raw[off] ^= 1
         self.assertIsNotNone(W.read_gci(bytes(raw))[1][1])
-        gc2hd.convert_gci(bytes(raw))
+        gc2hd.convert_gci(bytes(raw), rules=False)
         raw[off + W.CARD_BLOCK] ^= 1
         self.assertIsNone(W.read_gci(bytes(raw))[1][1])
         with self.assertRaises(W.GciError):
-            gc2hd.convert_gci(bytes(raw))
+            gc2hd.convert_gci(bytes(raw), rules=False)
 
     def test_region_template_and_other_regions(self):
         template = W.write_gci(b"GZLE01", slots())
@@ -76,7 +76,7 @@ class PalTest(unittest.TestCase):
         self.assertEqual(pal[:6], b"GZLP01")
         self.assertEqual(pal[6:W.GCI_HEADER + W.CARD_BLOCK], template[6:W.GCI_HEADER + W.CARD_BLOCK])
         for code in (b"GZLE01", b"GZLJ01"):
-            W.read_hd(gc2hd.convert_gci(W.write_gci(code, slots()))[1])
+            W.read_hd(gc2hd.convert_gci(W.write_gci(code, slots()), rules=False)[1])
         with self.assertRaises(W.GciError):
             W.read_gci(pal, allow=(b"GZLE01",))
         for language in (-1, 5):
@@ -84,7 +84,7 @@ class PalTest(unittest.TestCase):
                 W.write_gci(b"GZLP01", slots(), pal_language=language)
 
     def test_mixed_hd_languages_require_override(self):
-        hd = gc2hd.convert_gci(W.write_gci(b"GZLP01", slots()))[1]
+        hd = gc2hd.convert_gci(W.write_gci(b"GZLP01", slots()), rules=False)[1]
         data, extras, _ = W.read_hd(hd)
         player = bytearray(extras[1]["player"])
         player[4] = 3
@@ -98,7 +98,7 @@ class PalTest(unittest.TestCase):
             root = Path(tmp)
             source = root / "pal.gci"
             source.write_bytes(W.write_gci(b"GZLP01", slots(), pal_language=2))
-            subprocess.run([sys.executable, str(base / "gc2hd.py"), str(source), "-o", str(root / "hd")], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(base / "gc2hd.py"), str(source), "-o", str(root / "hd"), "--resolve", "done"], check=True, capture_output=True)
             subprocess.run([sys.executable, str(base / "hd2gc.py"), str(root / "hd/cking.sav"), "-o", str(root / "back.gci"), "--code", "GZLP01", "--pal-language", "german"], check=True, capture_output=True)
             self.assertEqual(W.gc_pal_language((root / "back.gci").read_bytes()), 1)
             # Use a normal HD file whose internal GameCube name is empty.
