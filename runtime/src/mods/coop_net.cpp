@@ -556,11 +556,24 @@ void poll(Handler& h) {
 #endif
     VIA_SERVER(poll(h));
     if (g_sock == kNoSocket) return;
+    // (test aid: WWHD_COOP_STALL=AFTER:FOR, in ms: the game thread stands still once, AFTER this game is in a session)
+    static const char* stall = getenv("WWHD_COOP_STALL");
+    static uint32_t stall_at = 0;
+    if (stall && (g_link[0].on || g_link[1].on)) {
+        if (!stall_at) stall_at = now_ms() + (uint32_t)strtoul(stall, nullptr, 10);
+        if ((int32_t)(now_ms() - stall_at) >= 0) {
+            const char* d = strchr(stall, ':');
+            std::this_thread::sleep_for(std::chrono::milliseconds(d ? strtoul(d + 1, nullptr, 10) : 0));
+            stall = nullptr;
+        }
+    }
     const uint32_t now = now_ms();
     // this game stood still itself: the others get the whole timeout again to be heard (their packets may not all be
     // waiting)
-    if (const uint32_t was = g_pulse.polled; was && now - was > 1000)
+    if (const uint32_t was = g_pulse.polled; was && now - was > 1000) {
+        mods::trace("coop: this game stood still for %u ms", now - was);
         for (Link& l : g_link) if (l.on && (int32_t)(now - l.heard) > 0) l.heard = now;
+    }
     pulse_update(now);
     uint8_t buf[8192];
     sockaddr_in from{};
