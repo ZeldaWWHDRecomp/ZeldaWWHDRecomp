@@ -8,6 +8,13 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Co-op for up to four players (early version).** **Settings › Online**: one player hosts, the others join with the
+  host's code. No server is needed. Hosts accept players from the local network or a VPN only, unless you allow
+  internet addresses; traffic is not encrypted, so use a VPN to play over the internet. **Voice chat** is off until
+  each player turns it on; there is no echo cancellation. Co-op is off by default, needs your own copy of the game on
+  each computer, and has not yet been tested between two computers. Not on Android or in the decomp version yet.
+  Builds on Galvakron's and AsadSi's multiplayer work; voice chat from AsadSi's Co-op 1.0 (thanks @AsadSi and
+  @Galvakron).
 - **New Settings layout.** Settings now sort every option by what you want to do: Quick setup, Game, Controls,
   Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and their help
   texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced switch per
