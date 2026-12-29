@@ -6,6 +6,10 @@
 // turns the option that asked off again (guest_mods.cpp). When no mod wants it any more the device closes at once.
 // The sound is analysed for its pitch as it comes (platform/mic_pitch.h) and dropped: never kept, written, logged
 // or sent anywhere; mods get only the pitch, its loudness and clarity.
+#if WWHD_ONLINE
+// The one other consumer is online co-op's voice chat (mods/coop_voice.h), off by default: while a player has it on,
+// want_pcm gives it the samples at 16 kHz, which it sends to the other players and keeps nowhere.
+#endif
 //
 // Backends (one per host): platform/mic_apple.mm (AppKit host: AVFoundation permission, AudioQueue input),
 // platform/mic_sdl.cpp (SDL host, Android included: SDL_RequestAndroidPermission, SDL recording stream);
@@ -32,6 +36,13 @@ bool latest(Pitch& p, uint64_t& serial);
 void service();
 // the state went to kDenied since the last call (game thread: the port turns the asking options off)
 bool take_denied();
+
+#if WWHD_ONLINE
+// ---- raw sound, for online co-op's voice chat alone
+constexpr int kPcmRate = 16000;
+void want_pcm(bool on);                     // opens the device like a mod's want(); off: what was waiting is dropped
+size_t take_pcm(int16_t* out, size_t most); // mono samples at kPcmRate since the last call (at most 1 s is kept)
+#endif
 
 // ---- for the backends
 // the samples of the device (mono, -1..1; the capture thread), at `rate`

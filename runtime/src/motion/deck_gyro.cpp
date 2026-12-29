@@ -109,4 +109,17 @@ Role role(bool on, const Pad& pad, const std::vector<Pad>& present) {
 
 bool sensor_only_feeds(bool active_known, bool active_has_motion) { return !active_known || !active_has_motion; }
 
+ImuReport imu_on_report() {
+    ImuReport r{};
+    r[1] = 0x87;  // ID_SET_SETTINGS_VALUES
+    r[2] = 3;     // one setting: number (1 byte), value (2 bytes, little endian)
+    r[3] = 48;    // SETTING_IMU_MODE
+    r[4] = 0x18;  // send raw accelerometer (0x08) and raw gyro (0x10)
+    return r;
+}
+
+bool imu_report_due(uint64_t now_ms, uint64_t last_sent_ms) {
+    return !last_sent_ms || now_ms - last_sent_ms >= kImuResendMs;
+}
+
 }  // namespace deck_gyro

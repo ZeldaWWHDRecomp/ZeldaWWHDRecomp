@@ -301,6 +301,25 @@ void invalidate_surface_cache(decltype(Renderer::surfaces)& surfaces,
 // Render-thread checkpoint; failures leave the cache dirty for a later retry.
 void save_pipeline_cache(bool shutdown = true);
 void present_completed_frame_while_pipeline_pending();
+// Held while a draw resolves and binds its descriptor sets (issue #1091): a pipeline or shader that compiles in
+// the middle of that (the full-resolution shadow stand-in's helper passes, a scaled copy, ...) waits without the
+// repeated presentation above. That presentation submits the command buffer and activates the next submission slot,
+// so the vertex stage's set (and its uniform slices), made in the old slot, would be bound in the new one: with
+// descriptor tokens a stale token (abort), without them a set whose pool is reset while the new slot still uses it
+// (device lost). Per thread (draw_thread_state.h), nests.
+namespace thread_state {
+DRAW_THREAD_VAR(presentHolds, unsigned)
+}  // namespace thread_state
+struct PendingPresentHold {
+  PendingPresentHold() { ++thread_state::presentHolds(); }
+  ~PendingPresentHold() { --thread_state::presentHolds(); }
+  PendingPresentHold(const PendingPresentHold&) = delete;
+  PendingPresentHold& operator=(const PendingPresentHold&) = delete;
+};
+// test switch WWHD_TEST_1091_NO_HOLD: 1 the hold is ignored (draw() then leaves out a draw whose sets crossed a slot),
+// 2 also without draw()'s check (the behaviour before the fix)
+int pending_present_hold_test();
+inline bool pending_present_held() { return thread_state::presentHolds() != 0 && !pending_present_hold_test(); }
 void begin_pipeline_pending_frame();
 // Only guest GX2Flush uses this asynchronous path. flush() remains a drain for
 // readbacks and renderer tools; final presentation also waits synchronously.

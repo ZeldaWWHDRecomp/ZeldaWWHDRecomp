@@ -27,6 +27,7 @@ import java.util.Locale;
 //   stay writable.
 // - Console key files are never shown, wherever they are.
 // - A save changed while the game is running is picked up at the next start.
+// - Sync folder's backups (save-sync-backups/<date>, SyncFolder) are here too, like any other folder.
 //
 // Document IDs are "root" and "root/<path relative to the folder>".
 public final class GameFilesProvider extends DocumentsProvider {

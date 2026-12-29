@@ -9,12 +9,25 @@
 
 // Output packing is independent of the aspect ratio of one eye.
 namespace stereo {
-enum Mode { Off, HalfSBS, FullSBS, TAB, Count };
+// LeiaSR: a glasses-free 3D monitor (vulkan/leiasr.h); both eyes at full size, woven for the panel. Where it
+// cannot be woven the left eye is shown alone.
+enum Mode { Off, HalfSBS, FullSBS, TAB, LeiaSR, Count };
+// the runtime is x64 only: Windows on ARM does not offer the mode
+#if defined(_WIN32) && !defined(_M_ARM64) && !defined(__aarch64__)
+#define WWHD_LEIASR 1
+#endif
+inline constexpr bool available(int mode) {
+#if WWHD_LEIASR
+    return mode >= Off && mode < Count;
+#else
+    return mode >= Off && mode < LeiaSR;
+#endif
+}
 inline constexpr float eyeDistanceAtUnitDepth = 3.2f;
 inline std::atomic<int> requestedMode{Off};
 inline std::atomic<float> requestedDepth{1.0f}, requestedConvergence{600.0f};
 inline std::atomic<bool> requestedSwap{false};
-inline void set_mode(int v) { requestedMode = v >= Off && v < Count ? v : Off; }
+inline void set_mode(int v) { requestedMode = available(v) ? v : Off; }
 inline void set_depth(float v) { requestedDepth = std::isfinite(v) ? std::clamp(v, 0.0f, 5.0f) : 1.0f; }
 inline void set_convergence(float v) { requestedConvergence = std::isfinite(v) ? std::clamp(v, 10.0f, 10000.0f) : 600.0f; }
 struct Frame {

@@ -4,7 +4,13 @@
 #include "mods/achievements_host.h"
 #include "interp.h"
 #include "aspect.h"
+#include "gfx/taa.h"
 #include "interp_prerun_cams.h"
+#if WWHD_ONLINE
+#include "mods/coop_pose.h"
+#include "mods/coop_sync.h"
+#include "mods/coop_world.h"
+#endif
 #include "dsweep.h"
 #include "mods/story_native_restore_resume.h"
 namespace ax { void step_clock_release(); }  // hle/ax.cpp (WWHD_TEST_STEP_CLOCK)
@@ -12,6 +18,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include "countdown.h"
 #include "mods/guest_mods.h"
 #include "mods/mods.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/packages.h"
 // Frame interpolation (60, 120 or 240 fps output, game logic unchanged at 30 steps per second).
 //
@@ -43,6 +50,7 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #include <initializer_list>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -89,11 +97,12 @@ namespace interp {class NativeResumeBoundaryIssuer {public:static void after_ser
 #endif
 #include "mods/link_appearance.h"
 #include "mods/link_masks.h"
+#include "fade_hold.h"
 #ifdef WWHD_VK_SMOOTH
 #include "gfx/vulkan/frame_breakdown.h"
 #include "gfx/vulkan/smooth_defaults.h"
-#include "fade_hold.h"
 #endif
+#include "fade_hold.h"
 
 
 extern "C" {
@@ -118,6 +127,12 @@ void f_02728A74_orig(Cpu* c);
 void f_02039834_orig(Cpu* c);
 
 void f_025D42EC(Cpu* c);       // fapGm_Execute
+void f_025F03C4(Cpu* c);       // mDoGph_BeforeOfDraw: empties the draw lists
+void f_027F9AC0(Cpu* c);       // PipelineFrameQueue::submitWork
+void f_027601BC(Cpu* c);       // lock
+void f_027601F0(Cpu* c);       // unlock
+void f_027F9A10(Cpu* c);       // PipelineFrameQueue::flushModels: waits for the update_ubo thread
+void f_027F9A7C(Cpu* c);       // PipelineFrameQueue::resetWork
 void f_025DE788_orig(Cpu* c);  // fpcEx_Handler
 void f_025DE024_orig(Cpu* c);  // fpcDt_Handler
 void f_025E0EE4_orig(Cpu* c);  // fpcPi_Handler
@@ -135,6 +150,7 @@ void f_025E1A40_orig(Cpu* c);
 void f_025E1A7C_orig(Cpu* c);
 void f_025E1AA4_orig(Cpu* c);
 void f_027F55FC_orig(Cpu* c);  // J3DModel::viewCalc
+void f_027F9994_orig(Cpu* c);  // PipelineFrameQueue: wait for the jobs
 void f_027F5018_orig(Cpu* c);  // J3DModel UBO update
 
 }
@@ -491,6 +507,8 @@ struct Prev {
     uint64_t used = 0;         // when the slot was last asked for (history_slot; 0 = unused)
     float last_step = 0;       // the camera's movement over its previous step (cam_snap)
     int dist_mode = camera::kDistSnap;  // what the step's 10 % distance rule does (decided with the snap)
+    float prev_len = NAN;      // the eye-centre distance of the exact step before the last one (continuous_distance)
+    uint64_t prev_len_step = 0;  // the logic step it was recorded on
     float trim = 0;            // letterbox height (dCamera_c mTrimHeight) at the exact step
     CamState drawn{};          // the camera as camera_draw drew it on pass drawn_pass (blended or exact)
     uint64_t drawn_pass = ~0ull;
@@ -835,14 +853,19 @@ bool interp::drawn_eye(float eye[3]) {
     for (int i = 0; i < 3; i++) eye[i] = g_drawn_eye[i].load(std::memory_order_relaxed);
     return true;
 }
+// j3dSys's view matrix as the logic pass's camera_draw left it: cheapib_models.h tells the models placed with the
+// camera's view from those placed with their own (the title screen's ship)
+static uint32_t g_camera_view[12];
 extern "C" void hook_024FFC40(Cpu* c) {
     const uint32_t cam = c->r[3];
     g_last_camera.store(cam, std::memory_order_relaxed);
     camera_draw(c);
+    if (!interp::g_hold) memcpy(g_camera_view, ppc_ptr(GD(0x104B45F8)), sizeof g_camera_view);
+    taa::camera_drawn(cam);  // (temporal anti-aliasing: this pass's sub-pixel jitter, gfx/taa.h)
     editor::camera_drawn(cam);
     // 60 fps (generated, framegen.h; only while WWHD_FRAMEGEN=1): the camera this frame's scene is drawn
     // with; the renderer makes no in-between frame while another mode already does
-    if (framegen::requested())
+    if (framegen::requested() || render::taa())
         framegen::camera_drawn(cam, (interp::interp_on() ? framegen::kInterp : 0u) |
                                         (mods::fast_forward_active() ? framegen::kFastForward : 0u));
 }
@@ -1426,13 +1449,16 @@ static void camera_draw_body(Cpu* c) {
                 p->snap_step = g_logic_steps;
                 const float la = camera::dist(p->s.eye, p->s.center), lb = camera::dist(cur.eye, cur.center);
                 const camera::StepInfo info = step_info(cam, g_logic_steps);
-                p->dist_mode = camera::distance_mode(info, dist_rule_mode(), wall_blend(), la, lb);
+                p->dist_mode = camera::distance_mode(info, dist_rule_mode(), wall_blend(), la, lb,
+                                                     p->prev_len_step + 1 == g_logic_steps ? p->prev_len : NAN);
+                p->prev_len = la, p->prev_len_step = g_logic_steps;  // (the next step's distance before a)
                 static int dist_trace = getenv("WWHD_INTERP_CAM_DIST_TRACE") ? atoi(getenv("WWHD_INTERP_CAM_DIST_TRACE")) : 0;
                 if (dist_trace > 0 && !p->snap && camera::distance_jump(la, lb)) {
                     dist_trace--;
                     LOG("[interp] camera %08X step %llu: distance %.1f -> %.1f (%s)", cam, (unsigned long long)g_logic_steps, la, lb,
                         p->dist_mode == camera::kDistSnap   ? "drawn exactly: collision pull-in or event camera"
                         : p->dist_mode == camera::kDistNear ? "blended at the nearer distance: along a wall"
+                        : info.pulled                       ? "blended: along a wall, evenly"
                                                             : "blended");
                 }
             }
@@ -1672,6 +1698,11 @@ bool joint_hidden(uint32_t data, uint32_t j) {
 // update_ubo job skips that many of its updates
 std::mutex g_ubo_mu;
 std::unordered_map<uint32_t, uint32_t> g_ubo_done;
+// (online co-op, C22) Link's models posed with his emote for their view calculation: their UBO update runs in the
+// viewCalc hook too, on the posed joints (the job would read his own, put back by then), in either mode; cleared each
+// pass. g_posing: such a model's viewCalc runs; g_posed_ubo: its update was done (on the blended joints)
+std::unordered_map<uint32_t, uint32_t> g_own_ubo;
+bool g_posing = false, g_posed_ubo = false;
 
 float wf(uint32_t w) { return u32_as_f32(__builtin_bswap32(w)); }
 uint32_t fw(float f) { return __builtin_bswap32(f32_as_u32(f)); }
@@ -1803,6 +1834,11 @@ static bool t60_model(Cpu* c, uint32_t model, uint32_t jnt, uint32_t mtx, uint32
     return true;
 }
 #endif
+#if WWHD_ONLINE
+// online co-op's puppets (mods/coop_pose.cpp): a joint matrix as rotation x scale; two joints blended
+bool mtx_to_quat(const float* m, float* s, float* q) { return to_quat(m, s, q); }
+void blend_joint(const float* a, const float* b, float* out, float t) { blend_mtx(a, b, out, t); }
+#endif
 }  // namespace interp
 
 // The board assigns its pooled J3D hit/miss models by scanning cells at +0x598
@@ -1842,9 +1878,55 @@ extern "C" void hook_025A4204(Cpu* c) {
 #ifdef WWHD_DECOMP_FAST
 #include "cheapib/cheapib_models.h"  // cheapib stage 1: replayed passes re-run the logic pass's viewCalcs
 #endif
+// PipelineFrameQueue's wait for the update_ubo thread: submit the work, then wait until it is done. The game checks the
+// flag with the queue's lock in a loop; a host thread that takes a lock again at once keeps the other out, and the
+// job needs the same lock to set the flag. While a cutscene is skipped, where this wait is most of a step, the flag is
+// read without it.
+extern "C" void hook_027F9994(Cpu* c) {
+    if (!mods::cutscene_skip_view().skipping) return f_027F9994_orig(c);
+    constexpr uint32_t kLock = 0x1C, kSignal = 0x2E0, kWork = 0x368, kDone = 0x388;
+    const uint32_t queue = c->r[3], signal = ld32(queue + kSignal);
+    guest_call(c, ld32(ld32(signal + 0xC) + 0x1C), {signal, queue + kWork, 0});
+    const std::atomic_ref<uint8_t> done(*mem::ptr(queue + kDone));
+    while (!done.load(std::memory_order_acquire)) {
+        PPC_ENTER(GC(0x027F9994u));  // the job's thread may share this one's core
+        std::this_thread::yield();
+    }
+    for (auto* step : {f_027601BC, f_027601F0}) c->r[3] = queue + kLock, step(c);  // the job has left the lock
+}
+
 // J3DModel::viewCalc(J3DModel*)
+static void view_calc(Cpu* c);
 extern "C" void hook_027F55FC(Cpu* c) {
     using namespace interp;
+#if WWHD_ONLINE
+    if (mods::unpainted_step()) return;  // it only fills the model's GPU buffers
+    if (mods::coop::view_done(c->r[3])) return;  // (online co-op: a character's model already calculated this draw)
+    // (online co-op, C22: one of Link's models while his emote plays: posed for this calculation and its UBO update
+    // only, then his own joints back)
+    const uint32_t model = c->r[3];
+    if (!mods::coop::own_view_begin(model)) return view_calc(c);
+    {
+        std::lock_guard<std::mutex> lk(g_ubo_mu);
+        g_own_ubo[model]++;  // (before viewCalc queues the model for the job)
+    }
+    g_posing = true, g_posed_ubo = false;
+    view_calc(c);
+    g_posing = false;
+    if (!g_posed_ubo) {
+        const uint32_t r3 = c->r[3];
+        c->r[3] = model;
+        f_027F5018_orig(c);
+        c->r[3] = r3;
+    }
+    mods::coop::own_view_end();
+#else
+    view_calc(c);
+#endif
+}
+static void view_calc(Cpu* c) {
+    using namespace interp;
+    if (mods::unpainted_step()) return;  // it only fills the model's GPU buffers
     static const bool off = getenv("WWHD_INTERP_MODELS") && !atoi(getenv("WWHD_INTERP_MODELS"));  // debug
     if (!enabled() || off || g_ptcl_model_draw || (!g_hold && !g_record_logic && g_exact_step)) {
         passlog::viewcalc(c), f_027F55FC_orig(c);
@@ -1972,7 +2054,7 @@ extern "C" void hook_027F55FC(Cpu* c) {
     trace_model("blended", jnt, n, mid.data());
     {
         std::lock_guard<std::mutex> lk(g_ubo_mu);
-        g_ubo_done[model]++;  // (before viewCalc queues the model for the job)
+        if (!g_posing) g_ubo_done[model]++;  // (before viewCalc queues the model for the job; a posed one: counted already)
     }
     memcpy(ppc_ptr(mtx), mid.data(), 4 * words);
     passlog::viewcalc(c), f_027F55FC_orig(c);
@@ -1984,6 +2066,7 @@ extern "C" void hook_027F55FC(Cpu* c) {
     f_027F5018_orig(c);  // the model's UBO update, here and now on the blended matrices
 #endif
     c->r[3] = r3;
+    g_posed_ubo = g_posing;
     memcpy(ppc_ptr(mtx), saved.data(), 4 * words);
 }
 
@@ -1995,6 +2078,10 @@ extern "C" void hook_027F5018(Cpu* c) {
     const uint32_t model = c->r[3];
     {
         std::lock_guard<std::mutex> lk(g_ubo_mu);
+        if (auto own = g_own_ubo.find(model); own != g_own_ubo.end()) {  // (Link's, posed with his emote: done)
+            if (--own->second == 0) g_own_ubo.erase(own);
+            return;
+        }
         if (!enabled()) g_ubo_done.clear();  // switched off since viewCalc
         auto it = g_ubo_done.find(model);
         if (it != g_ubo_done.end()) {
@@ -2632,6 +2719,7 @@ extern "C" void hook_0203593C(Cpu* c) {
     mods::context_touch_service();  // tests: the context buttons' assets export (WWHD_CONTEXT_ASSETS)
     mods::hud_service(c);  // the boost bar and climb wheel fade out over the game's menus, events, messages; the
                            // item menu's focus watch and #336 stop-gap (hud_gate.cpp)
+    mods::cutscene_skip_frame();
     const bool was_fast_forward = mods::fast_forward_active();
     mods::fast_forward_service();
     const bool ff_transition = was_fast_forward != mods::fast_forward_active();
@@ -2655,6 +2743,10 @@ extern "C" void hook_0203593C(Cpu* c) {
 #endif
     paced_pass_start();
     game_hooks::new_pass();
+    {
+        std::lock_guard<std::mutex> lk(g_ubo_mu);
+        g_own_ubo.clear();  // (an update of the last pass the job never got to)
+    }
     if (ff_transition) {
         for (auto& p : g_prev) p = Prev{};
         g_models.clear();
@@ -2667,19 +2759,20 @@ extern "C" void hook_0203593C(Cpu* c) {
         fx_ss_reset();
         reticle_reset();
     }
-    if (!enabled() || !g_hold_next) {
+    const auto count_step = [&] {
         threads::sync_loads_wait(g_logic_steps + 1);  // (test aid WWHD_TEST_SYNC_LOADS: loads complete between frames)
         g_logic_steps++;
         test_aids::logic_step(g_logic_steps);
         mods::play_context_step();  // once per full logic step (the context buttons' reading)
         game_progress::service(c);  // built-in Game progress: the count of the save in play (off: nothing read)
         achievements::service(c);   // built-in Achievements: the check once a second, the pop-up (off: nothing read)
-    }
+    };
+    if (!enabled() || !g_hold_next) count_step();
     if (!enabled()) {
         g_hold_next = false;
         g_phase = 0;
         g_step_n = 1;
-        {
+        const auto exact_pass = [&] {
             PassTimer timer(0);
 #if WWHD_DECOMP
             t60::pass_begin(false, false, 0, 1, g_logic_steps);
@@ -2693,7 +2786,24 @@ extern "C" void hook_0203593C(Cpu* c) {
             DRAWOFF(frame_end());
             g_in_frame = false;
             passlog::end_pass(g_passes, g_logic_steps, false, 0, 1, pass_t(), (double)g_logic_steps - 1.0 + pass_t());
+        };
+        // a cutscene skip: whole steps nobody sees, before the one that is shown. Nothing paints them, so what painting
+        // ends is ended here: the models' jobs on the update_ubo thread (0272AD80) and the draw lists. A model or packet
+        // the next step deletes would still be used otherwise.
+        while (mods::cutscene_skip_more_steps()) {
+            const uint32_t r3 = c->r[3], lr = c->lr;
+            mods::set_unpainted_step(true);
+            exact_pass();
+            mods::set_unpainted_step(false);
+            if (const uint32_t queue = ld32(GD(0x101F997C)))
+                for (auto* end : {f_027F9AC0, f_027F9A10, f_027F9A7C}) c->r[3] = queue, end(c);
+            f_025F03C4(c);  // mDoGph_BeforeOfDraw
+            c->r[3] = r3, c->lr = lr;
+            threads::loads_wait(200);
+            game_hooks::new_pass();
+            count_step();
         }
+        exact_pass();
         static unsigned stats_steps = 0;
         if (pass_stats() && ++stats_steps % 300 == 0) LOG("[interp]%s", pass_cpu_report().c_str());
         return;
@@ -3165,11 +3275,21 @@ extern "C" void hook_025DE788(Cpu* c) {
     if(!interp::g_hold_frame)guestmods::maphud::begin_logic(c,1.0/30.0);  // one 30 Hz logic step
     if (!interp::g_hold_frame) mods::instant_text_step();  // instant text (mods/instant_text.cpp)
     dsweep::before_execute(c);  // the setup's actor sweep (WWHD_DSWEEP): its actors do not run their logic
+#if WWHD_ONLINE
+    if (!interp::g_hold_frame) mods::coop::world::before_execute(c);  // (online co-op: a friend's blow on Link)
+#endif
     f_025DE788_orig(c);
     dsweep::after_execute(c);
     if (!interp::g_hold_frame) mods::instant_text_step();
     mods::after_execute(c, execute_fn);  // quick doors / fast scene changes: extra steps (full passes only)
     if (!interp::g_hold_frame) {guestmods::frame(interp::g_logic_steps);guestmods::logic_service(c);editor::logic_service(c);mods::packages::frame(interp::g_logic_steps);}
+#if WWHD_ONLINE
+    if (!interp::g_hold_frame) {  // online co-op (mods/coop_world.cpp): the session, the players; r3 is the handler's result
+        const uint32_t r3 = c->r[3];
+        mods::coop::world::step(c);
+        c->r[3] = r3;
+    }
+#endif
     if (!interp::g_hold_frame) link_masks::frame();  // the WWHD_LINK_COLOURS test aid (mods/link_masks.h)
     editor::camera_service(c, !interp::g_hold_frame);  // the fly camera: every logic pass
     link_appearance::logic_service(c, !interp::g_hold_frame);  // the colour page's close camera (mods/link_appearance.h)
@@ -3290,7 +3410,11 @@ extern "C" void hook_025D4654(Cpu* c) {
     const uint32_t keep_drawing = interp::g_keep_drawing;
     if (kept) interp::g_keep_drawing = actor;  // (its models' matrices too: model_calc_before)
     const uint32_t status_seen = ld32(actor + interp::OneShotNoDraw::kStatus);
+#if WWHD_ONLINE
+    if (!dsweep::hide_actor_draw(actor)) mods::coop::actor_draw(c);  // (online co-op: the items into Link's pose)
+#else
     if (!dsweep::hide_actor_draw(actor)) f_025D4654_orig(c);
+#endif
     interp::g_keep_drawing = keep_drawing;
     // debug: WWHD_INTERP_LINK_DRAW_TRACE=path logs every draw of Link: pass, logic step, interpolation on,
     // hold pass, phase, the status the draw saw (fopAcStts_NODRAW_e 0x01000000), the condition it left
@@ -3437,7 +3561,16 @@ static void se_stat(int fn) {
         t0 = t;
     }
 }
-extern "C" void hook_0201EBA0(Cpu* c) { se_stat(0); se_trace(0, c); if (se_held()) { c->r[3] = 0; return; } f_0201EBA0_orig(c); }
+extern "C" void hook_0201EBA0(Cpu* c) {
+    se_stat(0);
+#if WWHD_ONLINE  // (Link's sounds to the others; a character's voice in his place)
+    if (se_held() || !mods::coop::sync::sound_started(c)) { c->r[3] = 0; return; }
+#else
+    if (se_held()) { c->r[3] = 0; return; }
+#endif
+    se_trace(0, c);
+    f_0201EBA0_orig(c);
+}
 extern "C" void hook_025E1988(Cpu* c) { se_stat(1); se_trace(1, c); if (se_held()) { c->r[3] = 0; return; } f_025E1988_orig(c); }
 extern "C" void hook_025E19CC(Cpu* c) { se_stat(2); se_trace(2, c); if (se_held()) { c->r[3] = 0; return; } f_025E19CC_orig(c); }
 extern "C" void hook_025E1A04(Cpu* c) { se_stat(3); se_trace(3, c); if (se_held()) { c->r[3] = 0; return; } f_025E1A04_orig(c); }

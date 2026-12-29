@@ -465,6 +465,8 @@ settings once per logic step.
 | `display.hud_aspect` | F64 | Aspect ratio the game's HUD is laid out in: equal to `display.aspect`, or narrower when Graphics > Constrain HUD to aspect ratio constrains the HUD. Missing on older ports: fall back to `display.aspect` |
 | `render.interp_fps` | U32 | Frame rate shown: 30 or the interpolation rate |
 | `render.true60` | BOOL | Always 0: True 60 was retired; kept so older mods still read a value. `wwhd_logic_dt` is one 30 Hz step (1/30 s) in every mode |
+| `randomizer.active` | BOOL | 1 when the game being played is a randomized seed (made in setup or imported from the official randomizer), 0 for the game as it is. Missing on older ports |
+| `randomizer.permalink` | STRING | The seed's randomizer permalink, which carries its settings and seed name; an empty string when the game is not randomized or the seed has none (a seed imported from the official randomizer). Missing on older ports. A game is one run (playing another needs a restart), so the value does not change while a mod runs; its `wwhd_setting_changed` revision still changes whenever the value does |
 | `settings.<id>` | BOOL, U32 or F64 | A setting of the item menu's Settings page by its ID: switches are BOOL, choices U32 (the choice's index), numbers F64. For example `settings.camera.invert-y`, `settings.direct-camera.speed`, `settings.screen.fov` |
 
 ```c

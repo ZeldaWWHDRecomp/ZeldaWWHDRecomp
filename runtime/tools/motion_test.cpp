@@ -688,12 +688,23 @@ static void test_remote_source() {
     const float before=camera.yaw;
     camera.frame(vpad(false));
     assert(close_to(camera.yaw,before,1e-4f));
+    // Steam's menu closing (paused, then not) discards unread motion as a reconnect does; staying unpaused does not
+    for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,1);
+    set_remote_paused(false);
+    camera.frame(vpad(false));
+    assert(!close_to(camera.yaw,before,1e-4f));
+    for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,1);
+    set_remote_paused(true);
+    set_remote_paused(false);
+    const float resumed=camera.yaw;
+    camera.frame(vpad(false));
+    assert(close_to(camera.yaw,resumed,1e-4f));
     // other sources ignore the phone
     s.source=kController;
     set_settings(s);
     for(int i=0;i<100;i++)remote_sample(t+=4000000,right,acc,0);
     camera.frame(vpad(false));
-    assert(close_to(camera.yaw,before,1e-4f));
+    assert(close_to(camera.yaw,resumed,1e-4f));
     set_settings(Settings{});
 }
 
@@ -701,6 +712,11 @@ static void test_remote_source() {
 // ignored devices stay), and which pad is sensor-only (never a second set of buttons)
 static void test_deck_gyro() {
     using namespace deck_gyro;
+    // switching the Deck's gyro on (issue #1127): the feature report, and once a second
+    const ImuReport imu = imu_on_report();
+    assert(imu.size() == 65 && imu[0] == 0 && imu[1] == 0x87 && imu[2] == 3 && imu[3] == 48 && imu[4] == 0x18 && imu[5] == 0);
+    for (size_t i = 6; i < imu.size(); i++) assert(!imu[i]);
+    assert(imu_report_due(5, 0) && !imu_report_due(1500, 1000) && imu_report_due(2000, 1000));
     // the switch: only on a Steam Deck; WWHD_DECK_GYRO=0 (or off / false) turns it off
     assert(enabled(true, nullptr) && enabled(true, "1") && enabled(true, ""));
     assert(!enabled(true, "0") && !enabled(true, "off") && !enabled(true, "false"));
@@ -789,5 +805,5 @@ int main() {
     test_remote_source();
     test_deck_gyro();
     puts("motion_test: aim conventions (player space, yaw, roll; SDL and Cemuhook), game reading, bias, sensitivity/invert, "
-         "mouse, device switching, phone sensor rotation/reset, the iPhone GamePad, timestamps, DSU packets and loopback, settings, Steam Deck gyro under Steam Input passed");
+         "mouse, device switching, phone sensor rotation/reset, the Phone GamePad, timestamps, DSU packets and loopback, settings, Steam Deck gyro under Steam Input passed");
 }

@@ -22,4 +22,21 @@ inline bool tv_picture(uint32_t width, uint32_t height) {
     return height >= 360 && height != 480 && std::abs((float)width * 9.0f / ((float)height * 16.0f) - 1.0f) <= 0.03f;
 }
 
+// Off-TV Play (One screen mode, Android's default; #988): the game first draws the TV's "playing on the Wii U
+// GamePad" screen (1920x1080, with layouts: it takes the frame's HUD point), then the game itself into a 16:9
+// target of another size (1280x720, the same memory) that it copies to the GamePad's scan. That picture is the
+// one shown, so it gets sharpening and colour saturation too: at its own first layout (before its HUD), or, in a
+// frame without one there (cutscenes), on the GamePad scan (the whole picture). The GamePad's own 854x480
+// screen (TV play) never does.
+struct Picture {
+    uint32_t addr = 0, width = 0, height = 0;
+};
+// the GamePad scan's source (the last copy to it) is the game picture
+inline bool gamepad_game_picture(uint32_t width, uint32_t height) { return tv_picture(width, height); }
+// a layout root on the target at `addr` (guest size) is on the game picture shown on the GamePad
+inline bool on_gamepad_picture(const Picture& gamepadSource, uint32_t addr, uint32_t width, uint32_t height) {
+    return gamepadSource.addr == addr && gamepadSource.width == width && gamepadSource.height == height &&
+           gamepad_game_picture(width, height);
+}
+
 }  // namespace hud_layout

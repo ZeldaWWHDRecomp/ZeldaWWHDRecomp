@@ -9,7 +9,8 @@
 //   message  dComIfGp_getMesgStatus / the Telescope's: play + 0x5BB2 / 0x5BB3 (savestate.cpp)
 //   menu     dMenu_flag (savestate.cpp), the in-game UI's state machine in one of its menu states
 //            (the GamePad auto picture-in-picture's table, gfx/auto_pip.h), the menu routed to the
-//            GamePad (routing 2) or one of the item menu's bag windows open (gamepad_ui_state.cpp)
+//            GamePad (routing 2) or one of the item menu's bag windows open (gamepad_ui_state.cpp; in TV play
+//            only, hud_visibility.h bag_counts_as_menu, #1051)
 // Test aid: WWHD_TEST_HUD_TRACE=1 logs each change of the three signals.
 // Test aid: WWHD_TEST_MENU_FOCUS_TRACE=1 logs each change of the menu event manager's focus (issue #336).
 // Test aid: WWHD_TEST_MENU_FOCUS_FORCE=<logic step>:<element hex> puts the menu's focus on that element (#336 stop-gap check).
@@ -43,6 +44,7 @@ const uint32_t kMesgStatus = GI(0x5BB2), kScopeMesgStatus = GI(0x5BB3);  // dCom
 const uint32_t kMenuFlag = GD(0x101EA069);         // dMenu_flag (025986BC)
 const uint32_t kIngameUi = GD(0x101F8344);         // SCENE-ingame_ui (hdIngameUi_c*)
 const uint32_t kMenuRouting = GD(0x101F8348);      // 2: the pause/menu overlay is routed to the GamePad
+const uint32_t kInputManager = GD(0x101F5088);     // hdInputManager* (its +0x1D0: the screen mode)
 bool object(uint32_t p, uint32_t size) { return (p & 3) == 0 && p >= mem::kMem2Start && p <= mem::kMem2End - size; }
 
 std::atomic<float> g_alpha{1.f};
@@ -60,8 +62,12 @@ GameUi read_game_ui() {
         const uint32_t current = ld32(scene + 0x18);
         const uint32_t descriptor = object(current, 12) ? ld32(current + 8) : ld32(scene + 0x14);
         const uint32_t items = ld32(scene + 0x17c);
-        menu = gfx::gamepad_scene_kind(descriptor) == gfx::GamePadSceneKind::Menu ||
-               (object(items, 0x58) && ld32(items + 0x54) < 3);
+        const gfx::GamePadSceneKind kind = gfx::gamepad_scene_kind(descriptor);
+        // the screen mode (hdInputManager +0x1D0); unreadable: TV play, where an open bag always counted
+        const uint32_t input = ld32(kInputManager);
+        const uint32_t mode = object(input, 0x270) ? ld32(input + 0x1D0) : 1;
+        menu = kind == gfx::GamePadSceneKind::Menu || kind == gfx::GamePadSceneKind::TvMenu ||
+               (object(items, 0x58) && bag_counts_as_menu(ld32(items + 0x54) < 3, mode));
     }
     ui.menu = menu;
     return ui;

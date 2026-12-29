@@ -1,4 +1,5 @@
 #include "manager.h"
+#include "cutscene_skip_host.h"
 #include "packages.h"
 #include "mods.h"
 #include "camera_mouse.h"
@@ -84,10 +85,13 @@ const Entry catalogue[] = {
     {"fast-forward", "Fast forward cutscenes and dialogue", "Gameplay",
      "Hold the selected button during events to play faster. Choices still wait for input.",
      "WWHD_MOD_FAST_FORWARD", fast_forward, set_fast_forward},
+    {"cutscene-skip", "Skip cutscenes", "Gameplay",
+     "Hold + during a cutscene to skip the rest of it. Questions to you and parts you play stop the skip.",
+     "WWHD_MOD_CUTSCENE_SKIP", cutscene_skip, set_cutscene_skip},
     {"story-system", "Story system", "Story",
      "Letters, quests, the story notebook and mod charts. It comes with the Story Notebook package, which the "
      "mod manager downloads from the mod catalogue and keeps installed while this is on.",
-     "WWHD_STORY_SYSTEM", story_system, set_story_system, true},
+     "WWHD_STORY_SYSTEM", story_system, set_story_system, true, true},  // on by default, as g_story_system starts
     {"game-progress", "Game progress", "Game",
      "How far your save file is: a percent and a checklist of what you have collected and what is still missing, and a "
      "map of where each thing is found. On the item menu's settings page (Game tab); optionally the percent on screen.",
@@ -147,6 +151,15 @@ void set_traversal_option(std::string_view profile_key, float value) {
 }
 
 std::span<const Entry> entries() { return catalogue; }
+bool changes_gameplay(std::string_view id) {
+    static constexpr std::string_view kGameplay[] = {"camera-directed-items", "lock-on", "wall-climb", "quick-use", "quick-doors",
+                                                     "move-speed", "ladder-speed", "sidle-speed", "ivy-speed", "hang-speed",
+                                                     "sail-speed", "auto-wind", "jump-anywhere", "leaf-rise"};
+    // (not the Story system itself: on by default, it changes nothing until a story package, which carries its own
+    // "gameplay" flag, is installed)
+    for (std::string_view g : kGameplay) if (g == id) return true;
+    return false;
+}
 const Entry* find(std::string_view id) {
     for (const auto& entry : catalogue) if (id == entry.id) return &entry;
     return nullptr;

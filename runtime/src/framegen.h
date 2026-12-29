@@ -25,15 +25,17 @@ bool available();
 
 // OP_FRAMEGEN_CAMERA payload (words): eye xyz, center xyz, up xyz, fovy (degrees, as the camera holds
 // it), near, far, tan(fovy/2) of the projection the scene is drawn with (the aspect's Vert+ and the
-// gameplay FOV scale applied: aspect.cpp scene_tan_half_fovy), flags
-constexpr uint32_t kCameraWords = 14;
+// gameplay FOV scale applied: aspect.cpp scene_tan_half_fovy), the temporal anti-aliasing's jitter of this pass
+// (x, y: the picture's content moved by x of its width and y of its height; 0 while off, gfx/taa.h), flags
+constexpr uint32_t kCameraWords = 16;
 enum CameraFlags : uint32_t {
     kInterp = 1,       // frame interpolation (interp_on): it already draws in-between frames
     kFastForward = 4,  // (2 was True 60, retired) fast forward: frames come faster than the game's 30
 };
 
 // game thread, after camera_draw (interp.cpp hook_024FFC40): the camera this frame's scene is drawn
-// with, in order with the frame's commands. `flags`: CameraFlags of the frame. No-op while off.
+// with, in order with the frame's commands. `flags`: CameraFlags of the frame. Called while 60 fps (generated) or
+// temporal anti-aliasing runs (both read it).
 void camera_drawn(uint32_t camera, uint32_t flags);
 
 }  // namespace framegen

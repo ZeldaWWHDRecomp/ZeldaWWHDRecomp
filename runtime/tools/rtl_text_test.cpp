@@ -147,6 +147,31 @@ void bidi() {
     end_tag += u'\0';
     end_tag += u"\x03";
     assert(visual(A + colour + B + end_tag + u" " + G) == G + u" " + B + A);
+    // The original writer handles these strings unchanged, including embedded zeros.
+    for (const auto& s : {u"Press " + icon + colour + u" now!" + end_tag,
+                          u"Coût " + colour + u"12" + end_tag + u" rubis " + icon,
+                          u"海 " + icon + colour + u" 風" + end_tag}) {
+        const std::vector<uint16_t> input(s.begin(), s.end());
+        const auto p = rtl::plan(input.data(), input.size(), full_font);
+        assert(!p.rtl);
+        assert(p.code == std::vector<uint32_t>(input.begin(), input.end()));
+        assert(p.skip == std::vector<uint8_t>(s.size(), 0));
+        assert(p.level == std::vector<uint8_t>(s.size(), 0));
+        assert(p.ws == std::vector<uint8_t>(s.size(), 0));
+    }
+    // Hebrew letters do not join: a colour change inside a word changes no code.
+    {
+        const std::u16string s = u"\u05D0" + colour + u"\u05D1" + end_tag + u" \u05D2";
+        const auto p = rtl::plan((const uint16_t*)s.data(), s.size(), full_font);
+        assert(p.rtl);
+        assert(p.code == std::vector<uint32_t>(s.begin(), s.end()));
+        assert(p.skip == std::vector<uint8_t>(s.size(), 0));
+        assert(visual(s) == u"\u05D2 \u05D1\u05D0");
+    }
+    // Colour changes do not disconnect a prefix from its word. An icon does.
+    assert(visual(u"\u0628" + colour + u"\u062A", small_font) == u"\uFE96\uFE91");
+    assert(visual(u"\u0628" + end_tag + u"\u062A", small_font) == u"\uFE96\uFE91");
+    assert(visual(u"\u0628" + icon + u"\u062A", small_font) == u"\uFE95[5]\uFE8F");
     // Arabic: shaped, then reversed; Arabic numbers after Arabic letters stay left to right
     assert(visual(u"بت 12", small_font) == u"12 ﺖﺑ");
     // trailing spaces go to the end of the line (L1): to the left in right to left lines
@@ -192,6 +217,9 @@ void positions() {
 }  // namespace
 
 int main() {
+    static_assert(!rtl_text::arabic_mod(36, false));
+    static_assert(!rtl_text::arabic_mod(19, true));
+    static_assert(rtl_text::arabic_mod(20, true));
     forms();
     shaping();
     bidi();

@@ -47,6 +47,7 @@
 02027754  # JAIZelBasic::setCameraPolygonPos (ground point under the camera)
 021C4BB4  # Sploosh Kaboom board draw: cell identity for pooled hit/miss model histories
 027F55FC  # J3DModel::viewCalc: model matrices blended on logic passes
+027F9994  # PipelineFrameQueue: wait for the update_ubo thread's jobs without holding their lock
 027F5018  # J3DModel UBO update (update_ubo thread): halfway matrices on logic passes
 020315CC  # audio frame callback (calls JAIZelBasic::gframeProcess): once per logic step while interpolating
 # Process loop and shared primitives (runtime/src/game_hooks.cpp). Many served the retired True 60 and now
@@ -247,6 +248,8 @@
 023086FC  # daNpc_Zl1_matAnm_c::calc: Zelda's eye offset drawn between the steps (interp_fx.cpp)
 0251AE90  # dChain_packet_c::draw: balance-lift chains between the steps (interp_fx.cpp)
 02732D3C  # HD 3D layer overlay pass: the frame blur's per-frame share of a logic step (interp_fx.cpp)
+027824A8  # agl::pfx::DepthOfField draw: no near / far blur with Graphics > Depth of field off (depth_of_field.cpp)
+0277C578  # agl FilterAA draw (the game's FXAA step): no smoothing with Graphics > Anti-aliasing other than Original (game_fxaa.cpp)
 025A4204  # dPa_modelEmitterDraw: model particles placed from the blended particles, not blended again (interp.cpp)
 025E535C  # mDoExt_McaMorf::play: from a draw on a pass without logic, held (interp_fx.cpp)
 025E65FC  # mDoExt_McaMorf2::play: from a draw on a pass without logic, held (interp_fx.cpp)

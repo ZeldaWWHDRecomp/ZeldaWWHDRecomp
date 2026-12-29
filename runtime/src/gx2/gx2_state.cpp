@@ -12,6 +12,7 @@ static float fa(Cpu* c, int i) { return (float)c->f[1 + i].ps0; }  // i-th float
 
 using gx2::fa;
 using gx2::set_reg;
+using gx2::set_regs;
 
 // ---------------------------------------------------------------- alpha test
 HLE(gx2, GX2SetAlphaTest) {
@@ -62,10 +63,15 @@ HLE(gx2, GX2SetBlendControl) {
 HLE(gx2, GX2SetBlendControlReg) { set_reg(REGADDR::CB_BLEND0_CONTROL + (ld32(arg(c, 0)) & 7), ld32(arg(c, 0) + 4)); }
 
 HLE(gx2, GX2SetBlendConstantColor) {
-    for (int i = 0; i < 4; i++) set_reg(REGADDR::CB_BLEND_RED + i, gx2::fbits(fa(c, i)));
+    static_assert(uint32(REGADDR::CB_BLEND_ALPHA) == uint32(REGADDR::CB_BLEND_RED) + 3);
+    uint32 w[4];
+    for (int i = 0; i < 4; i++) w[i] = gx2::fbits(fa(c, i));
+    set_regs(REGADDR::CB_BLEND_RED, w, 4);
 }
 HLE(gx2, GX2SetBlendConstantColorReg) {
-    for (int i = 0; i < 4; i++) set_reg(REGADDR::CB_BLEND_RED + i, ld32(arg(c, 0) + 4 * i));
+    uint32 w[4], base = arg(c, 0);
+    for (int i = 0; i < 4; i++) w[i] = ld32(base + 4 * i);
+    set_regs(REGADDR::CB_BLEND_RED, w, 4);
 }
 
 HLE(gx2, GX2SetTargetChannelMasks) {
@@ -93,12 +99,13 @@ HLE(gx2, GX2SetDepthStencilControl) {
 HLE(gx2, GX2SetDepthStencilControlReg) { set_reg(REGADDR::DB_DEPTH_CONTROL, ld32(arg(c, 0))); }
 
 HLE(gx2, GX2SetStencilMask) {
+    static_assert(uint32(REGADDR::DB_STENCILREFMASK_BF) == uint32(REGADDR::DB_STENCILREFMASK) + 1);
     LATTE_DB_STENCILREFMASK f;
     f.set_STENCILREF_F(arg(c, 2) & 0xFF).set_STENCILMASK_F(arg(c, 0) & 0xFF).set_STENCILWRITEMASK_F(arg(c, 1) & 0xFF);
     LATTE_DB_STENCILREFMASK_BF b;
     b.set_STENCILREF_B(arg(c, 5) & 0xFF).set_STENCILMASK_B(arg(c, 3) & 0xFF).set_STENCILWRITEMASK_B(arg(c, 4) & 0xFF);
-    set_reg(REGADDR::DB_STENCILREFMASK, f.getRawValue());
-    set_reg(REGADDR::DB_STENCILREFMASK_BF, b.getRawValue());
+    uint32 w[2] = {f.getRawValue(), b.getRawValue()};
+    set_regs(REGADDR::DB_STENCILREFMASK, w, 2);
 }
 
 // ---------------------------------------------------------------- rasterizer
@@ -118,9 +125,10 @@ HLE(gx2, GX2SetPolygonControl) {
 HLE(gx2, GX2SetPolygonControlReg) { set_reg(REGADDR::PA_SU_SC_MODE_CNTL, ld32(arg(c, 0))); }
 
 HLE(gx2, GX2SetPolygonOffsetReg) {
+    static_assert(uint32(REGADDR::PA_SU_POLY_OFFSET_FRONT_SCALE) == uint32(REGADDR::PA_SU_POLY_OFFSET_CLAMP) + 1);
     uint32 r = arg(c, 0);
-    for (int i = 0; i < 4; i++) set_reg(REGADDR::PA_SU_POLY_OFFSET_FRONT_SCALE + i, ld32(r + 4 * i));
-    set_reg(REGADDR::PA_SU_POLY_OFFSET_CLAMP, ld32(r + 16));
+    uint32 w[5] = {ld32(r + 16), ld32(r), ld32(r + 4), ld32(r + 8), ld32(r + 12)};
+    set_regs(REGADDR::PA_SU_POLY_OFFSET_CLAMP, w, 5);
 }
 
 HLE(gx2, GX2SetRasterizerClipControl) {
@@ -134,24 +142,29 @@ HLE(gx2, GX2SetRasterizerClipControl) {
 }
 
 HLE(gx2, GX2SetViewport) {
+    static_assert(uint32(REGADDR::PA_CL_VPORT_ZOFFSET) == uint32(REGADDR::PA_CL_VPORT_XSCALE) + 5);
     float x = fa(c, 0), y = fa(c, 1), w = fa(c, 2), h = fa(c, 3), n = fa(c, 4), f = fa(c, 5);
-    set_reg(REGADDR::PA_CL_VPORT_XSCALE, gx2::fbits(w * 0.5f));
-    set_reg(REGADDR::PA_CL_VPORT_XOFFSET, gx2::fbits(x + w * 0.5f));
-    set_reg(REGADDR::PA_CL_VPORT_YSCALE, gx2::fbits(h * -0.5f));
-    set_reg(REGADDR::PA_CL_VPORT_YOFFSET, gx2::fbits(y + h * 0.5f));
-    set_reg(REGADDR::PA_CL_VPORT_ZSCALE, gx2::fbits((f - n) * 0.5f));
-    set_reg(REGADDR::PA_CL_VPORT_ZOFFSET, gx2::fbits((n + f) * 0.5f));
+    uint32 v[6] = {
+        gx2::fbits(w * 0.5f),
+        gx2::fbits(x + w * 0.5f),
+        gx2::fbits(h * -0.5f),
+        gx2::fbits(y + h * 0.5f),
+        gx2::fbits((f - n) * 0.5f),
+        gx2::fbits((n + f) * 0.5f),
+    };
+    set_regs(REGADDR::PA_CL_VPORT_XSCALE, v, 6);
 }
 
 HLE(gx2, GX2SetScissor) {
+    static_assert(uint32(REGADDR::PA_SC_GENERIC_SCISSOR_BR) == uint32(REGADDR::PA_SC_GENERIC_SCISSOR_TL) + 1);
     uint32 x = arg(c, 0), y = arg(c, 1), w = arg(c, 2), h = arg(c, 3);
     uint32 tlx = std::min(x, 8192u), tly = std::min(y, 8192u), brx = std::min(x + w, 8192u), bry = std::min(y + h, 8192u);
     LATTE_PA_SC_GENERIC_SCISSOR_TL tl;
     tl.set_TL_X(tlx).set_TL_Y(tly).set_WINDOW_OFFSET_DISABLE(true);
     LATTE_PA_SC_GENERIC_SCISSOR_BR br;
     br.set_BR_X(brx).set_BR_Y(bry);
-    set_reg(REGADDR::PA_SC_GENERIC_SCISSOR_TL, tl.getRawValue());
-    set_reg(REGADDR::PA_SC_GENERIC_SCISSOR_BR, br.getRawValue());
+    uint32 v[2] = {tl.getRawValue(), br.getRawValue()};
+    set_regs(REGADDR::PA_SC_GENERIC_SCISSOR_TL, v, 2);
 }
 
 HLE(gx2, GX2SetPointSize) {

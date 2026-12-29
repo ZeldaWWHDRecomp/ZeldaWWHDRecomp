@@ -40,7 +40,7 @@ mod's page), the *Experimental* tag where it applies and a one-word status (*On*
 - **Built-in** ("Included with the game. Switch on or off any time."): the mods compiled
   into the game: direct camera, mouse camera, camera-directed items, first-person shortcut, extended enemy lock-on, wall climbing,
   run/swim speed, faster ladders, faster sidling, faster ivy climbing, faster ledge hanging, sailing speed, automatic wind, jump anywhere, Deku Leaf: wave to rise,
-  quick doors, fast forward, fast scene changes, instant text and no pauses in texts; all off by default.
+  quick doors, fast forward, fast scene changes, instant text, no pauses in texts and skip cutscenes; all off by default.
 - **Community** ("Made by players. Downloaded from the mod catalogue."): every installed
   package (from the catalogue, from a file or folder, graphics packs and content packs),
   then **Available to download**: the catalogue's mods that aren't downloaded yet (see
@@ -403,6 +403,13 @@ Package manifests and catalogue entries mark a mod with `"experimental": true`
 (optional, default `false`; older catalogues without the field keep working). A
 package installed from an experimental catalogue entry counts as experimental
 even if its own manifest predates the field.
+
+A package manifest marks a mod that changes how the game plays with `"gameplay": true`. The field is optional and
+defaults to `false`. Use it for anything that changes movement, combat, items, the world or the story, but not for
+graphics, camera, sound or text-only mods. Online co-op compares these mods between players: a party plays with
+its leader's gameplay mods, and a server can require, allow or ban them. A mod without the flag is never sent or
+checked. For each gameplay mod the game sends its ID, its version and a SHA-256 of the ID, the version, its code's
+fingerprint, its files' hashes and its option values (docs/online-coop.md, "Mods").
 
 Profiles (More > Profiles) save package switches/configuration and built-in
 choices. **Copy current** creates another profile from the name typed next to it;

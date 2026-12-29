@@ -1,6 +1,7 @@
 // gfx/renderer_ext.h (issue #185): a platform port's own renderer. Built like the macOS default (Metal
-// and Vulkan in one executable) with stub backend tables: nothing registered keeps today's choice and
-// names; a registered backend is chosen by its key or as the default, stays out of can_choose(), and a
+// and Vulkan in one executable) with stub backend tables: nothing registered keeps the Mac's choice
+// (Vulkan; Metal while the iPhone GamePad is on; a saved or explicit choice wins; Metal when Vulkan fails)
+// and names; a registered backend is chosen by its key or as the default, stays out of can_choose(), and a
 // second registration or one after choose() is ignored with a log line. Also the two GX2 decisions of
 // gx2_core.cpp (gx2/backend_hooks.h) with a stub backend: GX2DrawDone for a save state and the
 // shader-key mask of a register change.
@@ -37,11 +38,13 @@ void fatal(const char* fmt, ...) {
 }
 namespace audio { void finish_dump() {} }
 namespace screenshot { void finish() {} }
-static std::string g_saved;  // display.plist "renderer"
+static std::string g_saved;       // display.plist "renderer"
+static std::string g_remote_pad;  // display.plist "remotePad" (Settings > Controls > Phone GamePad)
 namespace gfx {
 bool host_setting(const char* key, std::string& value) {
-    if (strcmp(key, "renderer") || g_saved.empty()) return false;
-    value = g_saved;
+    const std::string& v = !strcmp(key, "renderer") ? g_saved : !strcmp(key, "remotePad") ? g_remote_pad : std::string();
+    if (v.empty()) return false;
+    value = v;
     return true;
 }
 void set_host_setting(const char*, const std::string& value) { g_saved = value; }
@@ -70,7 +73,7 @@ void unset_env(const char* name) {
 }
 
 int g_inits[3], g_waits, g_flushes, g_idles, g_writebacks;
-bool g_platform_fails = false;
+bool g_platform_fails = false, g_vulkan_fails = false;
 
 void count_wait() { ++g_waits; }
 void count_flush() { ++g_flushes; }
@@ -129,7 +132,10 @@ const Backend& metal_backend() {
 const Backend& vulkan_backend() {
     static const Backend b = [] {
         Backend b = table(Api::Vulkan);
-        b.init = [] { ++g_inits[1]; };
+        b.init = [] {
+            ++g_inits[1];
+            if (g_vulkan_fails) throw std::runtime_error("no MoltenVK");
+        };
         return b;
     }();
     return b;
@@ -150,10 +156,12 @@ void reset() {
     render::ext::reset_for_test();
     render::g_backend = nullptr;
     g_saved.clear();
+    g_remote_pad.clear();
     g_log.clear();
     g_decompiler.clear();
     unset_env("WWHD_RENDERER_RUNTIME");
-    g_platform_fails = false;
+    unset_env("WWHD_REMOTE_PAD");
+    g_platform_fails = g_vulkan_fails = false;
     for (int& n : g_inits) n = 0;
 }
 
@@ -162,7 +170,7 @@ void choose(std::vector<const char*> args) {
     render::choose(int(args.size()), const_cast<char**>(args.data()));
 }
 
-// nothing registered: today's renderer choice and names
+// nothing registered: the renderer choice and names (both renderers built in, as on the Mac: Vulkan by default)
 void unchanged() {
     reset();
     assert(!render::ext::registered());
@@ -170,16 +178,18 @@ void unchanged() {
     assert(!strcmp(render::api_key(Api::Metal), "metal") && !strcmp(render::api_key(Api::Vulkan), "vulkan"));
     assert(render::compiled(Api::Metal) && render::compiled(Api::Vulkan) && !render::compiled(Api::Platform));
     assert(render::can_choose());
-    assert(render::preferred() == Api::Metal);  // default_api()
+    assert(render::preferred() == Api::Vulkan);  // default_api()
     choose({});
-    assert(render::requested() == Api::Metal && logged("renderer: Metal (default)"));
+    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (default)"));
+    choose({"--renderer=metal"});
+    assert(render::requested() == Api::Metal && logged("renderer: Metal (command line)"));
     choose({"--renderer=vulkan"});
     assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (command line)"));
     choose({"--renderer", "moltenvk"});
     assert(render::requested() == Api::Vulkan);
     g_log.clear();
     choose({"--renderer=deko3d"});  // not a renderer without a registration
-    assert(render::requested() == Api::Metal && logged("unknown renderer 'deko3d' (metal or vulkan)"));
+    assert(render::requested() == Api::Vulkan && logged("unknown renderer 'deko3d' (metal or vulkan)"));
     set_env("WWHD_RENDERER_RUNTIME", "vulkan");
     choose({});
     assert(render::requested() == Api::Vulkan);
@@ -192,6 +202,54 @@ void unchanged() {
     assert(render::g_backend == &render::vulkan_backend() && g_inits[1] == 1);
     assert(g_decompiler.size() == 1 && g_decompiler[0] == Api::Vulkan);
     assert(!render::platform());
+    // a saved Metal wins over the default
+    reset();
+    g_saved = "metal";
+    assert(render::preferred() == Api::Metal);
+    choose({});
+    assert(render::requested() == Api::Metal && logged("renderer: Metal (saved setting)"));
+    reset();
+}
+
+// the iPhone GamePad on (its picture needs Metal): Metal is the default; an explicit choice still wins
+void remote_pad_default() {
+    reset();
+    g_remote_pad = "1";
+    assert(render::preferred() == Api::Metal);
+    choose({});
+    assert(render::requested() == Api::Metal && logged("renderer: Metal (default while the Phone GamePad is on)"));
+    g_remote_pad = "0";  // turned off: Vulkan again
+    assert(render::preferred() == Api::Vulkan);
+    set_env("WWHD_REMOTE_PAD", "1");
+    assert(render::preferred() == Api::Metal);
+    set_env("WWHD_REMOTE_PAD", "26800");  // a port
+    assert(render::preferred() == Api::Metal);
+    set_env("WWHD_REMOTE_PAD", "0");
+    assert(render::preferred() == Api::Vulkan);
+    set_env("WWHD_REMOTE_PAD", "1");
+    g_saved = "vulkan";  // the player's choice
+    assert(render::preferred() == Api::Vulkan);
+    choose({});
+    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (saved setting)"));
+    g_saved.clear();
+    choose({"--renderer=vulkan"});
+    assert(render::requested() == Api::Vulkan && logged("renderer: Vulkan (command line)"));
+    set_env("WWHD_RENDERER_RUNTIME", "vulkan");
+    choose({});
+    assert(render::requested() == Api::Vulkan);
+    reset();
+}
+
+// the default Vulkan cannot start: Metal, with the reason
+void vulkan_fallback() {
+    reset();
+    g_vulkan_fails = true;
+    choose({});
+    render::init();
+    assert(render::requested() == Api::Vulkan && render::active() == Api::Metal);
+    assert(g_inits[1] == 1 && g_inits[0] == 1 && render::fallback_reason() == "no MoltenVK");
+    assert(logged("Vulkan renderer could not start: no MoltenVK -- falling back to Metal"));
+    assert(g_decompiler.size() == 2 && g_decompiler[1] == Api::Metal);
     reset();
 }
 
@@ -229,14 +287,14 @@ void registered() {
     choose({});
     assert(render::requested() == Api::Vulkan);
 
-    // make_default = false: Metal stays the default, the key still selects it
+    // make_default = false: the Mac's default stays (Vulkan), the key still selects it
     reset();
     render::ext::PlatformBackend opt = stub();
     opt.make_default = false;
     render::ext::register_backend(opt);
-    assert(render::preferred() == Api::Metal);
+    assert(render::preferred() == Api::Vulkan);
     choose({});
-    assert(render::requested() == Api::Metal);
+    assert(render::requested() == Api::Vulkan);
     choose({"--renderer=deko3d"});
     assert(render::requested() == Api::Platform);
 
@@ -266,7 +324,7 @@ void rules() {
     reset();
     choose({});
     render::ext::register_backend(stub());
-    assert(!render::ext::registered() && render::requested() == Api::Metal);
+    assert(!render::ext::registered() && render::requested() == Api::Vulkan);
     assert(logged("renderer backend registered too late (deko3d): register at start-up, before render::choose()"));
 
     reset();
@@ -334,9 +392,11 @@ void gx2_hooks() {
 
 int main() {
     unchanged();
+    remote_pad_default();
+    vulkan_fallback();
     registered();
     rules();
     gx2_hooks();
-    printf("renderer extensions: unchanged without a registration, platform backend, registry rules, gx2 hooks passed\n");
+    printf("renderer extensions: choice without a registration, Phone GamePad default, Vulkan fallback, platform backend, registry rules, gx2 hooks passed\n");
     return 0;
 }

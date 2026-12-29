@@ -11,15 +11,20 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <dns_sd.h>
+#endif
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -449,9 +454,11 @@ static void test_server_controller_info() {
     assert(w);
     const ControllerInfo c{"Backbone One", "Backbone", "Backbone One - PlayStation Edition",
                            {"xmark.circle", "circle.circle", "square.circle", "triangle.circle"}};
-    phone.send(encode_controller_info(w->first + 1, c));  // another session's: ignored
     phone.send(encode_controller_info(w->first, c));
     assert(wait_for([&] { return server.snapshot().info == c; }));
+    phone.send(encode_controller_info(w->first + 1, {"Other"}));  // another session's: ignored
+    phone.send(encode_hello({42, "Test iPhone", ""}));            // (its Welcome: the packet before it was read)
+    assert(phone.welcome() && server.snapshot().info == c);
     assert(server.snapshot().controller == "Backbone One");
     // a new connection starts without it
     phone.send(encode_hello({43, "Test iPhone", ""}));
@@ -466,7 +473,7 @@ static void test_server_text() {
     Server::Callbacks cb;
     cb.text_input = [&](const TextInput& t) { std::lock_guard lk(got_mu); got.push_back(t); };
     Server server(cb, "Test-Mac");
-    // a prompt already open when the phone connects reaches it with the Welcome
+    // a prompt already open when the phone connects reaches it once it answers the Welcome
     server.set_text({1, 0, 8, true, "Name", ""});
     assert(server.start(0));
     Phone phone(server.port());
@@ -474,6 +481,8 @@ static void test_server_text() {
     const auto w = phone.welcome();
     assert(w);
     const uint32_t session = w->first;
+    phone.send(encode_controller_info(session, {}));
+    phone.send(encode_hello({42, "Test iPhone", ""}));  // (its Welcome comes after the prompt)
     auto next_text = [&]() -> std::optional<TextPrompt> {
         for (int i = 0; i < 40; i++) {
             uint8_t buf[512];
@@ -483,7 +492,9 @@ static void test_server_text() {
         }
         return std::nullopt;
     };
-    auto t = next_text();
+    uint8_t first[512];
+    const ssize_t n = recv(phone.s, first, sizeof first, 0);
+    auto t = n > 0 ? parse_text(first, size_t(n)) : std::nullopt;
     assert(t && t->open && t->serial == 1 && t->hint == "Name" && t->max_len == 8);
     // the phone's text goes to the callback; the prompt's answer comes back acked
     phone.send(encode_text_input(session, {1, 1, kTextEdit, "Li"}));
@@ -560,6 +571,8 @@ static void test_server_video() {
         phone.send(encode_hello({1, "Input only", ""}));
         auto w = phone.welcome();
         assert(w && !server.snapshot().video);
+        phone.send(encode_controller_info(w->first, {"Pad"}));
+        assert(wait_for([&] { return server.snapshot().info.name == "Pad"; }));  // (it answered: only the flag is missing)
         assert(!server.send_video(frame.data(), frame.size(), true, 1, 854, 480));
         phone.send(encode_bye(w->first));
         assert(wait_for([&] { return !server.snapshot().connected; }));
@@ -568,7 +581,8 @@ static void test_server_video() {
     phone.send(encode_hello({2, "Video phone", "", true}));
     auto w = phone.welcome();
     assert(w && server.snapshot().video);
-    assert(server.send_video(frame.data(), frame.size(), true, 42, 854, 480));
+    phone.send(encode_controller_info(w->first, {}));
+    assert(wait_for([&] { return server.send_video(frame.data(), frame.size(), true, 42, 854, 480); }));
     assert(server.send_video(frame.data(), 10, false, 43, 854, 480));
     // the pieces arrive in order: frame 1 in 4 pieces (5000 bytes), then frame 2 in one
     std::vector<uint8_t> got;
@@ -627,6 +641,49 @@ static void test_server_video() {
     assert(!server.send_audio(lr, 144));
 }
 
+// A Hello's source may be forged: nothing but the Welcome, and no callback that starts more, until a packet from
+// that address shows the session the Welcome told it; and guessing the session gets nowhere
+static void test_server_confirms_peer() {
+    std::atomic<int> flags{0};
+    Server::Callbacks cb;
+    cb.flags = [&](const Server::Snapshot& s) { flags++; assert(s.video && s.audio); };
+    Server server(cb, "Test-Mac");
+    server.set_text({1, 0, 8, true, "Name", ""});  // a prompt is open the whole time
+    assert(server.start(0));
+    const std::vector<uint8_t> frame(100, 0xAB);
+    const int16_t lr[2 * 144] = {1, 2};
+    auto video = [&] { return server.send_video(frame.data(), frame.size(), true, 1, 854, 480); };
+    auto none = [&] { return !video() && !server.send_audio(lr, 144) && !server.send_rumble(180) && flags == 0; };
+    Phone phone(server.port()), other(server.port());
+    phone.send(encode_hello({5, "Phone", "", true, false}));
+    const auto w = phone.welcome();
+    assert(w && server.snapshot().connected && none());
+    // the server reads packets in order: a Hello's Welcome shows that it has read those before it, and that it
+    // sent nothing else meanwhile (welcome() takes no other packet)
+    other.send(encode_ping(w->first, 1));                    // another address
+    phone.send(encode_hello({5, "Phone", "", true, true}));  // the same Hello again, and now with sound
+    assert(phone.welcome() && server.snapshot().audio && none());
+    phone.send(encode_ping(w->first + 1, 1));                // a wrong guess: the right session is too early now
+    phone.send(encode_ping(w->first, 1));
+    phone.send(encode_hello({5, "Phone", "", true, true}));
+    assert(phone.welcome() && none());
+    phone.send(encode_ping(w->first + 1, 1));
+    phone.send(encode_hello({6, "Phone", "", true, true}));  // and a new session does not change that
+    const auto w2 = phone.welcome();
+    assert(w2 && w2->first != w->first);
+    phone.send(encode_ping(w2->first, 1));
+    phone.send(encode_hello({6, "Phone", "", true, true}));
+    assert(phone.welcome() && none());
+    std::this_thread::sleep_for(Server::kGuessGap + std::chrono::milliseconds(50));
+    phone.send(encode_ping(w2->first, 1));
+    assert(wait_for([&] { return flags == 1; }));
+    assert(video() && server.send_audio(lr, 144) && server.send_rumble(180));
+    phone.send(encode_hello({7, "Phone", "", true, true}));  // it starts again: a new session to show
+    assert(wait_for([&] { return server.snapshot().session != w2->first; }));
+    assert(!video() && !server.send_audio(lr, 144) && !server.send_rumble(180) && flags == 1);
+    server.stop();
+}
+
 // The saved paired phones are read after the server may start: until then a phone it does not know gets no
 // answer (no pairing code it would not need), and once they are read it is welcomed with its token
 static void test_pairing_waits_for_saved() {
@@ -654,7 +711,7 @@ static void test_pairing_waits_for_saved() {
     Server second(cb, "Test-Mac", &fresh);
     assert(second.start(0));
     Phone other(second.port());
-    Hello n{22, "New iPhone", ""};
+    Hello n{22, "", ""};  // no name: the computer shows "Phone"
     n.id[0] = 0x33;
     other.send(encode_hello(n));
     assert(other.silent(300));
@@ -663,6 +720,8 @@ static void test_pairing_waits_for_saved() {
     uint8_t buf[256];
     const ssize_t got = recv(other.s, buf, sizeof buf, 0);
     assert(got > 0 && parse_pairing(buf, size_t(got)) && shown == 1);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    assert(fresh.pending(uint64_t(ms.count())) && fresh.pending(uint64_t(ms.count()))->name == "Phone");
     second.stop();
 }
 
@@ -724,6 +783,48 @@ static void test_server_pairing() {
     server.stop();
 }
 
+// Settings' waiting line: Bonjour advertises the game on macOS; elsewhere the phone needs the address
+static void test_status_advertised() {
+    assert(!status().listening && !status().advertised);
+    uint16_t port;  // WWHD_REMOTE_PAD cannot ask for port 0: a free one, picked as the other tests do
+    {
+        Server probe({[](const Server::Snapshot&) {}, [](const Input&) {}, [](const std::string&) {}}, "Test-Mac");
+        assert(probe.start(0));
+        port = probe.port();
+        probe.stop();
+    }
+    setenv("WWHD_REMOTE_PAD", std::to_string(port).c_str(), 1);
+    start_from_env();
+    const Status st = status();
+    assert(st.listening && st.port == port);
+#ifdef __APPLE__
+    // registration needs mDNSResponder: where it cannot be reached (a sandbox) the status must say so
+    DNSServiceRef daemon = nullptr;
+    const bool reachable = DNSServiceCreateConnection(&daemon) == kDNSServiceErr_NoError;
+    if (daemon) DNSServiceRefDeallocate(daemon);
+    if (!reachable) puts("remote_pad_test: mDNSResponder unreachable here: checked not advertised");
+    assert(st.advertised == reachable);
+#else
+    assert(!st.advertised);
+#endif
+    // the picture and the sound start with the phone's answer, not with its Hello (sound: until then it stays here)
+    Pairing saved;
+    Hello hello{9, "Phone", "", true, true};
+    hello.id[0] = 0x42;
+    const auto ask = saved.request(hello.id, "Phone", 1);
+    assert(saved.answer(hello.id, ask.code, 2, &hello.token, nullptr) == Pairing::kPaired);
+    load_paired(saved.save());
+    Phone phone(port);
+    phone.send(encode_hello(hello));
+    const auto w = phone.welcome();
+    assert(w && status().connected && !video_wanted() && !audio_wanted());
+    phone.send(encode_controller_info(w->first, {}));
+    assert(wait_for([] { return video_wanted() && audio_wanted(); }));
+    stop();
+    assert(!video_wanted() && !audio_wanted());
+    assert(!status().listening && !status().advertised);
+}
+
 int main() {
     test_packets();
     test_video_packets();
@@ -737,10 +838,12 @@ int main() {
     test_pad_values();
     test_server();
     test_server_video();
+    test_server_confirms_peer();
     test_server_text();
     test_server_boot_image();
     test_server_controller_info();
     test_server_pairing();
     test_pairing_waits_for_saved();
-    puts("remote_pad_test: packets, controller mapping, loopback server (sessions, order, one phone, reconnect, bye, silence, video, keyframe requests, sound switched on), rumble, audio packets, text prompts, the boot image and the controller's names (packets; over loopback), pairing (codes, tries, expiry, refusal, saved list; over loopback) passed");
+    test_status_advertised();
+    puts("remote_pad_test: packets, controller mapping, loopback server (sessions, order, one phone, reconnect, bye, silence, video, keyframe requests, sound switched on), rumble, audio packets, text prompts, the boot image and the controller's names (packets; over loopback), pairing (codes, tries, expiry, refusal, saved list; over loopback), Bonjour in the status (macOS only) passed");
 }

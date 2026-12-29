@@ -5,6 +5,296 @@ release: [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases)
 what is on `devel` and not released yet (also in the
 [development build](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases/tag/devel-build)).
 
+## v0.6.3
+
+An update to v0.6.2: co-op for up to four players (early version), a new Settings layout, a movable HUD, GamePads on Android and Linux phones and handhelds, portable save state sync, and many graphics, performance and controls fixes.
+
+### Thanks
+- @wazerxo: names for save state slots (#1137), first-person and boat cannon inversion (#1138, #1140), the movable HUD
+  (#1141), Android smoke test fixes (#1139).
+- @Pyronewbic: the phone GamePad on Linux and the Android and Linux GamePad apps (#1053, #1063, #1067, #1069, #1071,
+  #1078, #1084, #1090, #1131, #1132).
+- @victoria4dx: depth of field switch, 5x and 6x resolution, LeiaSR output (#1048, #1049, #1050).
+- @TitanTerminalFail (#1005), @Senooy (#1113) and @CharlieMacnamara (#1133): render-thread performance.
+- @FoxVisionPro: the RX 9070 XT device loss at sea (#1103).
+- @keton: save state sync (#1124). @lukeanthony007: volume sliders (#1102).
+- @SomeoneIsWorking: Skip cutscenes (#1130). @7akeem0: Arabic translation support (#1074).
+- @sorrosss: the submarine halt after loading a state (#1034). @StevGod: randomizer settings for mods (#1031).
+- @AsadSi and @Galvakron: the multiplayer work co-op is built on, including AsadSi's voice chat.
+
+### New
+- **Co-op for up to four players (early version).** **Settings › Online**: one player hosts, the others join with the
+  host's code. No server is needed. Hosts accept players from the local network or a VPN only, unless you allow
+  internet addresses; traffic is not encrypted, so use a VPN to play over the internet. **Voice chat** is off until
+  each player turns it on; there is no echo cancellation. Co-op is off by default, needs your own copy of the game on
+  each computer, and has not yet been tested between two computers. Not on Android or in the decomp version yet.
+  Builds on Galvakron's and AsadSi's multiplayer work; voice chat from AsadSi's Co-op 1.0 (thanks @AsadSi and
+  @Galvakron).
+- **New Settings layout.** Settings now sort every option by what you want to do: Quick setup, Game, Controls,
+  Picture, Performance, Sound, System, Mods and Help, with folding sections, a search over all options and their help
+  texts, a dot on options changed from their default, **Reset section** on each section and a Show advanced switch per
+  page. The menu has a new look: page tabs on L and R, one row per option with its help line and its control on the right,
+  and the community mods as cards with their descriptions. **Quick setup** has four presets, **Performance**, **Balanced**, **Quality** and **Original**, plus **Custom**, which
+  lights up when your settings match none of them and brings your own settings back after you try a preset. Every
+  option keeps its saved value. The old tabs stay for one more release: turn off
+  **System › Menu › New Settings layout** (or start with `WWHD_SETTINGS2=0`).
+- **Move, resize or hide parts of the HUD** (#937, thanks wazerxo). **Settings › Game › HUD** has a **HUD
+  part** list: hearts, rupees, magic, buttons and d-pad icons. Each can be moved, made 50 to 200% of its size or always
+  hidden, and put back with **Reset this part** or **Reset all HUD parts**. The buttons move together. Everything starts
+  as the game draws it.
+  In the new Settings the controls are rows like the rest, with the changed dot and **Reset section**.
+- **Names for save state slots** (#1097, thanks wazerxo). **Rename** in **Settings › Saves** gives slot 1-5 a name of
+  up to 32 characters. The name stays with the slot when you save over it, and is not copied by Save states sync.
+- **Android touch controls: stick clicks, pinned buttons and Show HUD** (#1129). There is now an **R3** button (first
+  person); hold the controller button to edit the layout, where you can also add **L3** and a **HUD** button that brings
+  the faded HUD back for 5 seconds, remove any of the three, and set a button to **Always visible** so it stays in
+  Flexible while the others follow the context. Saved layouts load as before.
+- **RecompLauncher support** (#1126). Releases include `recomplauncher.json`, so RecompLauncher can set the game up from
+  your own copy (asking for the disc keys a `.wux` or `.wud` needs), start it, choose full screen or a window, and back
+  up your save. The game also takes `--fullscreen` and `--windowed` for one start (docs/recomplauncher.md). Not tried in
+  RecompLauncher yet.
+- **Skip cutscenes.** With **Mods › Built-in › Skip cutscenes** on, hold **+** during a cutscene to skip the rest of it.
+  Every step of the scene still runs, undrawn and silent, so items, flags and Link's place end up as if it had been
+  watched; a long scene takes a few seconds, with the scene racing by on the Vulkan renderer. Questions and parts you
+  play stop the skip, and a scene that cannot be skipped says so. Off by default (docs/cutscene-skip.md).
+- **Save states can sync with your save folder** (#1124, thanks keton). With a folder chosen under **Settings › Saves ›
+  Save folder**, the new **Save states sync** keeps your save states in it too, under `states/`, so a cloud app carries
+  them to your other computers: **Manual save slots only** (slots 1-5), or **Manual and autosaved states** (also Last
+  session and Auto save 1-3). Off by default, desktop only, and it takes effect at the next start. Full save states,
+  crash recovery, screenshots and settings stay on the computer. Local states are copied, not moved; if the cloud app
+  kept two copies of a state, you are asked which to use, and the others are kept in `state-backups`.
+- **Audio: Music, Sound effects, Voices and Ambience volumes** (#1102). **Settings › Audio** has a slider for each, under Master
+  volume, to turn the music down without the sounds or the other way round. They act inside the game's own sound
+  engines, on top of its own fades and ducking, so they work in the original and the HD sound alike: Music is the
+  islands', dungeons' and battles' music and the cutscene and boss streams; Voices are Link's, the characters' and the
+  creatures' voices; Ambience is the sea, wind, rain, rivers, waterfalls and lava; Sound effects are everything else.
+  A sound that is already playing keeps its volume; loops and music change right away. Each is remembered; Master volume still applies
+  on top. `WWHD_AUDIO_MIX_TRACE=1` logs which kind each sound is the first time it plays.
+- **Anti-aliasing: Original, and Off is really off** (#1056). The game has an FXAA pass of its own, and it ran whatever
+  **Graphics › Anti-aliasing** said: Off still showed it, and the port's FXAA, SMAA and Temporal ran on top of it. The
+  setting now has a fifth choice, **Original**: only the game's own FXAA, as on the Wii U, and the default. **Off** is no
+  anti-aliasing at all, the game's pass neither (hard edges), and FXAA, SMAA and Temporal replace the game's pass
+  instead of adding to it. A saved Off from before loads as Original, the picture it showed; a saved FXAA, SMAA or
+  Temporal stays. **8** goes round Original, Off, FXAA, SMAA and Temporal. `WWHD_AA_OFF=1` starts with Off.
+- **Depth of field can be switched off** (#1048). **Graphics › Depth of field**, on both renderers: off removes the game's
+  blur of distant objects (and of near ones where a scene has it), so far islands and scenery are sharp. On by default, as
+  the original game. The Telescope's dark ring stays, and the black-and-white scenes and scenes that blur the edges of the
+  picture are drawn as before. `WWHD_DOF=0` turns it off for one run.
+- **Android: Sync folder for your saves** (#1064). **Keep a copy in a sync folder** in the setup app keeps an extra copy of
+  your saves and the randomizer's settings in a folder you choose, for example one Syncthing shares with your
+  other devices (Android 11 and newer hide the game's own folder from such apps). The copy is updated before the
+  game starts and after it closes, never while you play, and the game still plays from the phone's own saves.
+  Nothing is deleted on either side; a phone file about to be replaced is kept in `save-sync-backups` first, and
+  when a save changed on both sides, or the folder already has a different save the first time, you choose which
+  one to keep. Mods' own save profiles are included, and a save a computer is playing from right now is left
+  alone. Because the copy is outside the app, uninstalling the app does not lose it. Off by default: with it off
+  nothing changes (docs/android.md "Sync folder").
+- **Anti-aliasing: Temporal (experimental)** (#1033). **Graphics › Anti-aliasing** has a fourth choice on both
+  renderers: each frame is drawn shifted by a fraction of a pixel and the frames are blended over time, which also smooths
+  what edge-based anti-aliasing can't (thin lines, shimmering detail at a distance). The Metal renderer uses Apple's
+  MetalFX (macOS 13 or newer; the choice is hidden on older systems), the Vulkan renderer AMD FidelityFX Super
+  Resolution 3, both at the game's own resolution, before the HUD. It is experimental: only the camera's movement is fed
+  in, so quick moving things can leave faint trails, and the picture is a little softer than with SMAA. Costs about
+  0.5 ms a frame (MetalFX) and about 2 ms (FSR 3) at 1280x720 on an M3 Max. With 60 fps and more every presented frame
+  gets its own shift and is blended in.
+- **Anti-aliasing: SMAA** (#1033). **Graphics › Anti-aliasing** is now Off, FXAA or SMAA (the reference SMAA by
+  Jimenez et al., preset High, with colour edge detection), on both renderers. SMAA finds the edges and blends along
+  them: jagged outlines and silhouettes go smooth while the cel-shaded colours and textures stay as sharp as without
+  anti-aliasing (FXAA softens them a little). Like FXAA it works on the 3D picture before the HUD, so the HUD and text are
+  not touched. About 0.3 to 0.5 ms a frame on an M3 Max. **8** goes round Off, FXAA and SMAA; a saved FXAA setting
+  stays FXAA.
+- **Android GamePad** (#1067, #1071, #1078). `android-gamepad/` is a small Android app that makes a phone the Wii U
+  GamePad, as the iPhone GamePad does: the GamePad picture at 60 fps, touch, an on-screen pad laid out as a GamePad
+  (or a controller attached to the phone), gyro aiming, sound and rumble. It connects to the game by address and pairs
+  with the code the game shows.
+- **Linux GamePad** (#1082, experimental). `linux-gamepad/` is a small app that makes a Linux handheld the Wii U
+  GamePad for the game on another computer: the GamePad picture at 60 fps (decoded by the system's FFmpeg), touch,
+  its controls and, with InputPlumber (tested on a ROG Ally X), gyro aiming. It pairs with the code the game shows.
+  It now plays the GamePad speaker too, as the phone apps do, while the computer plays the TV sound (`--no-sound`
+  keeps it all on the computer). Rumble comes later.
+- **Stereoscopic 3D: LeiaSR for glasses-free 3D monitors** (#1050; Windows x64, Vulkan). **Graphics › Stereoscopic 3D › 3D output**
+  has a fifth choice for Acer SpatialLabs, Samsung Odyssey 3D and other monitors with the LeiaSR runtime, which comes with
+  the monitor's own software. Both eyes are drawn at full resolution and woven for the panel, following your eyes. Use full
+  screen on the 3D monitor; on another monitor, or without the runtime, the picture is 2D and the settings window says why.
+- **Internal resolution: 5x (6400x3600) and 6x (7680x4320)** (#1049). Two more choices in **Graphics › Internal resolution**, for
+  powerful graphics cards (not on Android). They need several GB more video memory than 3x, above all at 21:9 and 32:9.
+  **R** still goes round 1x to 3x. A picture larger than the graphics card's largest image is drawn at the largest
+  resolution that fits, and the Settings window says so (this also helps 3x at wide aspect ratios on phones and tablets
+  whose graphics allow smaller images).
+- **Phone GamePad on Linux** (#1053). Settings > Controls > Phone GamePad is now offered on Linux too: the phone's
+  controller, touch, rumble, sound and keyboard work as on macOS. The phone needs the computer's address (no Bonjour
+  on Linux yet). The game also sends the GamePad picture, to the phone apps and the Linux GamePad, through the
+  system's FFmpeg (4.4 to 9; nothing is bundled): encoded by the graphics card (VA-API or NVENC) where it can, else by
+  the processor. Without a usable FFmpeg the rest works, and the settings say why there is no picture.
+- **Arabic translations: name entry, coloured words and the pirate riddle** (#1074). With an Arabic translation
+  installed as a content mod, the name prompt uses the translation's own font. In any right-to-left text, Arabic
+  letters stay joined where a word changes colour (a button icon still breaks the word). A translation can also ask
+  for the overheard pirate password to be given at the door with `content/Common/Pack/auto-pirate-password.txt`
+  ([docs/rtl-text.md](docs/rtl-text.md#pirate-password)); without that file the keyboard works as before.
+
+### Changed
+- **Vulkan: a little less CPU work per frame** (#1113, thanks @Senooy). On ARM64, index buffers are converted with
+  NEON, drawing commands are replayed without memory allocations, and buffer and code lookups go faster.
+- **On a Mac the game now starts with the Vulkan renderer.** Unless you chose a renderer in **Graphics › Renderer**, the
+  game starts with Vulkan (MoltenVK, included) instead of Metal, as the decomp version already does. A renderer you
+  chose stays yours, and if Vulkan can't start the game still falls back to Metal. While the Phone GamePad is on
+  (Settings › Controls › Phone GamePad) the game keeps starting with Metal, because the phone's GamePad picture is
+  only made by the Metal renderer; the Phone GamePad settings say so when Vulkan is in use.
+- **Settings > Controls > iPhone GamePad is now Phone GamePad.** The settings, the pairing dialog and the log say
+  "phone"; the controller keeps its name, iPhone GamePad, in Controls, so saved bindings keep working.
+- **Updates recompile only the game code a release changed.** Each translated code file now declares only the
+  functions it uses instead of including the list of all of them, so the compiled-object cache keeps every file whose
+  own code did not change. A release that adds a hook (0.6.1 to 0.6.2: one) recompiled all 80 code files; now it
+  recompiles 2 (the hooked function's file and the function table). The compiled game is the same, byte for byte
+  (#1028).
+
+### Fixed
+- **Windows and Linux: the level editor's buttons work with One screen mode on** (#1145). Left clicks went to the GamePad
+  picture instead of the editor, so **Add**, **New mod...** and the other buttons did nothing.
+- **Vulkan: no more "device lost" at sea on an RX 9070 XT** (#836). The game could freeze for a few seconds and close, most
+  often on the Great Sea and at any frame rate. The renderer cleared the sun's shadow map with a transfer command, and
+  that card hangs in the pass that draws into it afterwards. Depth buffers are now cleared as a rendering pass begins;
+  the picture does not change. Drivers without dynamic rendering keep the old clear (thanks @FoxVisionPro).
+- **Decomp version: the King of Red Lions no longer flickers on the title screen with "Faster rendering"** (#1128).
+  At 60 fps and more, the in-between frames placed models that have their own view with the game camera's, so the
+  boat was missing from every one of them.
+- **Story Notebook: resident names on European and Japanese games.** The names and places of the townspeople were read
+  only from the USA game's English text pack, so other games showed descriptions and no spot.
+- **Boat cannon: Invert camera up/down also works for the mouse with the game's own inversion on** (#1029, thanks
+  wazerxo). The two no longer cancel each other out, as in first person. A controller's stick still follows the game's
+  setting only.
+- **Invert camera up/down also inverts first person with the game's own inversion on** (#1029, thanks wazerxo). The two
+  no longer cancel each other out. To invert first person alone, use the game's setting only.
+- **Steam Deck: the gyro should no longer need Steam's gyro setting** (#1127, not yet confirmed on a Deck). In Game
+  Mode the built-in gyro could stay silent until the Steam menu was opened. The game now switches the sensors on itself
+  while the Controller gyro source uses them. `WWHD_DECK_IMU=0` turns this off.
+- **Phone GamePad: nothing is streamed until the phone answers** (#1132, thanks Pyronewbic). A connection request with
+  a forged sender address could make the game send the GamePad picture and sound to a device that never asked. Now only
+  the welcome reply goes out until the phone shows it received it. The phone apps need no update.
+- **Mods: switching mod profiles no longer turns the story system off.** A profile that never saved the story
+  system's switch (the Default profile before any mod was switched, or a profile from before the story system) got it
+  turned off on a switch to it, and with it letters, quests and every mod built on them. Its default is on, as at start.
+- **Frame interpolation: no crash when 40 fps or more comes back on** (#1112). When interpolation paused (a phone's
+  heat or frame-rate guard, or a switch to 30 fps in Settings) and came back on later, the game could crash at once,
+  for example while sailing. Interpolation remembered animations it had drawn between two game frames and set them
+  back afterwards, but the game had gone on meanwhile and could have removed them. What was drawn before the pause is
+  now forgotten.
+- **Touch controls: letting go on the item ring takes what is under the finger** (#1112). Lifting the finger on an
+  item (the Boomerang, say) sometimes closed the ring with nothing set, most often at a low frame rate. The finger's
+  lift reached the ring before the button's release, and in between the ring saw no finger and picked nothing. The
+  ring now keeps the finger's last pick until the button lets go.
+- **Android: Settings fit on small high-DPI screens; new UI size Extra small** (#1099). On a small screen with a high
+  DPI, such as the Anbernic RG DDS (1200x720), Settings drew so large that a page didn't fit, even on **Small**.
+  **Automatic** now also makes sure the page has room and draws smaller when it doesn't, down to 5.5 mm per control (the
+  RG DDS gets about a fifth more room each way than on Small). The new **Settings › Display › UI size › Extra small**
+  sets 5.5 mm yourself. The Retroid Pocket Mini and, a little, the Retroid Pocket 5 also get smaller Settings on
+  Automatic; phones, tablets and 6" or larger handhelds keep their size.
+- **Setup: a linker crash is retried on one thread** (#1115). On a Retroid Pocket 5, setup failed at its last step,
+  linking the game, every time: the linker crashed and Android's pointer-tag check stopped it ("Pointer tag ... was
+  truncated"). When the linker crashes like this, setup now links once more on a single thread, which takes longer.
+- **Setup: "Preparing shaders: models" no longer leaves hidden games running** (#1101). With code mods on, the game
+  setup started for this step switched to the code-mod build and ended, so setup tried three times, gave up, and three
+  hidden copies of the game kept running (each with a lot of memory and CPU) and held the install's files, which could
+  make a later setup fail with "Access is denied". The games setup starts for its shader steps (and the editor's
+  background game) now keep the build they were started as, setup says so plainly should a game still switch, and
+  every process such a game started ends with it.
+- **Android: controller sticks and D-pad work again after closing the keyboard without Enter** (#1096). When the
+  on-screen keyboard (for example at **Change Name**) was closed with the back button or by swiping it away, the
+  buttons still worked but the sticks and the D-pad did nothing. The hidden text field the keyboard types into kept
+  the input focus, and stick and D-pad movement goes only to the focused view. The game view now takes the focus back
+  as soon as the keyboard closes; the overlay's text fields use the same path.
+- **Android: the Anbernic RG DDS's D-pad and sticks work** (#1098). On the RG DDS's built-in controller
+  ("retrogame_joypad", USB 484B:1101) only the buttons worked with the controller layout SDL makes for it. The game
+  now gives SDL that controller's full layout itself before using it, the same one that worked as a
+  `SDL_GAMECONTROLLERCONFIG` line in env.txt, so that line is no longer needed.
+- **Beedle's shop: every item can be chosen by touch** (#1094). With touch controls (Flexible layout) a tap on the
+  leftmost item in Beedle's shop did nothing. His shop opens with no item chosen, and from there it ignored the push
+  the touch controls made towards that item, so they gave up. A tap now first gets the shop to choose an item (as
+  the game's own item list does from "nothing chosen": right picks the first item, left the last) and then moves to
+  the tapped one. A tap still never buys before the item is chosen.
+- **Settings › Display: the Picture-in-Picture diagram no longer traps the D-pad** (#1095). Once the placement
+  diagram had the focus, the D-pad and arrow keys only moved the picture, so a controller could not get past it to
+  the rest of the page. The diagram now works like a slider: press A (Enter) on it to move the picture with the
+  D-pad (arrow keys), a light border shows that, and A again or B (Esc, Android's Back) finishes without closing
+  the menu. Dragging and tapping with the mouse or a finger work as before.
+- **Vulkan: no crash after changing Internal resolution in the settings** (#1091). Right after a change of **Graphics ›
+  Internal resolution** (and sometimes at the start, with the settings open) the game could stop with "device lost"
+  (Windows) or "stale descriptor token" (Steam Deck). A draw that reads the full-resolution shadow made that picture
+  first, and when the small pass behind it needed its pipeline compiled, the renderer showed the last finished frame
+  while it waited, which ended the draw's command buffer in the middle; the draw then used resources of the finished
+  one. A draw now waits for such a pipeline without showing a frame in between.
+- **Metal: the game's own anti-aliasing works** (#1056). On the Metal renderer the game's FXAA pass left the picture as
+  it was, so edges (Link, the King of Red Lions, arrows) were harder than on the Vulkan renderer and on the Wii U. The
+  pass reads other pixels of the picture it draws into, and Metal read only the pixel being drawn; such a draw now reads
+  a copy of the picture made just before it, as on Vulkan.
+- **Touch controls: the Flexible layout no longer turns into the Classic one after using a bag** (#1051). After
+  equipping All-Purpose Bait or a Hyoi Pear (or anything else from the Spoils, Bait or Delivery Bag) and leaving the
+  item screen from inside the bag, the touch controls showed every button with plain letters, as the Classic layout
+  does, until the item screen was next left from outside a bag. It was most visible on the boat, where the Flexible
+  layout hides the items you can't use there. The game leaves its bag selector open in that case, and the port took it
+  for an open menu; outside TV play it now counts only while the game's menu is actually up.
+- **Touch controls: A is back in Sploosh Kaboom, the Barrel Shoot and the mail sorting** (#1075). With the Flexible
+  layout, A was hidden in these minigames, so you couldn't fire or throw a letter: the layout shows A when the game
+  puts an action on it, and these games read A without one. Now A stays on while you play them.
+- **Touch controls: the Hookshot pulls you over again with "Items by tap"** (#1066). With **Items by tap** on, the
+  Hookshot's chain came back after a short distance and never pulled Link to the target: right after the shot the
+  touch controls held the button again (as they do for the bow, to draw the next arrow), and for the Hookshot a new
+  press means "reel the chain back in". Now the button stays up after a Hookshot shot, like a real controller, and
+  each further tap is a short press: tap while the chain is out to reel it back in, tap again to shoot.
+- **Touch controls: the grappling hook reaches its target with "Items by tap"** (#1080). With **Items by tap** on,
+  the grappling hook's rope turned back halfway: right after the throw the touch controls pressed the button again,
+  and a new press while the rope flies calls it back. The button now stays up after the throw, as it does for the
+  Hookshot (#1066): tap again while the rope flies to call it back.
+- **Touch controls: you can conduct the duets with Makar and Medli** (#1052). With the Flexible layout, the sticks
+  did nothing while you conducted the Wind God's Aria with Makar at the Wind Temple (and the Earth God's Lyric with
+  Medli at the Earth Temple): the game shows the song's notes as a message during the duet, and the touch controls
+  took it for a talk, so a finger went to the talk instead of becoming a stick. Now your fingers conduct there as
+  they do when you play the Wind Waker on your own.
+- **Touch controls: the bait button stays on the boat** (#1051). With the Flexible layout, an item button holding
+  All-Purpose Bait or a Hyoi Pear no longer disappears while sailing: the game lets you use both on the boat, and the
+  list of items allowed there had left them out.
+- **Android touch controls: the layout editor no longer closes the app, and its bar can move out of the way** (#1104).
+  Exporting or importing layouts, or pulling down the notification shade, while the editor was open closed the app
+  (an export left an empty file): the editor closed itself whenever the game lost the focus, and removed its bar
+  while Android was still telling the views about it. The editor now stays open while the file picker, a dialog or
+  the shade has the focus, so an export or import comes back into it. The editor's bar has **Bar to bottom** /
+  **Bar to top** and **Hide bar** (a small **Show the editor bar** button brings it back); controls stay clear of only
+  the part of the screen the bar covers, so they can go right up to the top edge.
+- **Dungeon map: no more crash on the boss's floor (#1055, decomp version).** With the compass, choosing the floor
+  the boss is on in the dungeon map (for example 3F in Dragon Roost Cavern or 2F in the Forbidden Woods) closed the
+  game. That floor shows the boss's skull, and the skull's picture was drawn without the information the game hands
+  every picture it draws. It now gets it, as in the original game, and the floor shows with the skull.
+- **Automatic picture-in-picture: the Ballad of Gales warp chart stays uncovered** (#1047). Playing the Ballad of
+  Gales no longer puts the GamePad's song guide over the warp chart on the TV; the chart stays fully visible, like on
+  the Wii U.
+- **True logic 60 / 90 / 120 fps: no more shimmer while you turn the camera (#1038, decomp version).** Turning the
+  camera (right stick or mouse) at a true logic frame rate drew it a little unevenly: on the frames between two
+  30 Hz game frames its angle came from the camera's own estimate of that moment, which fell short of half-way (about
+  47 % of the turn at 60 fps), and the next frame caught up. The whole picture shook back and forth every other frame
+  (about 2 pixels at 1280x720, more at higher resolutions), which showed most on fine detail far away. On those
+  frames the camera now works out where its current game frame will end (the same calculation the game makes at the
+  frame's end, with this frame's stick input, then undone; the game itself is unchanged) and is drawn evenly on the way
+  there (60 fps: half way). A turn moves by the same angle every frame, as with interpolated 60 fps, also while it
+  speeds up or slows down, and it starts on the very next frame after you move the stick, with no added delay.
+- **Sharpening and colour saturation work in One screen mode (#988).** In Off-TV Play (One screen mode, the default on
+  Android) the two Graphics sliders had no effect: they were applied to the TV's hidden "playing on the GamePad"
+  screen, not to the game picture shown. That picture now gets them too, before its HUD (both renderers). The TV
+  picture is unchanged.
+- **Frame interpolation: the camera stays smooth against walls.** Above 30 fps the camera moved in 30 Hz steps while
+  a wall or the room's corners pushed it (most of the time indoors): the frames between two game steps were drawn at
+  the nearer of the two distances, or not blended at all. A camera that keeps swinging in or out along walls is now
+  blended like any other; a sudden pull-in (a free camera hitting a wall, a new obstacle) still is not.
+- **Leaving a submarine after loading a save state no longer stops the game.** A save state keeps the stage, room and
+  Link, not which ship you came in from, so after loading one inside a submarine the ladder out found no ship to put
+  Link beside and the game stopped with its own assertion (`ikada_data != (0)`). Each submarine is one room of its
+  stage and never moves, so the way out now comes from that room: you leave beside the submarine you are in.
+- **The setup and launcher window fits small screens** (#1026). On a Steam Deck (1280x800, more so with desktop
+  scaling) the window was larger than the screen and its page had no scrollbar, so Update and Play were out of reach
+  unless the window was resized. The page now scrolls (scrollbar, mouse wheel, and a controller moves between the
+  buttons), the buttons stay at the bottom (Play and Update to this release are there now), and the window opens
+  no larger than the screen.
+- **A Metal-only build (`-DWWHD_RENDERER=METAL`) compiles again** (#1053).
+
 ## v0.6.2
 
 An update to v0.6.1: true 90 fps game logic in the decomp version, the game's sound with its highs back (the audio chip's own sample-rate conversion), the Boomerang's item modes for mods, live rooms and marks in the mod editor, and fixes for setup on Android and Windows (#997, #999, #1001).

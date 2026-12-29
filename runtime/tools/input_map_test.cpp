@@ -23,6 +23,9 @@
 #include "file_select_quit.h"
 #include "platform/touch_face.h"
 #include "overlay/settings_shortcut.h"
+#if WWHD_ONLINE
+#include "mods/coop_emotes.h"
+#endif
 #include "overlay/binding_capture.h"
 #include "platform/android_controller.h"
 #include "platform/touch_buttons.h"
@@ -944,6 +947,14 @@ static void test_camera_invert() {
         CHECK(camera_invert::inverts(site.use) == (site.use == Use::kCamera));
     }
     CHECK(camera == 5 && baton == 1);
+    // issue #1029: CalcSubjectAngle multiplies the stick by +1 with the game's own aiming inversion on, by -1 with it
+    // off (> 0: the view goes down). With the setting on, stick up looks down either way; off, the game decides.
+    for (bool inv : {false, true}) {
+        for (bool game : {false, true}) {
+            const float down = camera_invert::aim_stick_y(1.0f, inv, game) * (game ? 1.0f : -1.0f);
+            CHECK(down == (inv || game ? 1.0f : -1.0f));
+        }
+    }
     // The guest helper flips its delta for descending endpoints. Both input paths
     // must have the same final direction, independent of the live style order.
     const Mapping previous_mapping = current();
@@ -1301,6 +1312,18 @@ static void test_android_odin_mapping() {
     CHECK(fixed.find("back:b4,start:b6,leftx:a0,lefty:a1,") != std::string::npos);
     CHECK(fixed.find("a:b0,") == std::string::npos);
     CHECK(android_controller::mapping(0x2020, 0x111, fixed) == fixed);
+    // #1098: RG DDS (484B:1101) gets the explicit mapping, keeping SDL's GUID and name.
+    CHECK(!android_controller::corrected(0x484B, 0x1102));
+    CHECK(android_controller::corrected(0x484B, 0x1101) && android_controller::corrected(0x2020, 0x111));
+    CHECK(android_controller::mapping(0x484B, 0x1102, old) == old);
+    const std::string dds_generated = "0500f3dc4b48000001110000ffff3f00,retrogame_joypad,a:b0,b:b1,dpup:h0.1,leftx:a0,";
+    const std::string dds_explicit =
+        "0500f3dc4b48000001110000ffff3f00,retrogame_joypad,a:b0,b:b1,x:b2,y:b3,back:b4,guide:b5,start:b6,"
+        "leftstick:b7,rightstick:b8,leftshoulder:b9,rightshoulder:b10,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,"
+        "leftx:a0,lefty:a1,rightx:a2,righty:a3,lefttrigger:a4,righttrigger:a5,platform:Android,";
+    CHECK(android_controller::mapping(0x484B, 0x1101, dds_generated) == dds_explicit);
+    CHECK(android_controller::mapping(0x484B, 0x1101, dds_explicit) == dds_explicit);
+    CHECK(android_controller::mapping(0x484B, 0x1101, "bad") == "bad");
     Mapping repaired;
     std::string warning;
     CHECK(from_json(R"({"controller":{"A":null,"B":null,"X":null,"Y":null,"Home":null}})", repaired, &warning));
@@ -1334,6 +1357,43 @@ static void test_settings_shortcut() {
         if (stalled.poll(i / 1000.0, true, false, false) == S::Open) opened = i / 1000.0;
     CHECK(opened == 0.5);
 }
+
+#if WWHD_ONLINE
+// online co-op's emote keys (GAPS C22): Alt+1..5 by default, one per emote in coop_emotes.h's order, no clash with
+// the game's keys (1-4 are the D-pad: an Alt shortcut takes the key first) or another shortcut, rebindable and saved
+static void test_emote_keys() {
+    auto m = Mapping::defaults();
+    CHECK(kEmote5 - kEmote1 + 1 == mods::coop::emotes::kCount);
+    for (int e = 0; e < mods::coop::emotes::kCount; ++e) {
+        const int a = kEmote1 + e;
+        CHECK(std::string(shortcut_info(a).group) == "Online");
+        CHECK(std::string(shortcut_info(a).name) == std::string("Emote: ") + mods::coop::emotes::kEmotes[e].name);
+        static const int digit[5] = {kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5};
+        CHECK(m.shortcuts[a].keys[0] == (ShortcutKey{digit[e], kModAlt}));
+        CHECK(m.shortcuts[a].keys[0].mods == kModAlt && !m.shortcuts[a].button);
+        CHECK(!shortcut_conflict(m, a));
+        CHECK(shortcut_for_key(m, m.shortcuts[a].keys[0].code, kModAlt) == a);
+    }
+    // the plain digits stay the game's (D-pad 1-4) and 5 nothing's: no emote without Alt
+    CHECK(shortcut_for_key(m, kVK_ANSI_1, 0) != kEmote1 && shortcut_for_key(m, kVK_ANSI_5, 0) != kEmote5);
+    CHECK(m.keys[kDUp][0] == kVK_ANSI_1);
+    // rebound and saved: the new key comes back from controls.json, the old one is free
+    m.shortcuts[kEmote2].keys[0] = {kVK_ANSI_U, 0};
+    CHECK(!shortcut_conflict(m, kEmote2));
+    Mapping out;
+    CHECK(from_json(to_json(m), out));
+    CHECK(out.shortcuts[kEmote2].keys[0] == (ShortcutKey{kVK_ANSI_U, 0}));
+    CHECK(shortcut_for_key(out, kVK_ANSI_U, 0) == kEmote2 && shortcut_for_key(out, kVK_ANSI_2, kModAlt) == -1);
+    // the chat (coop_chat.h): T, which no game input or other shortcut uses (Enter is the game's Plus); no button
+    const auto d = Mapping::defaults();
+    CHECK(d.shortcuts[kChat].keys[0] == (ShortcutKey{kVK_ANSI_T, 0}) && !d.shortcuts[kChat].button);
+    CHECK(std::string(shortcut_info(kChat).group) == "Online" && !shortcut_conflict(d, kChat));
+    CHECK(shortcut_for_key(d, kVK_ANSI_T, 0) == kChat && d.keys[kPlus][0] == kVK_Return);
+    // a key a game input uses is reported (plain J is the game's B)
+    m.shortcuts[kEmote3].keys[0] = {kVK_ANSI_J, 0};
+    CHECK(shortcut_conflict(m, kEmote3));
+}
+#endif
 
 static void test_shortcuts() {
     auto m = Mapping::defaults();
@@ -1558,7 +1618,8 @@ static void test_shortcuts() {
     }
 }
 
-// Settings sizes by screen (mobile_ui.h): phones a compact layout, tablets and handhelds as before, desktop as before
+// Settings sizes by screen (mobile_ui.h): phones a compact layout, tablets and handhelds as before unless they lack
+// room (#1099), desktop as before
 static void test_screen_layouts() {
     struct Screen { const char* name; float w, h, dpi; bool phone; };
     const Screen screens[] = {
@@ -1572,6 +1633,7 @@ static void test_screen_layouts() {
         {"AYN Thor / Odin 2 6\" 16:9", 1920, 1080, 367, false},
         {"Odin 2 Portal 7\" 16:9", 1920, 1080, 315, false},
         {"Retroid Pocket Mini 3.9\" 4:3-ish", 1240, 1080, 420, false},
+        {"Anbernic RG DDS 1200x720 (#1099)", 1200, 720, 320.8f, false},
         {"tablet 11\" 16:10", 2560, 1600, 274, false},
         {"foldable inner 7.6\"", 2208, 1768, 373, false},
         {"a long tablet 10\" 21:9 (too large for a phone)", 2560, 1080, 278, false},
@@ -1595,12 +1657,21 @@ static void test_screen_layouts() {
                 last = l.scale;
             }
         } else {
-            // tablets and handhelds: today's size and padding, 8 mm controls, for every UI size
-            for (int p = 0; p < 4; ++p) {
+            // tablets and handhelds: today's padding; a chosen UI size is the same whatever the screen
+            for (int p = 1; p < mobile_ui::kPresetCount; ++p) {
                 const mobile_ui::Layout l = mobile_ui::layout(s.dpi, s.dpi / 160, p, s.w, s.h);
                 CHECK(!l.phone && l.pad_y == 16 && l.scale == mobile_ui::scale(s.dpi, s.dpi / 160, p));
             }
-            CHECK(std::fabs(a.control_mm(s.dpi) - 8.0f) < 0.01f);
+            // Automatic: 8 mm where that leaves 800 x 450 layout pixels; smaller where it doesn't (#1099), until
+            // they fit or the controls are 5.5 mm (Extra small)
+            const float lo = std::min(s.w, s.h), hi = std::max(s.w, s.h);
+            CHECK(!a.phone && a.pad_y == 16);
+            if (hi / classic >= mobile_ui::kRoomLong && lo / classic >= mobile_ui::kRoomShort)
+                CHECK(std::fabs(a.control_mm(s.dpi) - 8.0f) < 0.01f);
+            else
+                CHECK(a.scale < classic && a.control_mm(s.dpi) >= mobile_ui::kExtraSmallMm - 0.01f &&
+                      (std::fabs(a.control_mm(s.dpi) - mobile_ui::kExtraSmallMm) < 0.01f ||
+                       (hi / a.scale >= mobile_ui::kRoomLong - 0.5f && lo / a.scale >= mobile_ui::kRoomShort - 0.5f)));
         }
         std::printf("  %-48s %s: scale %.2f (was %.2f), control %.1f mm, text %.1f mm, %4.0fx%-4.0f layout px\n", s.name,
                     a.phone ? "phone   " : "handheld", a.scale, classic, a.control_mm(s.dpi), a.text_mm(s.dpi), s.w / a.scale, s.h / a.scale);
@@ -2764,6 +2835,9 @@ int main() {
         }
     }
     test_shortcuts();
+#if WWHD_ONLINE
+    test_emote_keys();
+#endif
     for (int mode : {touch_buttons::Automatic, touch_buttons::AlwaysShow, touch_buttons::Hide})
         for (bool controller : {false, true}) {
             CHECK(touch_buttons::visible(mode, controller, false) ==

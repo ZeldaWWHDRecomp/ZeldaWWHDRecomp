@@ -56,6 +56,8 @@ bool written_since(uint32_t addr, uint32_t size, uint64_t stamp);
 // written_since, or a hint for one of the pages newer than stamp
 bool changed_since(uint32_t addr, uint32_t size, uint64_t stamp);
 uint64_t write_seq();
+// Advances only on write faults, host writes, and protect failures (not hint()); pairs with written_since().
+uint64_t fault_seq();
 
 // Explicit guest signals (see above). hint() is a no-op until enable_hints(); any thread. Ranges of
 // 256 MiB or more ("everything") are ignored, as GX2Invalidate's texture handling does.

@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -26,6 +28,7 @@
 #include "overlay/settings_shortcut.h"
 #include "overlay/toggle_guard.h"
 #include "platform/keycodes.h"
+#include "remote_pad/remote_pad.h"
 static int audioResets=0;
 namespace audio {void flush(){++audioResets;}}
 static int savedSlot=0, loadedSlot=0, saveRequests=0, loadRequests=0;
@@ -70,7 +73,8 @@ static double shortcutClock=0;
 // press; the overlay keeps the inputs it took from the settings shortcut and reports the poll as taken
 static bool platformShortcut=false,shortcutTook=false;static int platformShortcuts=0;
 namespace screenshot { bool key_down(int); }
-namespace overlay { void test_pad_values(float*){} void offer_controller_setup(const std::string&,const std::string&){} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
+static std::vector<std::string> setupOffers;
+namespace overlay { void test_pad_values(float*){} void offer_controller_setup(const std::string&,const std::string& name){setupOffers.push_back(name);} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
  void poll_controller_shortcuts(const float* v){static SettingsShortcut sc;static bool latched=false;
   using namespace input_map;bool select=v[kPadOptions]>0.5f;
   if(platformShortcut&&v[kPadLB]>0.5f&&v[kPadRB]>0.5f&&select){if(!latched){latched=true;shortcutTook=true;++platformShortcuts;}}
@@ -544,6 +548,69 @@ static int deck_gyro(){
 // Issue #757 follow-up: in Steam's Gaming Mode the Home / Guide button is Steam's (Steam on a Steam Deck) and
 // Steam lets it through to the game, where it opened Settings over Steam's menu. Controls > "Home / Guide
 // button" (Automatic) sets it aside there; Gaming Mode is the environment gaming_mode.h reads (simulated).
+// the phone GamePad (remote_pad.h), stubbed: what input_sdl.cpp asks of it
+namespace remote_pad {
+Pad g_stub;bool g_host_stub=false;float g_rumble_stub=-1;
+void set_host_supported(){g_host_stub=true;}
+void start_from_env(){}
+Pad pad(){return g_stub;}
+void pad_values(const Input& in,float* v){std::fill(v,v+input_map::kPadCount,0.f);if(in.buttons&kA)v[input_map::kPadA]=1;}
+void rumble(float level){g_rumble_stub=level;}
+}
+static int phone_test(){
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+#ifdef _WIN32
+ assert(!remote_pad::g_host_stub);  // the Windows server is a stub, so the option stays off there
+#else
+ assert(remote_pad::g_host_stub);
+#endif
+ auto pump=[]{input::update();return input::read();};
+ auto phone=[]{for(auto& c:input::controllers())if(c.id==remote_pad::kDeviceId)return std::optional<input::ControllerInfo>(c);return std::optional<input::ControllerInfo>();};
+ auto s=pump();assert(!phone()&&!s.touch&&s.buttons==0);
+ assert(remote_pad::g_rumble_stub==0.f);  // driven every update (still: the game asked for nothing)
+ auto& p=remote_pad::g_stub;
+ p.connected=true;p.input.controller=true;p.input.buttons=remote_pad::kA;
+ p.input.touch=true;p.input.tx=.25f;p.input.ty=.75f;
+ p.info.name="Test Pad";p.info.faces={"Button A","Button B","Button X","Button Y"};
+ s=pump();
+ const auto c=phone();
+ assert(c&&c->name==remote_pad::kControllerName&&c->values.size()==size_t(input_map::kPadCount)&&c->values[input_map::kPadA]==1.f);
+ assert(s.buttons==input::kB);  // the bottom face button, by position (the shared bindings)
+ assert(s.touch&&s.tx==.25f&&s.ty==.75f);
+ // the setup offer: on the first press after it connects, once per connection, while it is due
+ assert((setupOffers==std::vector<std::string>{remote_pad::kControllerName}));
+ p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==1);
+ auto reconnect=[&]{const auto kept=p;p=remote_pad::Pad{};s=pump();assert(!phone()&&!s.touch&&s.buttons==0);p=kept;};
+ reconnect();p.input.buttons=0;pump();assert(setupOffers.size()==1);p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==2);
+ auto m=input_map::Mapping::defaults();m.setup_declined={input_map::controller_key("",remote_pad::kControllerName)};input_map::set_current(m,false);
+ reconnect();s=pump();assert(setupOffers.size()==2&&s.buttons==input::kB);
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ // Steam's menu has the input (Gaming Mode), background option off: the phone's buttons, touch, rumble and
+ // gyro let go (its samples come from the server thread: fed here as remote_pad.cpp does)
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);
+ motion::Settings gyro;gyro.source=motion::kDevice;motion::set_settings(gyro);
+ auto turned=[t=uint64_t(0)]()mutable{motion::vpad(false);
+  for(int i=0;i<10;i++){const float g[3]={0,3,0},a[3]={0,9.81f,0};motion::remote_sample(t+=10000000,g,a,0);}
+  const auto v=motion::vpad(false);return v.gyro.x!=0||v.gyro.y!=0||v.gyro.z!=0;};
+ pump();assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();
+ assert(phone()&&phone()->values[input_map::kPadA]==0.f&&s.buttons==0&&!s.touch);
+ assert(!turned());assert(remote_pad::g_rumble_stub==0.f);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;s=pump();
+ assert(phone()->values[input_map::kPadA]==1.f&&s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();assert(s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});input_map::set_current(input_map::Mapping::defaults(),false);
+ rumble::gamepad_stop(0);pump();rumble::reset();motion::set_settings(motion::Settings{});
+ p=remote_pad::Pad{};s=pump();
+ assert(!phone()&&!s.touch&&s.buttons==0);
+ puts("phone GamePad: listed, buttons, touch, rumble, the setup offer once per connection, paused under Steam's menu (gyro and rumble too)");
+ return 0;
+}
 static int home_button_test(){
  for(const char* v:{"XDG_CURRENT_DESKTOP","WAYLAND_DISPLAY","GAMESCOPE_WAYLAND_DISPLAY","WINE_HOST_XDG_CURRENT_DESKTOP"})set_env(v,nullptr);
  const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-757-home";
@@ -702,6 +769,7 @@ int main(int argc,char** argv){
  if(argc>1&&std::string(argv[1])=="--deck-gyro")return deck_gyro();
  if(argc>1&&std::string(argv[1])=="--steam-overlay")return steam_overlay_test();
  if(argc>1&&std::string(argv[1])=="--home-button")return home_button_test();
+ if(argc>1&&std::string(argv[1])=="--phone")return phone_test();
  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
  assert(SDL_Init(SDL_INIT_EVENTS|SDL_INIT_VIDEO));
  SDL_Event device{};device.type=SDL_EVENT_AUDIO_DEVICE_REMOVED;device.adevice.recording=false;

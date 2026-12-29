@@ -69,7 +69,8 @@ std::vector<size_t> visual_order(std::vector<uint8_t> levels, const std::vector<
 
 // One message (or any text the writer prints): per code unit, what to draw and its level.
 // Control sequences of the game's message format stay as they are: 0x0E group type size params...
-// (tag; group 3 draws a button icon and counts as a neutral character), 0x0F group type (end tag);
+// (tag; group 3 draws a button icon and counts as a neutral character, a colour change (group 0,
+// type 3) and its end tag keep the letters around them joined), 0x0F group type (end tag);
 // other codes below 0x20 are line breaks (0x0A) or ignored.
 struct Plan {
     bool rtl = false;              // the paragraph level is right to left (the text has an RTL letter)
@@ -99,5 +100,10 @@ std::vector<float> reorder_line(const std::vector<Glyph>& line, int para_level);
 // the game opens; right-to-left text turns on when its message font has Arabic or Hebrew letters
 // (WWHD_RTL=0 keeps it off, WWHD_RTL=1 forces it on).
 namespace rtl_text {
-void language_pack_opened(const std::string& host_path);
+// Only the selected language's replacement pack can opt into Arabic mod behaviour.
+constexpr bool arabic_mod(size_t arabic_letters, bool replacement) {
+    return replacement && arabic_letters >= 20;
+}
+
+void language_pack_opened(const std::string& host_path, const std::string& guest_path);
 }

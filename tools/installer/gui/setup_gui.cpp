@@ -378,6 +378,9 @@ static bool launch_game() {
     if (!CreateProcessW(wide(g_exe).c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
         return false;
     CloseHandle(pi.hThread);
+    // RecompLauncher counts play time and backs up the save when the program it started ends: stay until the game does
+    const char* launcher = SDL_getenv("RECOMPLAUNCHER");
+    if (launcher && !strcmp(launcher, "1")) WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hProcess);
     return true;
 #else
@@ -720,8 +723,23 @@ static float button_w(const char* label) {
 }
 
 // right-aligned row of buttons at the bottom of the window; returns the index pressed or -1
+// The page's content is drawn in a child of the main window that scrolls when it does not fit (issue #1026: on a small
+// screen, a Steam Deck's 1280x800 with desktop scaling, the buttons at the bottom were out of reach). footer() ends it
+// and draws its buttons pinned at the bottom of the main window; the content area leaves room for them on the screens
+// that have a footer (as the last frame of that screen did).
+static bool g_in_content = false;   // inside the content child (the main loop begins it)
+static bool g_footer_now = false;   // this frame's screen drew a footer
+static bool g_screen_footer[16] = {true, true, true, true, true, true, true, true, true, true, true, true,
+                                   true, true, true, true};
+static float footer_height() { return ImGui::GetFrameHeight() + 8; }
+static void end_content() {
+    if (g_in_content) ImGui::EndChild(), g_in_content = false;
+}
+
 static int footer(std::initializer_list<const char*> labels, int primary = -1, int disabled_mask = 0) {
-    float h = ImGui::GetFrameHeight() + 8;
+    end_content();
+    g_footer_now = true;
+    float h = footer_height();
     float y = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - h;
     float total = 0;
     for (const char* l : labels) total += button_w(l) + ImGui::GetStyle().ItemSpacing.x;
@@ -1109,9 +1127,9 @@ static bool details_header() {
     return ImGui::CollapsingHeader("Details");
 }
 
-// height left above the footer buttons (the footer is drawn at the bottom of the window)
+// height left in the content area (it ends above the footer buttons)
 static float space_above_footer() {
-    return ImGui::GetContentRegionAvail().y - (ImGui::GetFrameHeight() + 8) - ImGui::GetStyle().ItemSpacing.y * 3;
+    return ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y;
 }
 
 static void page_header(const char* title, const std::string& sub = "") {
@@ -1720,19 +1738,20 @@ static void screen_menu() {
                        : "Version " + A.version + ", in " + home_folder());
     code_mods_choice();
     float w = 520;
-    if (update) {
-        if (button("Update to this release", ImVec2(w, 0), true)) start_install("installed");
-        muted("Rebuilds the game with this release. Your game files and saves are kept; no keys needed.");
-    }
+    if (update) muted("\"Update to this release\" rebuilds the game with this release. Your game files and saves are kept; "
+                      "no keys needed.");
     start_choice();
-    if (button("Play", ImVec2(w, 0), !update)) A.after = "play";
     if (button("Repair", ImVec2(w, 0))) start_install("installed");
     muted("Rebuilds the game code from the installed game files.");
     if (button("Change the game (disc image, Cemu archive or game folder)", ImVec2(w, 0))) go(Screen::Source);
     if (button("Import saves or settings...", ImVec2(w, 0))) go(Screen::Save);
     if (button("Randomized games (TWWHD Randomizer)...", ImVec2(w, 0), false, !update)) R.loaded = false, go(Screen::Randomizer);
     if (button("Open the folder", ImVec2(w, 0))) open_folder(home_folder());
-    if (footer({"Quit"}) == 0) A.exit_code = 0;
+    // Play and Update stay in reach at the bottom, however small the window (#1026)
+    const int b = update ? footer({"Quit", "Play", "Update to this release"}, 2) : footer({"Quit", "Play"}, 1);
+    if (b == 0) A.exit_code = 0;
+    if (b == 1) A.after = "play";
+    if (b == 2) start_install("installed");
 }
 
 static void screen_source() {
@@ -2236,19 +2255,7 @@ static void fail_no_package(const PackageSearch& r) {
 // issue #55), so it lands in the per-user folder. --data-dir overrides both.
 // check it can be written before anything starts, so a read-only place (a disk image, a read-only drive or
 // share, a folder of another user) is reported as such and not as a failure halfway through the setup.
-static bool pkg_is_portable(const std::string& pkg) {
-    SDL_PathInfo info;
-    return !pkg.empty() && SDL_GetPathInfo((pkg + "portable.txt").c_str(), &info);
-}
-
-static std::string data_dir_of(const std::string& pkg, const std::vector<std::string>& passthru) {
-    for (size_t i = 0; i < passthru.size(); i++) {
-        const std::string& s = passthru[i];
-        if (s == "--") break;  // game options
-        if (s == "--data-dir" && i + 1 < passthru.size() && !passthru[i + 1].empty()) return passthru[i + 1];
-        if (s.rfind("--data-dir=", 0) == 0 && s.size() > strlen("--data-dir=")) return s.substr(strlen("--data-dir="));
-    }
-    if (pkg_is_portable(pkg)) return pkg + "data";
+static std::string per_user_data_dir() {
 #if defined(__APPLE__)
     const char* home = SDL_getenv("HOME");
     return std::string(home ? home : ".") + "/Library/Application Support/wwhd";
@@ -2264,6 +2271,35 @@ static std::string data_dir_of(const std::string& pkg, const std::vector<std::st
     const char* home = SDL_getenv("HOME");
     return std::string(home ? home : ".") + "/.local/share/wwhd";
 #endif
+}
+
+static bool under_recomplauncher() {
+    const char* e = SDL_getenv("RECOMPLAUNCHER");
+    return e && !strcmp(e, "1");
+}
+
+// portable.txt, or setup.py launcher_portable(): RecompLauncher's unpacked AppImage keeps everything in <folder>/data,
+// unless the game was already set up in the per-user folder and not there
+static bool pkg_is_portable(const std::string& pkg) {
+    SDL_PathInfo info;
+    if (pkg.empty()) return false;
+    if (SDL_GetPathInfo((pkg + "portable.txt").c_str(), &info)) return true;
+    const char* image = SDL_getenv("APPIMAGE");
+    if (!under_recomplauncher() || (image && *image) || !SDL_GetPathInfo((pkg + "sdk/manifest.json").c_str(), &info))
+        return false;
+    return SDL_GetPathInfo((pkg + "data/install.json").c_str(), &info) ||
+           !SDL_GetPathInfo((per_user_data_dir() + "/install.json").c_str(), &info);
+}
+
+static std::string data_dir_of(const std::string& pkg, const std::vector<std::string>& passthru) {
+    for (size_t i = 0; i < passthru.size(); i++) {
+        const std::string& s = passthru[i];
+        if (s == "--") break;  // game options
+        if (s == "--data-dir" && i + 1 < passthru.size() && !passthru[i + 1].empty()) return passthru[i + 1];
+        if (s.rfind("--data-dir=", 0) == 0 && s.size() > strlen("--data-dir=")) return s.substr(strlen("--data-dir="));
+    }
+    if (pkg_is_portable(pkg)) return pkg + "data";
+    return per_user_data_dir();
 }
 
 static bool check_writable(const std::string& data) {
@@ -2561,8 +2597,21 @@ int main(int argc, char** argv) {
     {
         SDL_PropertiesID wp = SDL_CreateProperties();
         SDL_SetStringProperty(wp, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Wind Waker HD");
-        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, (int)(960 * scale));
-        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, (int)(640 * scale));
+        int ww = (int)(960 * scale), wh = (int)(640 * scale);
+        // never larger than the screen's usable area (a Steam Deck's 1280x800 with desktop scaling of 1.5 or 2, a
+        // small laptop screen): the content scrolls, the buttons stay at the bottom (#1026)
+        SDL_Rect usable;
+        if (!offscreen && SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) && usable.w > 0 && usable.h > 0) {
+            ww = std::min(ww, usable.w * 9 / 10);
+            wh = std::min(wh, usable.h * 9 / 10);
+        }
+        // test aid WWHD_SETUP_WINDOW=WxH: the window's size in pixels (screenshots of other screen sizes, offscreen)
+        if (const char* e = SDL_getenv("WWHD_SETUP_WINDOW")) {
+            int w = 0, h = 0;
+            if (sscanf(e, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) ww = w, wh = h;
+        }
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, ww);
+        SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, wh);
         SDL_SetNumberProperty(wp, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
         // offscreen (tests): no OpenGL default on macOS; the software renderer needs no context
@@ -2574,7 +2623,11 @@ int main(int argc, char** argv) {
         SDL_Log("SDL_CreateWindow: %s", SDL_GetError());
         return 1;
     }
-    SDL_SetWindowMinimumSize(g_window, (int)(760 * scale), (int)(560 * scale));
+    {  // small enough for any screen (the content scrolls); never above the size it opened with
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(g_window, &ww, &wh);
+        SDL_SetWindowMinimumSize(g_window, std::min(ww, (int)(480 * scale)), std::min(wh, (int)(320 * scale)));
+    }
     SDL_Renderer* renderer = SDL_CreateRenderer(g_window, offscreen ? "software" : nullptr);
     if (!renderer) {
         SDL_Log("SDL_CreateRenderer: %s", SDL_GetError());
@@ -2589,6 +2642,9 @@ int main(int argc, char** argv) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.LogFilename = nullptr;
+    // a controller moves between the buttons (d-pad / stick, A presses) and scrolls the page to the one in focus: the
+    // Steam Deck's Game Mode has no mouse (#1026)
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     apply_style(scale);
     load_fonts(scale);
     ImGui_ImplSDL3_InitForSDLRenderer(g_window, renderer);
@@ -2649,7 +2705,16 @@ int main(int argc, char** argv) {
         ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("##main", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                         ImGuiWindowFlags_NoBringToFrontOnFocus);
+                         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoScrollWithMouse);
+        {
+            const size_t si = (size_t)A.screen;
+            const float reserve = si < 16 && g_screen_footer[si] ? footer_height() + ImGui::GetStyle().ItemSpacing.y * 2 : 0;
+            ImGui::BeginChild("##content", ImVec2(0, -reserve), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+            g_in_content = true;
+            g_footer_now = false;
+        }
+        const Screen drawn = A.screen;
         switch (A.screen) {
         case Screen::Starting: screen_starting(); break;
         case Screen::NeedCLT: screen_clt(); break;
@@ -2664,6 +2729,8 @@ int main(int argc, char** argv) {
         case Screen::Fatal: screen_fatal(); break;
         case Screen::Randomizer: screen_randomizer(); break;
         }
+        end_content();
+        if ((size_t)drawn < 16) g_screen_footer[(size_t)drawn] = g_footer_now;
         if (!A.toast.empty() && ImGui::GetTime() < A.toast_until) {
             ImGui::SetCursorPos(ImVec2(ImGui::GetStyle().WindowPadding.x,
                                        ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetFrameHeight()));

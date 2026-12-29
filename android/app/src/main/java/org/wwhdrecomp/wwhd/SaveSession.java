@@ -22,11 +22,19 @@ final class SaveSession {
     static synchronized void enterGame(Context context) throws IOException {
         if (gameLease != null) return;
         File root = root(context);
-        SessionLease lease = SessionLease.acquire(root);
+        SessionLease lease;
+        try { lease = SessionLease.acquire(root); }
+        catch (IOException busy) {
+            // Sync folder: its copy after the last game may be finishing; only then is it worth a short wait
+            if (!SyncFolder.on(context)) throw busy;
+            lease = SyncFolder.waitForLease(root, busy);
+        }
         try {
             gameRoot = root;
             gameLease = lease;
         } finally { if (gameLease == null) lease.close(); }
+        // Sync folder (off by default: then nothing happens): before the game reads a save, with its lease
+        SyncFolder.beforeGame(context, root);
     }
 
     static synchronized void prepareSelectedGameSave(String directory) throws IOException {

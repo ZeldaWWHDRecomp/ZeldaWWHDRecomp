@@ -7,6 +7,7 @@
 #include "../gfx/display_modes.h"
 #include "../console_language.h"
 #include "guest_addr.h"
+#include "guest_randomizer.h"
 
 namespace guestmods::settings {
 std::optional<Value> read(const std::string& key) {
@@ -24,6 +25,8 @@ std::optional<Value> read(const std::string& key) {
     }else if(key=="display.aspect")data=double(aspect::game());
     else if(key=="display.hud_aspect")data=double(aspect::hud_shape());
     else if(key=="render.interp_fps")data=uint32_t(interp::mode()==1?interp::output_fps():30);
+    else if(key=="randomizer.active")data=randomizer::compiled_seed();  // the game played is a randomized seed
+    else if(key=="randomizer.permalink")data=randomizer_info::permalink();  // its permalink; "" for no seed or an imported one
     else if(key=="render.true60")data=false;  // True 60 was retired: always 0 (kept for mods that read it)
     else if(key.rfind("settings.",0)==0) {  // the item menu page's settings (game_settings.h): toggles bool, choices u32, numbers f64
         if(const game_settings::Item* item=game_settings::find(key.substr(9));item&&item->owner=="port"&&item->get) {

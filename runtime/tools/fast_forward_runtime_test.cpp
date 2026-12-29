@@ -68,4 +68,9 @@ int main(int argc, char** argv) {
     set_fast_forward_rate(0); set_fast_forward_rate(5); assert(fast_forward_rate() == 4);
     set_fast_forward(false); fast_forward_service(); assert(!fast_forward_active() && game_clock::rate() == 1);
     assert(input(0x8040) == 0x8040);
+    // a cutscene skip runs the clock without the option, and a reset ends it for good
+    fast_forward_skip(8); fast_forward_service(); assert(fast_forward_active() && fast_forward_skipping() && game_clock::rate() == 8);
+    assert(fast_forward_skip_rate(20)); fast_forward_service(); assert(game_clock::rate() == 20);
+    fast_forward_reset(); assert(!fast_forward_skipping() && !fast_forward_skip_rate(20));
+    fast_forward_service(); assert(!fast_forward_active() && game_clock::rate() == 1);
 }

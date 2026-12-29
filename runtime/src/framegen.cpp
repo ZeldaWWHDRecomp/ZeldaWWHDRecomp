@@ -9,6 +9,7 @@
 
 #include "aspect.h"
 #include "gfx/renderer.h"
+#include "gfx/taa.h"
 #include "gx2/gx2_cmd.h"
 #include "interp.h"
 #include "runtime.h"
@@ -47,7 +48,7 @@ bool requested() {
 // Camera layout (camera_draw, 024FFC40; interp.cpp): near +0xCC, far +0xD0, fovy +0xD4, eye +0xDC,
 // center +0xE8, up +0xF4. Read after camera_draw: the camera as the scene was drawn with it.
 void camera_drawn(uint32_t cam, uint32_t flags) {
-    if (!requested() || !cam) return;
+    if (!cam) return;
     float v[kCameraWords - 1];
     for (int i = 0; i < 3; i++) {
         v[i] = (float)ldf32(cam + 0xDC + 4 * i);
@@ -58,6 +59,7 @@ void camera_drawn(uint32_t cam, uint32_t flags) {
     v[10] = (float)ldf32(cam + 0xCC);
     v[11] = (float)ldf32(cam + 0xD0);
     v[12] = aspect::scene_tan_half_fovy(v[9]);
+    taa::jitter(v[13], v[14]);  // (temporal anti-aliasing: this pass's jitter, 0 while off)
     uint32_t w[kCameraWords];
     memcpy(w, v, sizeof v);
     w[kCameraWords - 1] = flags;

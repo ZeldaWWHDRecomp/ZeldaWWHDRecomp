@@ -326,6 +326,9 @@ void rot_from_newest(interp::camera::CamState& out, const interp::camera::CamSta
 // steps) the earlier steps are kept as before part 2 (the picture the camera draw tuning judged: its blends, rot_newest),
 // so a turned camera is drawn exactly as before part 2; part 2's frame-end form applies while nobody turns it (the talk
 // camera's swing back, the settles). Part of part 2's NC.
+// (#1038: a turned camera's pictures are even since the decomp's follow camera previews its frame end on an earlier step
+// and draws the orbit k/N of the way to it: d_camera_follow_whole_t60.h wwhd_t60_cam_follow_preview,
+// NC WWHD_T60_CAM_PREVIEW_NEGCTRL=1. Part 3 keeps them, so a turn is even with no added delay.)
 const bool g_cam_frameend_nc = [] {
     const char* e = getenv("WWHD_T60_CAM_FRAMEEND_NEGCTRL");
     return e && atoi(e) != 0;

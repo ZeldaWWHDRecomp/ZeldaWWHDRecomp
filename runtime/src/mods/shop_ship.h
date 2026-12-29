@@ -35,4 +35,37 @@ inline bool repair(uint8_t stored, double x, double z, uint8_t& room) {
     room = sea_room(x, z);
     return true;
 }
+
+// The submarines: each Abship room is one submarine, which never moves. Its ikadaS actor on the sea (params
+// bits 4..7: the Abship room; bits 18..25: its ship id, 0 for every submarine) sits in one sea room. The way out
+// (sea, start point -2: dStage_playerInit 025C1384) loads the stored sea room (play +0x5D16) and looks in it for
+// the ikada_h / ikada_u / ikadaS actor whose ship id is the stored one (+0x5D17), to put Link beside it. A
+// portable save state (portable_state.cpp) keeps the stage, room and Link, not these play fields, so after
+// loading one in a submarine they were -1 / 0xFF: no such actor, and the game stopped with its own assertion
+// (d_stage.cpp:0x6A3, "ikada_data != (0)"). Read from the sea rooms' ikadaS actors (stage files of title
+// 0005000010143500). Abship room 3 has no submarine on the sea.
+struct Submarine {
+    uint8_t sea_room;  // 1..49; 0: no submarine
+    uint8_t ship_id;   // the ikadaS actor's ship id (params bits 18..25)
+    float x, z;        // the ikadaS actor's position
+};
+inline const Submarine* submarine(unsigned abship_room) {
+    static const Submarine kSubs[8] = {
+        {49, 0, 330600.0f, 330300.0f},   // 0
+        {25, 0, -12700.0f, 18300.0f},    // 1
+        {34, 0, 200100.0f, 99600.0f},    // 2
+        {0, 0, 0.0f, 0.0f},              // 3: none
+        {3, 0, -120300.0f, -308600.0f},  // 4
+        {45, 0, -102100.0f, 287000.0f},  // 5
+        {14, 0, 301100.0f, -180000.0f},  // 6
+        {5, 0, 111500.0f, -325300.0f},   // 7
+    };
+    if (abship_room >= 8 || !kSubs[abship_room].sea_room) return nullptr;
+    return &kSubs[abship_room];
+}
+// true where the stored ship differs from the submarine of that Abship room (it is to be set from the table)
+inline bool submarine_repair(unsigned abship_room, uint8_t stored_room, uint8_t stored_id, const Submarine*& sub) {
+    sub = submarine(abship_room);
+    return sub && (stored_room != sub->sea_room || stored_id != sub->ship_id);
+}
 }  // namespace shop_ship
