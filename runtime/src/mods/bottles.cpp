@@ -195,7 +195,21 @@ void queue(std::function<void()> task) {
 }
 }  // namespace
 
+bool available() {
+#if WWHD_BOTTLE_HOOKS
+    return true;
+#else
+    return false;  // game code without tools/recomp/bottles_hooks.txt (randomized or decomp build)
+#endif
+}
+
+bool active_at_launch() {
+    static const bool a = active();
+    return a;
+}
+
 bool active() {
+    if (!available()) return false;
     std::lock_guard<std::mutex> lk(S.mu);
     load_locked();
     const bool a = active_locked();

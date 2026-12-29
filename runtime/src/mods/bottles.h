@@ -17,6 +17,10 @@ inline constexpr char kWarning[] =
 
 // joined a server and switched on: Miiverse answers
 bool active();
+// this build has the hooks Bottles needs
+bool available();
+// active() as it was when first asked (at launch, by the game's font): received text shows only if true
+bool active_at_launch();
 
 struct Status {
     bool on = false;

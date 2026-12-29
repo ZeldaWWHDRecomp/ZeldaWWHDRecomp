@@ -208,6 +208,13 @@ class Recompiler:
             if not os.path.isfile(self.online_hooks_file):
                 sys.exit("recomp.py --online-hooks: %s is missing" % self.online_hooks_file)
             hook_list.append(self.online_hooks_file)
+        # Tingle Bottles (bottles_hooks.txt, also not hooks_*.txt): original game builds only
+        self.bottle_hooks_file = None
+        if not decomp_hooks and not getattr(self.build, "randomizer", False):
+            self.bottle_hooks_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bottles_hooks.txt")
+            if not os.path.isfile(self.bottle_hooks_file):
+                sys.exit("recomp.py: %s is missing" % self.bottle_hooks_file)
+            hook_list.append(self.bottle_hooks_file)
         if decomp_hooks:
             hostrt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")
             if not os.path.isfile(hostrt):  # (read_hooks skips missing files: a release without it linked nothing)
@@ -518,6 +525,12 @@ class Recompiler:
         marker = os.path.join(outdir, "online_hooks.txt")
         if self.online_hooks_file:
             shutil.copyfile(self.online_hooks_file, marker)
+        elif os.path.exists(marker):
+            os.remove(marker)
+        # (CMakeLists.txt defines WWHD_BOTTLE_HOOKS from this one)
+        marker = os.path.join(outdir, "bottles_hooks.txt")
+        if self.bottle_hooks_file:
+            shutil.copyfile(self.bottle_hooks_file, marker)
         elif os.path.exists(marker):
             os.remove(marker)
         self.unhandled = collections.Counter()

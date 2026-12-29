@@ -4,9 +4,9 @@ Miiverse is gone, so the port can send Tingle Bottles through a server that some
 until you join one**. No server address is built in and there is no list of servers: you type the address the host
 gave you.
 
-**Status: not usable yet.** In a macOS test run the game fetched bottles from a local server, one was picked up,
-and the BOTTLES tab listed it with its picture. The sender's name and the message text are blank: the game draws
-them with the console's shared font, which the port does not have. Sending has not been tried in the game.
+**Status: experimental.** Tried on macOS with two runs of the game and a server on the same computer: a text
+bottle sent from one was received, picked up and read in the other. Not tried: sending with a pictograph, typing
+the message by hand (the test supplied it), joining through Settings, Windows and Linux.
 
 > This server is run independently, not by the Wind Waker HD port project. Its operator is responsible for what is
 > posted there and can see your IP address and what you send.
@@ -18,7 +18,11 @@ the join secret for a private server. Press "Join this server...", read the warn
 this server". Nothing is sent to the address before that. The server's name, contact and rules appear; "Join"
 keeps its key. If the key ever differs, the game refuses to connect.
 
-Desktop only (macOS, Windows, Linux). The Android build does not have it.
+Restart the game after joining: received names and messages are drawn with a stand-in for the console's font that
+is chosen at launch.
+
+Desktop only (macOS, Windows, Linux). The Android build does not have it, nor do randomized games or the decomp
+version.
 
 ## Privacy
 

@@ -28,6 +28,13 @@ void draw() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted("Tingle Bottles can travel through a server that someone runs. Off until you join one.");
     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", kWarning);
+    if (!available()) {
+        ImGui::TextUnformatted("Not available in this build of the game (randomized games and the decomp version).");
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (s.on && !active_at_launch())
+        ImGui::TextUnformatted("Restart the game, or the names and messages of received bottles stay blank.");
     ImGui::Separator();
     bool on = s.on;
     if (!s.server.empty() && joined_before(s.server)) {

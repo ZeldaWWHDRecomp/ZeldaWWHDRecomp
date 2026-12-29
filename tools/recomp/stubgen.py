@@ -29,6 +29,8 @@ def hook_lists(decomp=False, online=False):
     if decomp:  # the decomp build's own runtime replacements, as recomp.py --decomp-hooks reads them
         files += sorted(glob.glob(os.path.join(glob.escape(here), "decomp_only_hooks_*.txt")))
         files.append(os.path.join(here, "decomp_hostrt_hooks.txt"))  # the guest runtime's host replacements
+    if not decomp:
+        files.append(os.path.join(here, "bottles_hooks.txt"))
     if online:
         files.append(os.path.join(here, "online_hooks.txt"))
     for hp in files:
@@ -112,6 +114,11 @@ def main(outdir, decomp_hooks=None, online=False):
     marker = os.path.join(outdir, "online_hooks.txt")
     if online:
         shutil.copyfile(os.path.join(here, "online_hooks.txt"), marker)
+    elif os.path.exists(marker):
+        os.remove(marker)
+    marker = os.path.join(outdir, "bottles_hooks.txt")
+    if not decomp_hooks:
+        shutil.copyfile(os.path.join(here, "bottles_hooks.txt"), marker)
     elif os.path.exists(marker):
         os.remove(marker)
     print("wrote %s: %d stub functions, %d hooks, %d sites" % (outdir, len(funcs), len(hooks), len(sites)))
