@@ -30,6 +30,7 @@ namespace mods { float hud_fade_alpha_of(uint32_t) { return 1.f; } int hud_pane_
 // the player's own HUD layout (mods/hud_fade.cpp): never changed in this test
 namespace mods { hudparts::Place hud_part_place(int) { return {}; } bool hud_parts_used() { return false; } int hud_part_of(uint32_t) { return -1; } bool one_screen_off_tv() { return false; } }
 namespace gx2 { uint32_t* regs() { static uint32_t none[0xB000]; return none; } }
+namespace mods::coop { void particle(Cpu*) {} namespace sync { bool hud_hidden() { return false; } } }  // online co-op (mods/coop_*.cpp)
 namespace button_glyphs { void calculate_pane(Cpu* c,PpcFunc fn) { fn(c); } void draw_pane(Cpu* c,PpcFunc fn) { fn(c); } }
 extern "C" {
 void f_025A847C_orig(Cpu*) {}

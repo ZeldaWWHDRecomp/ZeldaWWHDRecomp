@@ -79,6 +79,13 @@ extern "C" unsigned g_mod_hook_count;  // mods/guest_mods.cpp: set by a game-cod
 #include "overlay/cutscene_cover.h"
 #include "overlay/editor_panel.h"
 #include "overlay/randomizer_tab.h"
+#if WWHD_ONLINE
+#include "mods/coop_settings.h"
+#include "mods/coop_chat.h"
+#include "mods/coop_emotes.h"
+#include "mods/coop_radar.h"
+#include "mods/coop_pvp.h"
+#endif
 #include "editor/editor_game.h"
 #include "editor/mcp_game.h"
 #if defined(WWHD_SDL_HOST) && !defined(__ANDROID__)
@@ -626,6 +633,14 @@ int main(int argc, char** argv) {
     crash_context::initialize();
     editor_ui::register_tab();  // the world editor's Editor tab (only with --editor)
     randomizer_tab::register_tab();  // Settings > Randomizer (randomized games made in setup)
+#if WWHD_ONLINE
+    mods::coop::settings_ui::register_tab();  // Settings > Online (online co-op)
+    mods::coop::emotes::register_overlay();
+    mods::coop::radar::register_overlay();  // (far players at sea, C13)
+    mods::coop::radar::register_chart_overlay();  // (party members on the Sea Chart)
+    mods::coop::pvp::register_overlay();    // (C28: the marks over PvP players)
+    mods::coop::chat::register_overlay();   // (text chat through a server: the chat box)
+#endif
     index_game_functions();
     install_crash_handler();
     start_log_file();

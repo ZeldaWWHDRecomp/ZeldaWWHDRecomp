@@ -165,7 +165,7 @@ class Recompiler:
     raw_stores = 0     # rawstore.py statistics (report.txt)
     single_stores = 0
 
-    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False):
+    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False, online_hooks=False):
         """`build` is which build of the game `path` is (tools/recomp/builds.py); by default it is
         identified by its SHA-256, and an rpx that is none of them is refused."""
         self.build = build or game_builds.identify(path)
@@ -200,6 +200,14 @@ class Recompiler:
         # guest runtime's host replacements in decomp_hostrt_hooks.txt, runtime/src/hostrt); the normal
         # build keeps the game's code there and never reads these lists
         hook_list = game_builds.hook_files()
+        # online play (CMake WWHD_ONLINE=ON, docs/online-server.md): the functions the online code hooks. Not named
+        # hooks_*.txt, so that the normal build's code (and the randomizer profiles) do not change
+        self.online_hooks_file = None
+        if online_hooks:
+            self.online_hooks_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "online_hooks.txt")
+            if not os.path.isfile(self.online_hooks_file):
+                sys.exit("recomp.py --online-hooks: %s is missing" % self.online_hooks_file)
+            hook_list.append(self.online_hooks_file)
         if decomp_hooks:
             hostrt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")
             if not os.path.isfile(hostrt):  # (read_hooks skips missing files: a release without it linked nothing)
@@ -506,6 +514,12 @@ class Recompiler:
 
     def run(self, outdir, per_file):
         os.makedirs(outdir, exist_ok=True)
+        # (CMakeLists.txt checks that this marker matches WWHD_ONLINE)
+        marker = os.path.join(outdir, "online_hooks.txt")
+        if self.online_hooks_file:
+            shutil.copyfile(self.online_hooks_file, marker)
+        elif os.path.exists(marker):
+            os.remove(marker)
         self.unhandled = collections.Counter()
         self.cr_stats = [0, 0]  # CR writers, writers with no live bit
         self.leaf_count = 0
@@ -753,6 +767,8 @@ if __name__ == "__main__":
     ap.add_argument("--expected-rpx-sha256", help="randomizer: require the exact RPX checked by setup")
     ap.add_argument("--preserve-registers", action="store_true",
                     help="experimental patched RPX: preserve scratch GPR/FPR/CR writes across guest calls")
+    ap.add_argument("--online-hooks", action="store_true", default=os.environ.get("WWHD_RECOMP_ONLINE_HOOKS") == "1",
+                    help="the code for an online play build (CMake WWHD_ONLINE=ON)")
     ap.add_argument("--decomp-hooks", help="the decomp build's function list (tools/decomp_build/gen.py)")
     ap.add_argument("--ppc-nan-propagation", action="store_true", default=os.environ.get("WWHD_RECOMP_PPC_NAN") == "1",
                     help="verification builds: float instructions return the NaN operand the PowerPC would (ppc_nan.h)")
@@ -776,4 +792,4 @@ if __name__ == "__main__":
         if build is None:
             sys.exit("unknown build %r; known: %s" % (a.build, ", ".join(b.name for b in game_builds.all_builds())))
     Recompiler(a.rpx, build, mod_hooks=a.mod_hooks, decomp_hooks=a.decomp_hooks,
-               preserve_registers=a.preserve_registers).run(a.outdir, a.insns_per_file)
+               preserve_registers=a.preserve_registers, online_hooks=a.online_hooks).run(a.outdir, a.insns_per_file)

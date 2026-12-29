@@ -108,6 +108,9 @@
 #include "guest_addr.h"
 #include "../input_map.h"
 #include "input.h"
+#if WWHD_ONLINE
+#include "coop_pose.h"
+#endif
 #include "mods.h"
 #include "../motion/motion.h"
 #include "runtime.h"
@@ -336,6 +339,10 @@ bool test_mouse() {
     return on;
 }
 }  // namespace
+
+#if WWHD_ONLINE
+bool first_person() { return in_first_person(); }  // (online co-op: Link hides his head)
+#endif
 
 void mouse_add(float dx, float dy) {
     if (editor::take_mouse(dx, dy)) return;  // the fly camera looks around with it
@@ -943,6 +950,12 @@ namespace mods { void link_executed(uint32_t link); }  // turbo.cpp: control tra
 extern "C" void hook_0240EBB0(Cpu* c) {
     uint32_t l = c->r[3];
     g_link.store(l, std::memory_order_relaxed);
+#if WWHD_ONLINE
+    mods::coop::link_executes(l);  // (online co-op: his particles and items, for the other players)
+#endif
     f_0240EBB0_orig(c);
+#if WWHD_ONLINE
+    mods::coop::link_executes(0);
+#endif
     link_executed(l);
 }

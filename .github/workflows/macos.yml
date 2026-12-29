@@ -31,12 +31,14 @@ jobs:
 
       - name: Configure
         run: |
-          python3 tools/recomp/stubgen.py build/gen-stub
+          python3 tools/recomp/stubgen.py build/gen-stub --online-hooks
           cmake -S . -B build/macos -G Ninja -DCMAKE_BUILD_TYPE=Release -DWWHD_RENDERER=METAL \
-            -DGEN_DIR="$PWD/build/gen-stub"
+            -DWWHD_ONLINE=ON -DGEN_DIR="$PWD/build/gen-stub"
 
       - name: Build Metal runtime and memo test
-        run: cmake --build build/macos --target wwhd metal_memo_test
+        run: |
+          cmake --build build/macos --target wwhd metal_memo_test coop_net_test coop_guard_test coop_fuzz_test coop_layout_test coop_emotes_test \
+            coop_modset_test coop_tiers_test coop_pvp_test coop_block_test coop_looks_test coop_chat_test coop_servers_test coop_names_test
 
       - name: Unit tests
-        run: ctest --test-dir build/macos -R "^metal_memo$" --output-on-failure
+        run: ctest --test-dir build/macos -R "^(metal_memo|coop_.*)$" --output-on-failure

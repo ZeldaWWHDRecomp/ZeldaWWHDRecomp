@@ -1909,6 +1909,16 @@ def decomp_hooks_file():
     return p if os.path.isfile(p) else None
 
 
+def online_release():
+    """A release whose runtime has online co-op (docs/online-coop.md; sdk/manifest.json "online", written by
+    tools/release/package.py): the game code is translated with the co-op's hooks (recomp.py --online-hooks)."""
+    try:
+        with open(os.path.join(PKG, "sdk", "manifest.json"), encoding="utf-8") as f:
+            return bool(json.load(f).get("online"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def recompile(game_dir, gen_dir, hooks=False, cache_root=None):
     """Translates the game code into gen_dir; returns the number of code_*.c files. cache_root (the install
     folder): a translation of the same inputs kept there (build_cache.py) is reused instead, and a new one is kept."""
@@ -1923,6 +1933,7 @@ def recompile(game_dir, gen_dir, hooks=False, cache_root=None):
             raise SetupError("this is the decomp build of the port, which works with the USA game only (yours is the %s "
                              "build); use the regular release" % build.name)
     extra = (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []) + \
+        (["--online-hooks"] if online_release() else []) + \
         (["--randomizer", "--expected-rpx-sha256", build.sha256] if randomized else [])
     return translate_cached([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
                             rpx, gen_dir, extra, [decomp] if decomp else [], cache_root,
@@ -2549,7 +2560,7 @@ def mac_app(app_path, exe_src, data_dir, version, runtime_files=()):
   <key>CFBundleVersion</key><string>%s</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option or online voice chat. Singing: analysed for its pitch, never stored or sent. Voice chat: sent to the other players, never stored.</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.games</string>%s
 </dict></plist>
 """
@@ -2852,7 +2863,7 @@ MAC_SHORTCUT_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option or online voice chat. Singing: analysed for its pitch, never stored or sent. Voice chat: sent to the other players, never stored.</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
 </dict></plist>
 """

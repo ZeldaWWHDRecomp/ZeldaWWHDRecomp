@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -13,6 +14,8 @@
 #include "ppc.h"
 
 namespace mods::save_profile {struct Selection;struct Paths;}
+
+namespace pstate { struct State; }
 
 namespace ss {
 
@@ -102,12 +105,21 @@ void request_load(int slot);
 void request_load(int slot, std::function<void(bool,const std::string&)> done);
 void request_load_portable_file(const std::string& path, std::function<void(bool,const std::string&)> done);
 void request_load_portable_file(const std::string& path);  // a .wwstate anywhere (WWHD_PORTABLE_LOAD)
+// online co-op's join (mods/coop_sync.cpp): the game as a portable state's text (game thread; false with `why` while
+// Link is not free to have it taken), and a load of one into the Quest Log being played (`done` as above)
+bool capture_portable_text(Cpu* c, std::string& out, std::string& why);
+void request_load_portable_state(std::shared_ptr<pstate::State> s, std::function<void(bool,const std::string&)> done);
+std::string area_name(const char* stage);  // a stage's name for people ("Dragon Roost Cavern"; else the stage's own)
 bool full_states();                     // save button / shortcuts make full states
 void set_full_states(bool on);          // the setting (kept in the states folder)
 SavePath save_path();                   // auto (Android streaming, desktop fast), streaming, fast
 void set_save_path(SavePath path);      // stored beside the full-state option
 bool full_states_forced();              // the environment decides (WWHD_FULL_SAVE_STATES or test variables)
 std::string bug_report_text();          // paths of the newest portable state and of cking.sav, for a bug report
+std::string states_dir();               // where slots live (created on first use)
+// FNV-1a of the game's own code file (cking.rpx, the player's copy): the same in the recompiled and the decomp
+// build of one game, different for another region, version or a randomized game (online co-op's compatibility)
+uint64_t game_data_id();
 std::string states_dir();               // where slots, full states, screenshots and settings live (created on first use)
 // Chosen save folder with portable state sync: synced slots live in `dir` (states/ in the chosen
 // folder); local-only kinds (full states, crash recovery, screenshots, configs, unsynced slots) stay
@@ -148,6 +160,9 @@ struct Warp {
     int room = 0, point = 0, angle = 0;
     bool at_position = false;
     float pos[3] = {};
+    // (at_position at sea) Link on his boat there, as a portable state with "on_ship" restores him (online PvP's
+    // knockout, mods/coop_pvp.cpp: no swim back)
+    bool on_ship = false;
     int layer = -1;  // test aid only (WWHD_TEST_WARP_AT's optional layer field): that layer of the stage; -1 as above
 };
 void request_warp(const Warp& w, std::function<void(bool ok, const std::string& why)> done = nullptr);

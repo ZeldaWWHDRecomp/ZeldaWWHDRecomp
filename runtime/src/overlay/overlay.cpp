@@ -65,6 +65,11 @@
 #include "imgui.h"
 #include "trace.h"
 #include "hostui.h"
+#if WWHD_ONLINE
+#include "../mods/coop_chat.h"
+#include "../mods/coop_server_options.h"
+#include "../mods/coop_emotes.h"
+#endif
 #include "../mods/link_poses.h"
 #include "../mods/game_progress_host.h"
 #include "../mods/achievements_host.h"
@@ -2959,6 +2964,9 @@ void tab_shortcuts() {
         ImGui::TableHeadersRow();
         std::string group;
         for (int a = 0; a < kShortcutCount; ++a) {
+#if WWHD_ONLINE
+            if (a == kChat && !mods::coop::server_options()) continue;  // (chat goes through a server)
+#endif
             if (group != shortcut_info(a).group) {
                 group = shortcut_info(a).group;
                 ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(group.c_str());
@@ -5432,6 +5440,10 @@ void activate_shortcut(int action, KeyOrigin origin) {
     hostui::post([action] {
         if (action >= kSave1 && action <= kSave5) { ss::request_save(action - kSave1 + 1); return; }
         if (action >= kLoad1 && action <= kLoad5) { ss::request_load(action - kLoad1 + 1); return; }
+#if WWHD_ONLINE
+        if (action >= kEmote1 && action <= kEmote5) { mods::coop::emotes::mine(mods::coop::emotes::kEmotes[action - kEmote1].id); return; }
+        if (action == kChat) { mods::coop::chat::open_typing(); return; }
+#endif
         switch (action) {
         case kFullscreen: hostui::set_fullscreen(!hostui::fullscreen()); break;
         case kPhoto: screenshot::request(); break;
@@ -5518,6 +5530,10 @@ void poll_controller_shortcuts(const float* values) {
             const auto& b = m.shortcuts[a];
             if (!is_open() && !may_open) return;
             set_open(!is_open(), !b.hold && b.button == input_map::kPadHome ? OpenReason::Home : OpenReason::API);
+#if WWHD_ONLINE
+        } else if (a == input_map::kChat) {
+            mods::coop::chat::open_menu();  // (a controller: the chat menu, its quick phrases and the on-screen keyboard)
+#endif
         } else activate_shortcut(a);
     };
     if (!captures()) for (int a : pressed) activate(a);
@@ -5580,7 +5596,10 @@ bool layer_takes_pointer() {
     return file_select_quit::pointer(g_quit_pointer_x.load(), g_quit_pointer_y.load()) || m == 1 || (m == 2 && g_layer_mouse.load());
 }
 bool pointer_layer_active() { return file_select_quit::visible() || layer_mode() != 0; }
-bool captures() { return is_open() || text_entry::active(); }
+// a small panel over the game (online co-op's host question): drawn by `draw` each frame until it returns true
+std::atomic<bool (*)(const float*)> g_panel{nullptr};
+void show_panel(bool (*draw)(const float*)) { g_panel = draw; }
+bool captures() { return is_open() || text_entry::active() || g_panel.load(); }
 bool dialog_open() { return is_open() && (g_dialog_open.load() || g_pip_editing.load()); }  // (and Back finishes moving the PiP diagram)
 bool alive() { return now_s() - g_last_frame.load(std::memory_order_relaxed) < 1.0; }
 PerfOverlay perf_mode() { return PerfOverlay(g_perf.load(std::memory_order_relaxed)); }
@@ -5866,6 +5885,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
     // the game's text prompt shows unless the menu is open over it (the menu has the input then)
     const PerfOverlay perfMode = perf_mode();
     const bool open = is_open(), perf = perfMode != PerfOverlay::Off, text = !open && text_entry::active();
+    const auto panel = open || text ? nullptr : g_panel.load();
     if (wwhd_trace::enabled()) {
         wwhd_trace::sink = [](const char* line) { LOG("[overlay-trace] %s",line); };
         wwhd_trace::open = open;
@@ -5925,7 +5945,7 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
     const bool mods_busy = !setup_run.id.empty() || (U.init && modsui::wants_background()) || modsui::startup_notice_pending() ||
                            mods::packages::toasts_waiting();  // a notice posted while nothing was drawn
     if (!open) gfx::g_pip_preview=false;
-    if (!open && !perf && !text && toast.empty() && !guesthud::active() && !file_select_quit::visible() && !mods_busy && !stereoPointer && drawn_layers.empty()) {
+    if (!open && !perf && !text && !panel && toast.empty() && !guesthud::active() && !file_select_quit::visible() && !mods_busy && !stereoPointer && drawn_layers.empty()) {
         if (U.init) {  // forget events and pressed keys while nothing is shown
             std::lock_guard<std::mutex> lk(g_mu);
             g_events.clear();
@@ -6038,6 +6058,14 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)()) {
         if (g_no_host) test_pad(pad);  // WWHD_TEST_PAD drives the on-screen keyboard in test runs
         if (text_entry::draw(pad)) {
             // answered: the button that confirmed stays from the game until released (release_gate.h)
+            for (auto& k : g_held_keys) k = false;
+        }
+    }
+    if (panel) {
+        float pad[input_map::kPadCount];
+        std::copy(std::begin(U.values), std::end(U.values), pad);
+        if (panel(pad)) {  // answered: the button that closed it stays from the game until released
+            g_panel = nullptr;
             for (auto& k : g_held_keys) k = false;
         }
     }

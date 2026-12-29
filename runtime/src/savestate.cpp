@@ -64,6 +64,9 @@ void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's dr
 // runtime allocations) and guest memory (MEM2, runtime objects, fixed slots, foreground bucket,
 // MEM1; all-zero 64 KiB chunks are left out).
 #include "savestate.h"
+#if WWHD_ONLINE
+#include "mods/coop_pose.h"
+#endif
 #include "aspect.h"
 #include "savestate_native_gate.h"
 #include "mods/story_native_restore_resume.h"
@@ -991,6 +994,9 @@ bool do_load(const std::shared_ptr<Snapshot>& s) {
     r = s->section(kSecGx2);
     gx2_ss_load(r);
     guestmods::state_loaded();
+#if WWHD_ONLINE
+    mods::coop::state_loaded();  // (online co-op's puppets: GAPS C11)
+#endif
     interp::ss_reset();
     aspect::ss_load_particles(s->section(kSecAspectParticles));
     {  // the calendar clock continues from the state's (os_time::restored_bias)
@@ -2085,6 +2091,26 @@ void request_save(int slot) { request_save(slot, nullptr); }
 
 bool in_gameplay() { return quitprompt::gameplay_stage(stage_name()); }
 
+// online co-op's join (mods/coop_sync.cpp): the game as a portable state's text, taken now on the game thread, and a
+// load of one into the Quest Log being played (`done` once Link has arrived in its stage, or refused)
+bool capture_portable_text(Cpu* c, std::string& out, std::string& why) {
+    pstate::State s;
+    bool retry = false;
+    if (!gameplay_ready(why, retry) || !player_has_control(c, why) || !capture_portable(c, s, why)) return false;
+    out = pstate::write(s, why);
+    return !out.empty();
+}
+void request_load_portable_state(std::shared_ptr<pstate::State> s, std::function<void(bool,const std::string&)> done) {
+    LoadResult result(std::move(done)), replaced;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        replaced = g_pload.result;
+        g_pload = PendingPortable{std::move(s), 0, "", result};
+    }
+    replaced.complete(false, "superseded by a newer load request");
+}
+std::string area_name(const char* stage) { return area_label(stage); }
+
 void request_load_portable_file(const std::string& path) { request_load_portable_file(path,{}); }
 
 void request_load_portable_file(const std::string& path, std::function<void(bool,const std::string&)> done) {
@@ -2329,6 +2355,7 @@ void set_save_profile(const mods::save_profile::Selection& selected,const mods::
 }
 
 std::string states_dir() { return state_dir(); }
+uint64_t game_data_id() { return game_id(); }
 void set_cloud_states(const std::string& dir, int mode) {
     mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
     if (dir.empty() || mode == 0) {
@@ -2564,7 +2591,14 @@ void service(Cpu* c) {
             int room = 0, point = 0, angle = 0, layer = -1;
             float x = 0, y = 0, z = 0;
             double secs = -1.0;
-            if (sscanf(item.c_str(), "%llu:%15[^:]:%d:@%f:%f:%f:%d", &frame, stage, &room, &x, &y, &z, &angle) == 7) {
+            if (sscanf(item.c_str(), "%llu:%15[^:]:%d:%d:%f:%f:%f", &frame, stage, &room, &point, &x, &y, &z) == 7) {
+                // (frame:stage:room:point:x:y:z: at that place, point ignored, as "go to" warps)
+                Warp w;
+                w.stage = stage, w.room = room, w.point = point, w.at_position = true;
+                w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
+                v.push_back({frame, w});
+                warp_secs.push_back(-1.0);
+            } else if (sscanf(item.c_str(), "%llu:%15[^:]:%d:@%f:%f:%f:%d", &frame, stage, &room, &x, &y, &z, &angle) == 7) {
                 Warp w;
                 w.stage = stage, w.room = room, w.angle = angle, w.at_position = true;
                 w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
@@ -2867,10 +2901,19 @@ void service_warp(Cpu* c) {
         st8(rs + 0, (uint8_t)p.w.room);
         st16(rs + 0x16, (uint16_t)p.w.angle);
         for (int i = 0; i < 3; i++) stf32(rs + 0x18 + 4 * i, p.w.pos[i]);
-        st32(rs + 0x24, (uint32_t)(p.w.room & 0x3F) | 0xFF000000u);
+        st32(rs + 0x24, (uint32_t)(p.w.room & 0x3F) | (p.w.on_ship ? 2u << 12 | 0x100u : 0u) | 0xFF000000u);
         stf32(rs + 0x28, 0.0);
         st32(rs + 0x2C, 0);
         point = 0xFFFF;
+        if (p.w.on_ship) {  // (as apply_portable: the turn-restart record with the boat at Link's place, start mode 2)
+            CallScope scope(c);
+            const uint32_t buf = scratch();
+            for (int i = 0; i < 3; i++) stf32(buf + 4 * i, p.w.pos[i] + (i == 1 ? 149.f : 0.f)), stf32(buf + 0x10 + 4 * i, p.w.pos[i]);  // (Link 149 over the boat, the sea_boat state)
+            const uint32_t param = (uint32_t)(p.w.room & 0x3F) | (2u << 12) | 0xFF000000u | 0x100u;
+            guest_call(c, fn_turnRestartSet, {sv + kTurnRestart, buf, (uint32_t)(uint16_t)p.w.angle, (uint32_t)(uint8_t)p.w.room, param,
+                                              buf + 0x10, (uint32_t)(uint16_t)p.w.angle, 1});
+            point = 0xFFFD;
+        }
     }
     for (int i = 0; i < 8; i++) st8(kNextStage + i, (uint8_t)name[i]);
     st16(kNextStage + 8, point);

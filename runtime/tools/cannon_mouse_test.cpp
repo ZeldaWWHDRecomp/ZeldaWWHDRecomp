@@ -25,6 +25,7 @@ static bool inverted=false,inverted_x=false,look_pitch=false,aim_left=false,zoom
 static int zoom_used=0;
 static mods::playctx::PlayContext ctx;  // the last play context (issue #666)
 void log_msg(const char*, ...) {}
+namespace mods::coop { void link_executes(uint32_t) {} }  // online co-op (mods/coop_pose.cpp)
 namespace mods {
 void filter_pad(input::PadState&);
 bool mouse_camera(){return enabled;} bool mouse_captured(){return captured;}

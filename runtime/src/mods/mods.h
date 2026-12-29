@@ -50,6 +50,7 @@ void set_mouse_first_person_scale(float s);
 int mouse_wheel_mode();
 void set_mouse_wheel_mode(int mode);
 bool mouse_wheel_owned();  // First person or Zoom: the wheel's events go to mouse_wheel(), not to the wheel bindings
+bool first_person();  // the subject camera (first person, aiming an item) runs (camera.cpp)
 bool first_person_wheel();
 void set_first_person_wheel(bool on);
 // One press readies and automatically uses an item against a locked enemy.

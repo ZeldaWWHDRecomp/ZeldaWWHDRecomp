@@ -6,6 +6,11 @@
 #include "aspect.h"
 #include "gfx/taa.h"
 #include "interp_prerun_cams.h"
+#if WWHD_ONLINE
+#include "mods/coop_pose.h"
+#include "mods/coop_sync.h"
+#include "mods/coop_world.h"
+#endif
 #include "dsweep.h"
 #include "mods/story_native_restore_resume.h"
 namespace ax { void step_clock_release(); }  // hle/ax.cpp (WWHD_TEST_STEP_CLOCK)
@@ -1693,6 +1698,11 @@ bool joint_hidden(uint32_t data, uint32_t j) {
 // update_ubo job skips that many of its updates
 std::mutex g_ubo_mu;
 std::unordered_map<uint32_t, uint32_t> g_ubo_done;
+// (online co-op, C22) Link's models posed with his emote for their view calculation: their UBO update runs in the
+// viewCalc hook too, on the posed joints (the job would read his own, put back by then), in either mode; cleared each
+// pass. g_posing: such a model's viewCalc runs; g_posed_ubo: its update was done (on the blended joints)
+std::unordered_map<uint32_t, uint32_t> g_own_ubo;
+bool g_posing = false, g_posed_ubo = false;
 
 float wf(uint32_t w) { return u32_as_f32(__builtin_bswap32(w)); }
 uint32_t fw(float f) { return __builtin_bswap32(f32_as_u32(f)); }
@@ -1824,6 +1834,11 @@ static bool t60_model(Cpu* c, uint32_t model, uint32_t jnt, uint32_t mtx, uint32
     return true;
 }
 #endif
+#if WWHD_ONLINE
+// online co-op's puppets (mods/coop_pose.cpp): a joint matrix as rotation x scale; two joints blended
+bool mtx_to_quat(const float* m, float* s, float* q) { return to_quat(m, s, q); }
+void blend_joint(const float* a, const float* b, float* out, float t) { blend_mtx(a, b, out, t); }
+#endif
 }  // namespace interp
 
 // The board assigns its pooled J3D hit/miss models by scanning cells at +0x598
@@ -1881,7 +1896,35 @@ extern "C" void hook_027F9994(Cpu* c) {
 }
 
 // J3DModel::viewCalc(J3DModel*)
+static void view_calc(Cpu* c);
 extern "C" void hook_027F55FC(Cpu* c) {
+    using namespace interp;
+#if WWHD_ONLINE
+    if (mods::unpainted_step()) return;  // it only fills the model's GPU buffers
+    if (mods::coop::view_done(c->r[3])) return;  // (online co-op: a character's model already calculated this draw)
+    // (online co-op, C22: one of Link's models while his emote plays: posed for this calculation and its UBO update
+    // only, then his own joints back)
+    const uint32_t model = c->r[3];
+    if (!mods::coop::own_view_begin(model)) return view_calc(c);
+    {
+        std::lock_guard<std::mutex> lk(g_ubo_mu);
+        g_own_ubo[model]++;  // (before viewCalc queues the model for the job)
+    }
+    g_posing = true, g_posed_ubo = false;
+    view_calc(c);
+    g_posing = false;
+    if (!g_posed_ubo) {
+        const uint32_t r3 = c->r[3];
+        c->r[3] = model;
+        f_027F5018_orig(c);
+        c->r[3] = r3;
+    }
+    mods::coop::own_view_end();
+#else
+    view_calc(c);
+#endif
+}
+static void view_calc(Cpu* c) {
     using namespace interp;
     if (mods::unpainted_step()) return;  // it only fills the model's GPU buffers
     static const bool off = getenv("WWHD_INTERP_MODELS") && !atoi(getenv("WWHD_INTERP_MODELS"));  // debug
@@ -2011,7 +2054,7 @@ extern "C" void hook_027F55FC(Cpu* c) {
     trace_model("blended", jnt, n, mid.data());
     {
         std::lock_guard<std::mutex> lk(g_ubo_mu);
-        g_ubo_done[model]++;  // (before viewCalc queues the model for the job)
+        if (!g_posing) g_ubo_done[model]++;  // (before viewCalc queues the model for the job; a posed one: counted already)
     }
     memcpy(ppc_ptr(mtx), mid.data(), 4 * words);
     passlog::viewcalc(c), f_027F55FC_orig(c);
@@ -2023,6 +2066,7 @@ extern "C" void hook_027F55FC(Cpu* c) {
     f_027F5018_orig(c);  // the model's UBO update, here and now on the blended matrices
 #endif
     c->r[3] = r3;
+    g_posed_ubo = g_posing;
     memcpy(ppc_ptr(mtx), saved.data(), 4 * words);
 }
 
@@ -2034,6 +2078,10 @@ extern "C" void hook_027F5018(Cpu* c) {
     const uint32_t model = c->r[3];
     {
         std::lock_guard<std::mutex> lk(g_ubo_mu);
+        if (auto own = g_own_ubo.find(model); own != g_own_ubo.end()) {  // (Link's, posed with his emote: done)
+            if (--own->second == 0) g_own_ubo.erase(own);
+            return;
+        }
         if (!enabled()) g_ubo_done.clear();  // switched off since viewCalc
         auto it = g_ubo_done.find(model);
         if (it != g_ubo_done.end()) {
@@ -2695,6 +2743,10 @@ extern "C" void hook_0203593C(Cpu* c) {
 #endif
     paced_pass_start();
     game_hooks::new_pass();
+    {
+        std::lock_guard<std::mutex> lk(g_ubo_mu);
+        g_own_ubo.clear();  // (an update of the last pass the job never got to)
+    }
     if (ff_transition) {
         for (auto& p : g_prev) p = Prev{};
         g_models.clear();
@@ -3223,11 +3275,21 @@ extern "C" void hook_025DE788(Cpu* c) {
     if(!interp::g_hold_frame)guestmods::maphud::begin_logic(c,1.0/30.0);  // one 30 Hz logic step
     if (!interp::g_hold_frame) mods::instant_text_step();  // instant text (mods/instant_text.cpp)
     dsweep::before_execute(c);  // the setup's actor sweep (WWHD_DSWEEP): its actors do not run their logic
+#if WWHD_ONLINE
+    if (!interp::g_hold_frame) mods::coop::world::before_execute(c);  // (online co-op: a friend's blow on Link)
+#endif
     f_025DE788_orig(c);
     dsweep::after_execute(c);
     if (!interp::g_hold_frame) mods::instant_text_step();
     mods::after_execute(c, execute_fn);  // quick doors / fast scene changes: extra steps (full passes only)
     if (!interp::g_hold_frame) {guestmods::frame(interp::g_logic_steps);guestmods::logic_service(c);editor::logic_service(c);mods::packages::frame(interp::g_logic_steps);}
+#if WWHD_ONLINE
+    if (!interp::g_hold_frame) {  // online co-op (mods/coop_world.cpp): the session, the players; r3 is the handler's result
+        const uint32_t r3 = c->r[3];
+        mods::coop::world::step(c);
+        c->r[3] = r3;
+    }
+#endif
     if (!interp::g_hold_frame) link_masks::frame();  // the WWHD_LINK_COLOURS test aid (mods/link_masks.h)
     editor::camera_service(c, !interp::g_hold_frame);  // the fly camera: every logic pass
     link_appearance::logic_service(c, !interp::g_hold_frame);  // the colour page's close camera (mods/link_appearance.h)
@@ -3348,7 +3410,11 @@ extern "C" void hook_025D4654(Cpu* c) {
     const uint32_t keep_drawing = interp::g_keep_drawing;
     if (kept) interp::g_keep_drawing = actor;  // (its models' matrices too: model_calc_before)
     const uint32_t status_seen = ld32(actor + interp::OneShotNoDraw::kStatus);
+#if WWHD_ONLINE
+    if (!dsweep::hide_actor_draw(actor)) mods::coop::actor_draw(c);  // (online co-op: the items into Link's pose)
+#else
     if (!dsweep::hide_actor_draw(actor)) f_025D4654_orig(c);
+#endif
     interp::g_keep_drawing = keep_drawing;
     // debug: WWHD_INTERP_LINK_DRAW_TRACE=path logs every draw of Link: pass, logic step, interpolation on,
     // hold pass, phase, the status the draw saw (fopAcStts_NODRAW_e 0x01000000), the condition it left
@@ -3495,7 +3561,16 @@ static void se_stat(int fn) {
         t0 = t;
     }
 }
-extern "C" void hook_0201EBA0(Cpu* c) { se_stat(0); se_trace(0, c); if (se_held()) { c->r[3] = 0; return; } f_0201EBA0_orig(c); }
+extern "C" void hook_0201EBA0(Cpu* c) {
+    se_stat(0);
+#if WWHD_ONLINE  // (Link's sounds to the others; a character's voice in his place)
+    if (se_held() || !mods::coop::sync::sound_started(c)) { c->r[3] = 0; return; }
+#else
+    if (se_held()) { c->r[3] = 0; return; }
+#endif
+    se_trace(0, c);
+    f_0201EBA0_orig(c);
+}
 extern "C" void hook_025E1988(Cpu* c) { se_stat(1); se_trace(1, c); if (se_held()) { c->r[3] = 0; return; } f_025E1988_orig(c); }
 extern "C" void hook_025E19CC(Cpu* c) { se_stat(2); se_trace(2, c); if (se_held()) { c->r[3] = 0; return; } f_025E19CC_orig(c); }
 extern "C" void hook_025E1A04(Cpu* c) { se_stat(3); se_trace(3, c); if (se_held()) { c->r[3] = 0; return; } f_025E1A04_orig(c); }

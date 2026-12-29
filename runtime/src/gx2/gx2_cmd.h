@@ -58,6 +58,9 @@ enum Op : uint32_t {
     // OP_LAYOUT_ROOT, also with the original aspect): the first one on the TV picture ends the scene.
     // Emitted while 60 fps (generated) runs or FXAA smooths the scene before the HUD (hud_layout.h)
     OP_HUD_LAYOUT,
+    // online co-op's see-through players (coop_pose.cpp, GAPS X1b): the draws up to the next one blend at this
+    // constant alpha (float bits; 0: back to the game's own blend state), whatever blend the game sets meanwhile
+    OP_SEE_THROUGH,
     OP_COUNT,
     // native draw packets (native_draw.h): emitted and executed only by WWHD_NATIVE_DRAW=ON builds (decomp build, fast
     // mode); declared in every build, after OP_COUNT, so that no other value or OP_COUNT changes. Recorded like any command:

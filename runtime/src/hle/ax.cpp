@@ -1,3 +1,6 @@
+#if WWHD_ONLINE
+#include "../mods/coop_voice_mix.h"
+#endif
 #include "../game_clock.h"
 // snd_core (AX): voices, the 3 ms audio frame, mixing and output.
 //
@@ -642,6 +645,9 @@ void output_frame(Cpu* c) {
                                      host_drc || pad_gain > 0);
         }
     }
+#if WWHD_ONLINE
+    mods::coop::voice::mix::output(pcm, kSamples48, channels);  // the other players' voices
+#endif
     audio::push(pcm, kSamples48);
 }
 

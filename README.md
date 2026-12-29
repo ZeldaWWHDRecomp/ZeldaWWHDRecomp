@@ -219,8 +219,9 @@ builds a Metal-only app without any Vulkan dependency.
 python3 tools/wudextract.py game.wux extract game
 #    -> game/code/cking.rpx, game/content/..., game/meta/...
 
-# 2. recompile the game code to C (writes build/gen/; stays on your machine)
-python3 tools/recomp/recomp.py game/code/cking.rpx build/gen
+# 2. recompile the game code to C (writes build/gen/; stays on your machine).
+#    --online-hooks: with online co-op, off until you turn it on in Settings (docs/online-coop.md)
+python3 tools/recomp/recomp.py game/code/cking.rpx build/gen --online-hooks
 
 # 3. build
 cmake -S . -B build/cmake && make -C build/cmake -j$(sysctl -n hw.ncpu) wwhd
@@ -391,8 +392,9 @@ You need:
   touch screen. Keyboards only type text (`WWHD_ANDROID_KEYBOARD=1` in `env.txt` makes them a
   GamePad too);
 - on the computer: the Android SDK (platform 36, build tools 35.0.0), NDK 30.0.16248370, JDK 17
-  or newer, CMake 3.20+ and Ninja, Python 3, and your own `build/gen` (steps 1 and 2 under
-  Building).
+  or newer, CMake 3.20+ and Ninja, Python 3, and your own game code (steps 1 and 2 under
+  Building, **without** `--online-hooks`: the Android build has no online co-op yet. With a desktop
+  `build/gen` that has them, recompile into another folder and set `GEN_DIR` to it).
 
 ```sh
 android/build_native.sh            # libmain.so, libSDL3.so, libc++_shared.so -> android/app/libs

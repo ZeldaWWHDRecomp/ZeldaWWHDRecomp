@@ -96,7 +96,11 @@ constexpr float kMinSlowWalk = 0.1f, kMaxSlowWalk = 0.9f, kDefaultSlowWalk = 0.3
 // Host actions share controls.json, but do not drive GamePad inputs.
 enum Shortcut { kSettings, kFullscreen, kPhoto, kQuit, kSave1, kSave2, kSave3, kSave4, kSave5,
     kLoad1, kLoad2, kLoad3, kLoad4, kLoad5, kResolution, kAO, kAOHires, kAniso,
-    kInterpolation, kFXAA, kPiP, kPerformance, kMute, kVolumeDown, kVolumeUp,
+    kInterpolation, kFXAA,
+#if WWHD_ONLINE
+    kEmote1, kEmote2, kEmote3, kEmote4, kEmote5, kChat, kTalk,
+#endif
+    kPiP, kPerformance, kMute, kVolumeDown, kVolumeUp,
     kAimStick,  // switches First-person aiming: Right stick (HD) / Left stick (classic) (#666; unbound)
     kShowHud,   // brings the faded HUD back for 5 s (#453; unbound; mods::hud_show_all)
     kMark,      // the world editor's test mode: mark the spot shown, with a note (editor/marks.h; F9)

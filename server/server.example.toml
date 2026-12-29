@@ -1,0 +1,75 @@
+# wwhd-online-server configuration (docs/online-server.md has every key).
+# Copy to server.toml and run:  wwhd-online-server --config server.toml
+
+[server]
+name = "My server"
+contact = "you@example.org"          # shown to players before they connect (privacy notice)
+rules = "Be kind. No griefing."
+public = false                       # true: refuses to start with the insecure crypto backend
+invite_only = false
+# allow = ["KQ7F-9MZ2-XD"]           # with invite_only: the friend codes that may join
+
+[network]
+bind = "0.0.0.0"                     # "127.0.0.1" for this computer only
+port = 7777                          # UDP
+max_players = 1000
+# game_data = ["0x0123456789abcdef"] # only these game versions; empty: any (each version its own world)
+
+[files]
+key = "server.key"                   # the server's identity; keep it, players pin it
+bans = "bans.txt"
+reports = "reports.log"
+admin_socket = "wwhd-online-admin.sock"
+team_state = ""                      # a file to keep parties' last known team state over restarts
+# chat_mutes = "chat-mutes.txt"      # the operator's chat mutes (admin chat-mute); "" keeps them in memory only
+
+[world]
+copy_size = 64                       # players per copy of an interior
+# sea_players = true                 # every player at sea on everyone's Sea Chart (false: kept private)
+
+[interest]
+threads = 0                          # 0: automatic
+# party_sea_near_radius = 30000      # party members at sea shown in full (boat, sail) out to this
+
+[limits]
+pow_bits = 18                        # join proof-of-work (about 0.3 s on a phone)
+per_ip = 4
+
+[chat]
+enabled = true                       # false: no chat at all (the games show none)
+global = false                       # true: also a Global channel to everyone on the server (default: party only)
+max_length = 120                     # characters per line (at most 200)
+rate_count = 5                       # lines a player may send ...
+rate_window_s = 10                   # ... in this many seconds
+# filter_file = "chat-filter.txt"    # one word or phrase per line ("word*" also matches longer words): shown as ***
+# log = "chat.log"                   # off by default: no chat line is written anywhere
+
+[scale]
+mode = "off"                         # "off": one process; "auto": start worker processes when busy; "pool"
+# secret = "a long random string"    # needed for auto / pool (or WWHD_ONLINE_LINK_SECRET)
+# max_workers = 8
+# link_port = 7900                   # loopback (auto) or LAN (pool workers on other machines)
+# worker_port_base = 7778            # started workers listen on 7778, 7779, ...: forward these too
+# public_host = "play.example.org"   # what clients are redirected to
+
+[metrics]
+file = ""                            # a JSON line of counts every every_s seconds
+every_s = 10
+
+[pvp]
+sea = "opt-in"                       # "off", "opt-in" (each player's toggle) or "on"
+# Safe zones: "square:x=..,z=..,r=..", x and z from the square's centre. These are the measured big islands
+# (positions taken from the game's sea rooms: the middle of the land, radius = farthest land + 5,000 of water).
+# They are facts you may change: edit, add or remove lines. Small islands are left open for PvP.
+zones_replace = true
+zones = [
+  "10:x=-300,z=-100,r=12000",        # Windfall Island
+  "43:x=-200,z=19200,r=15500",       # Outset Island
+  "12:x=3500,z=-5100,r=16000",       # Dragon Roost Island
+  "40:x=15400,z=-700,r=10000",       # Forest Haven
+  "16:x=100,z=20100,r=10000",        # Tingle Island
+  "0:x=1800,z=-800,r=15500",         # Forsaken Fortress
+  "25:x=0,z=0,r=18000",              # Tower of the Gods
+  "44:x=20000,z=19400,r=11000",      # Headstone Island (Earth Temple)
+  "3:x=19800,z=-19600,r=12000",      # Gale Isle (Wind Temple)
+]

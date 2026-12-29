@@ -30,6 +30,7 @@ static bool parts_used = false, off_tv = false;
 static mods::hudparts::Place own_place;
 static uint32_t target_regs[0xB000];
 namespace gx2 { uint32_t* regs() { return target_regs; } }
+namespace mods::coop { void particle(Cpu*) {} namespace sync { bool hud_hidden() { return false; } } }  // online co-op (mods/coop_*.cpp)
 namespace button_glyphs { void calculate_pane(Cpu* c,PpcFunc fn) { fn(c); } void draw_pane(Cpu* c,PpcFunc fn) { fn(c); } }
 static constexpr uint32_t base=0x20000000, pane=base+0x100, out=base+0x200,
     root=base+0xa00, emitter=base+0x400, projection=base+0x900;
