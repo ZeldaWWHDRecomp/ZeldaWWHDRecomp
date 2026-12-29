@@ -4,7 +4,7 @@
 using namespace android_display_rate;
 int main() {
     assert(requested_hz(1, 40, false) == 120);  // 40 fps: a multiple of 40 that vendors grant
-    for (int fps : {40, 60, 120, 240}) {
+    for (int fps : {40, 60, 90, 120, 240}) {
         assert(requested_hz(0, fps, false) == 60);
         assert(requested_hz(2, fps, false) == 60);
         if (fps != 40) assert(requested_hz(1, fps, false) == fps);
@@ -48,5 +48,9 @@ int main() {
     assert(r40.due(4000, 60));           // stayed at 60 Hz: asked again
     assert(r40.due(7000, 90));
     assert(!r40.due(20000, 60));         // at most twice
+    // 90 fps: 90 Hz asked for (a 90 Hz mode, or 180, or a 120 Hz panel with an adaptive refresh rate)
+    assert(requested_hz(1, 90, false) == 90);
+    for (int hz : {90, 120, 180}) assert(reached(hz, 90));
+    for (int hz : {60, 30}) assert(!reached(hz, 90));
     return 0;
 }

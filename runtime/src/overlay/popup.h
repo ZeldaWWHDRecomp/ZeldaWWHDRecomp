@@ -63,6 +63,16 @@ inline bool& controller_nav() {
     static bool on = false;
     return on;
 }
+// Controller B in a dialog of an added tab (extensions.h), which has no host of its own: the overlay says before the
+// tab draws whether B was pressed this frame; the dialog takes it (dismissed(tab_back().pressed), then used = true),
+// and B does not also close the menu.
+struct TabBack {
+    bool pressed = false, used = false;
+};
+inline TabBack& tab_back() {
+    static TabBack back;
+    return back;
+}
 // Right-stick body scrolling: pixels per frame at full tilt, in font sizes (squared response for fine control)
 constexpr float kStickScroll = 1.1f;
 inline float stick_scroll_delta() {

@@ -6,6 +6,7 @@
 #include "guest_addr.h"
 #include "runtime.h"
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -119,9 +120,9 @@ void end_event(){const uint32_t f=play_base()+kEventControl+0xE8;st16(f,uint16_t
 void release_link(Cpu*c,Kind k,uint32_t a,const char*why){
  if(k==Kind::Redead){if(holds_event(c,a)){end_event();LOG("[native_enemy] redead actor=%08X: its event ended (%s)",a,why);}return;}
  if(k!=Kind::Poe)return;const uint32_t p=play_base();
- if(int16_t(ld16(a+0x482))==3&&holds_event(c,a)){end_event();const uint32_t cam=ld32(p+0x5AF8+uint32_t(int32_t(int8_t(ld8(p+0x5B30))))*0x34);
+ if(int16_t(ld16(a+0x482))==3&&holds_event(c,a)){end_event();const uint32_t cam=ld32(p+GI(0x5AF8)+uint32_t(int32_t(int8_t(ld8(p+GI(0x5B30)))))*0x34);
   if(memory(cam,0x400)){Cpu probe=*c;invoke(&probe,GC(0x02514F38),{cam+0x248});probe=*c;invoke(&probe,GC(0x02515280),{cam+0x248,0});}LOG("[native_enemy] poe actor=%08X: its possession event ended (%s)",a,why);}
- if(ld8(a+0x45F)){st8(a+0x45F,0);st8(more::poe_possessing(),0);const uint32_t link=ld32(p+0x5B34);if(int16_t(ld16(a+0x484))==0x51&&memory(link,0x8260)&&ld16(link+0xE)==0xA8)st32(link+0x3BC,ld32(link+0x3BC)&~0x100u);LOG("[native_enemy] poe actor=%08X: its possession ended (%s)",a,why);}}
+ if(ld8(a+0x45F)){st8(a+0x45F,0);st8(more::poe_possessing(),0);const uint32_t link=ld32(p+GI(0x5B34));if(int16_t(ld16(a+0x484))==0x51&&memory(link,0x8260)&&ld16(link+0xE)==0xA8)st32(link+0x3BC,ld32(link+0x3BC)&~0x100u);LOG("[native_enemy] poe actor=%08X: its possession ended (%s)",a,why);}}
 // a reserved Redead or Poe the adapter no longer owns (after a state load or a quarantine): its hold on Link ends too
 void release_orphan(Cpu*c,uint32_t a){const uint16_t prof=ld16(a+0xE);for(Kind k:{Kind::Redead,Kind::Poe}){const auto*n=more::find(k);if(prof==n->descriptor.profile&&memory(a,n->descriptor.bytes)&&ld32(a+0xB4)==n->vtable())release_link(c,k,a,"left over");}}
 // the Poe's lantern (the game's, by its PID 0x48C) goes with the Poe while it still holds it
@@ -210,6 +211,26 @@ bool fireball(Cpu*c,uint32_t fn,uint32_t a,bool create,bool draw,bool destroy){
  if(!info.source_valid||(info.address&&info.address!=a)){if(!draw&&ld8(a+0xC)!=3){Cpu probe=*c;invoke(&probe,GC(0x025D57E0),{a});}c->r[3]=1;return true;}
  if(draw){original(c,fn);return true;}
  const uint32_t prior=fireball_executing;fireball_executing=a;try{original(c,fn);}catch(...){fireball_executing=prior;throw;}fireball_executing=prior;return true;}
+// an enemy's own values over the game's (enemy_overrides.h): its health set after its own create (the game's create sets
+// its own first), its step's ground move scaled around its own execute. (A Darknut's create runs its execute itself:
+// the scaling is for the executes after it.)
+void overridden(Cpu*c,uint32_t fn,uint32_t a,bool create,const enemy_overrides::Override&o,const char*who){
+ if(create){original(c,fn);
+  if(c->r[3]==4&&o.health>=0){const int was=int8_t(ld8(a+0x3A1));st8(a+0x3A1,uint8_t(o.health));st8(a+0x3A0,uint8_t(o.health));LOG("[enemy-overrides] %s: health %d (the game's %d)",who,o.health,was);}
+  return;}
+ std::array<float,3> before{float(ldf32(a+0x314)),float(ldf32(a+0x318)),float(ldf32(a+0x31C))};
+ original(c,fn);
+ std::array<float,3> after{float(ldf32(a+0x314)),float(ldf32(a+0x318)),float(ldf32(a+0x31C))};
+ const float own=std::hypot(after[0]-before[0],after[2]-before[2]);
+ if(enemy_overrides::scale_step(before,after,o.speed)){stf32(a+0x314,after[0]);stf32(a+0x31C,after[2]);}
+ static std::map<uint32_t,std::pair<double,double>> walked;auto& w=walked[a];if(own<=enemy_overrides::kLongStep){w.first+=own;w.second+=std::hypot(after[0]-before[0],after[2]-before[2]);}
+ // its health as hits take it off (each change), and with WWHD_ENEMY_OVERRIDE_TRACE its place every 15 steps
+ static std::map<uint32_t,std::pair<int,unsigned>> seen;auto& sn=seen[a];const int hp=int8_t(ld8(a+0x3A1));
+ if(sn.second&&hp!=sn.first)LOG("[enemy-overrides] %s: health %d -> %d",who,sn.first,hp);
+ static const bool trace=std::getenv("WWHD_ENEMY_OVERRIDE_TRACE")!=nullptr;
+ if(trace&&sn.second%15==0)LOG("[enemy-overrides] %s: step %u at %.1f,%.1f,%.1f health %d; went %.0f (its own code moved it %.0f)",who,sn.second,after[0],after[1],after[2],hp,w.second,w.first);
+ sn.first=hp;++sn.second;
+}
 void lifecycle(Cpu*c,uint32_t fn,bool create,bool draw,bool destroy){const uint32_t a=c->r[3];
  // daTn_Create runs daTn_Execute itself (three steps that place the armour pieces): inside its own create
  // the native code runs as it is, under the create's scopes
@@ -245,7 +266,7 @@ void lifecycle(Cpu*c,uint32_t fn,bool create,bool draw,bool destroy){const uint3
  if(!create&&!draw){exec_trace(a,"execute");test_health(*e,a);}
  SaveWatch watch(e,e->spec.kind==Kind::Darknut&&!draw);
  struct ActorScope{uint32_t prior;explicit ActorScope(uint32_t a):prior(executing_actor){executing_actor=a;}~ActorScope(){executing_actor=prior;}} actor_scope(a);
- Scope scope(*e);if(fn==NGexec)c->r[3]=1;else original(c,fn);const Cpu result=*c;  // an owned rat hole never spawns on its own
+ Scope scope(*e);if(fn==NGexec)c->r[3]=1;else if(e->spec.overrides.any())overridden(c,fn,a,create,e->spec.overrides,e->spec.id.c_str());else original(c,fn);const Cpu result=*c;  // an owned rat hole never spawns on its own
  watch.check(create?"create":"execute");
  // a Bubble's grapple steal (stolenItemCount 0x406, copied into the steal count on a hookshot hit) is off
  if(create&&result.r[3]==4&&e->spec.kind==Kind::Bubble)st8(a+0x406,0);
@@ -467,7 +488,6 @@ void next_room_path(Cpu*c){uint32_t out=0;if(next_path_provider&&next_path_provi
 void set_route_provider(std::function<uint32_t(Token)> route){route_provider=std::move(route);}
 void set_room_path_provider(std::function<uint32_t(Token,uint32_t,int)> provider){room_path_provider=std::move(provider);}
 void set_rider_provider(std::function<RiderRequest(Token)> request,std::function<void(Token,uint32_t)> created){rider_provider=std::move(request);rider_created=std::move(created);}
-uint32_t room_path_function(){return RoomPath;}
 bool install_routes(const std::function<std::string(uint32_t)>&owner,const std::function<void(uint32_t,void(*)(Cpu*))>&replace){if(routes_installed)return true;if(!original||!owner(RoomPath).empty()||!owner(NextRoomPath).empty())return false;replace(RoomPath,room_path);replace(NextRoomPath,next_room_path);routes_installed=true;return true;}
 void set_next_path_provider(std::function<bool(uint32_t,int,uint32_t&)> provider){next_path_provider=std::move(provider);}
 void set_summon_provider(std::function<SummonRequest(Token,uint16_t,uint32_t)> request,std::function<void(Token,uint32_t)> created,std::function<std::vector<Token>(Token)> pool){summon_provider=std::move(request);summon_created=std::move(created);summon_pool=std::move(pool);}
@@ -496,13 +516,40 @@ bool owns_actor(uint32_t a){return find(a)!=nullptr;}
 bool deny_create(uint32_t,uint32_t){return executing&&executing->spec.kind==Kind::BokoBaba;}
 bool deny_carry(uint32_t a){const Entry*e=find(a,false);return e&&!liftable(e->spec,a);}
 void configure(void(*o)(Cpu*,uint32_t),uint32_t(*call)(Cpu*,uint32_t,std::initializer_list<uint32_t>),const std::array<uint32_t,story_enemy_ownership::kKindCount>&storage,std::function<void(Token,uint32_t)>notify){original=o;invoke=call;profiles=storage;retired=std::move(notify);native_actor_profiles::configure(o,call);}
-bool install(const std::function<std::string(uint32_t)>&owner,const std::function<void(uint32_t,void(*)(Cpu*))>&replace){if(installed)return true;if((entries.empty()&&!editor_allowed)||!original||!invoke||!native_actor_profiles::available(owner))return false;
+// The kinds a game function of the hook list belongs to: a kind's own methods and helpers (its code file, its owned children's
+// classes); none (empty) for the helpers every kind goes through (ice, drops, damage, deletion, the stage layer), which count
+// for each kind
+const std::map<uint32_t,std::vector<Kind>>& hook_kinds(){static const std::map<uint32_t,std::vector<Kind>> out=[]{std::map<uint32_t,std::vector<Kind>> m;
+  auto add=[&](Kind k,std::initializer_list<uint32_t> fns){for(uint32_t f:fns)m[f].push_back(k);};
+  add(Kind::Bokoblin,{BKcreate,BKexec,BKdraw,BKdelete,GC(0x020A47B4)});add(Kind::Moblin,{MOcreate,MOexec,MOdraw,MOdelete,GC(0x021C9AA0),GC(0x021D0294)});
+  add(Kind::ChuChu,{CCcreate,CCexec,CCdraw,CCdelete});add(Kind::Keese,{KIcreate,KIexec,KIdraw,KIdelete,KiSearch});add(Kind::Miniblin,{PTcreate,PTexec,PTdraw,PTdelete});
+  add(Kind::Peahat,{PHcreate,PHexec,PHdraw,PHdelete});add(Kind::Rat,{NZcreate,NZexec,NZdraw,NZdelete});add(Kind::Darknut,{TNcreate,TNexec,TNdraw,TNdelete});
+  add(Kind::RatHole,{NGcreate,NGexec,NGdraw,NGdelete});add(Kind::BokoBaba,{BOcreate,BOexec,BOdraw,BOdelete});add(Kind::Bubble,{BLcreate,BLexec,BLdraw,BLdelete});
+  add(Kind::Octorok,{OQcreate,OQexec,OQdraw,OQdelete});add(Kind::Morth,{GC(more::kMorthDeathEffect)});add(Kind::WallCannon,{GC(more::kWallCannonDeleteInit)});
+  add(Kind::Gyorg,{GC(more::kGyDeathInit),GC(more::kGyBombDeathInit)});add(Kind::Floormaster,{GC(more::kFmModeProc),GC(more::kFmSearchOther)});
+  add(Kind::BigOcto,{GC(more::kOctoModeProc),GC(more::kOctoDeathInit)});
+  for(const auto&k:more::kChildClasses)add(k.parent,{GC(k.create),GC(k.execute),GC(k.draw),GC(k.destroy)});
+  for(const auto&n:more::kNatives)add(n.kind,{GC(n.create),GC(n.execute),GC(n.draw),GC(n.destroy)});
+  return m;}();return out;}
+std::map<Kind,std::string> left;  // the kinds install left out, and why
+bool install(const std::function<std::string(uint32_t)>&owner,const std::function<void(uint32_t,void(*)(Cpu*))>&replace,std::string*why){if(installed)return true;if((entries.empty()&&!editor_allowed)||!original||!invoke)return false;if(!native_actor_profiles::available(owner,why))return false;
  std::vector<std::pair<uint32_t,void(*)(Cpu*)>> hooks={{BKcreate,bk_create},{BKexec,bk_exec},{BKdraw,bk_draw},{BKdelete,bk_delete},{MOcreate,mo_create},{MOexec,mo_exec},{MOdraw,mo_draw},{MOdelete,mo_delete},{CCcreate,cc_create},{CCexec,cc_exec},{CCdraw,cc_draw},{CCdelete,cc_delete},{KIcreate,ki_create},{KIexec,ki_exec},{KIdraw,ki_draw},{KIdelete,ki_delete},{PTcreate,pt_create},{PTexec,pt_exec},{PTdraw,pt_draw},{PTdelete,pt_delete},{TNcreate,tn_create},{TNexec,tn_exec},{TNdraw,tn_draw},{TNdelete,tn_delete},{PHcreate,ph_create},{PHexec,ph_exec},{PHdraw,ph_draw},{PHdelete,ph_delete},{NZcreate,nz_create},{NZexec,nz_exec},{NZdraw,nz_draw},{NZdelete,nz_delete},{NGcreate,ng_create},{NGexec,ng_exec},{NGdraw,ng_draw},{NGdelete,ng_delete},{BOcreate,bo_create},{BOexec,bo_exec},{BOdraw,bo_draw},{BOdelete,bo_delete},{BLcreate,bl_create},{BLexec,bl_exec},{BLdraw,bl_draw},{BLdelete,bl_delete},{OQcreate,oq_create},{OQexec,oq_exec},{OQdraw,oq_draw},{OQdelete,oq_delete},{Disappear,disappear},{Ice,ice},{TableItem,table_item},{KiSearch,ki_search},{RoomSearch,room_search},{GC(0x021C9AA0),mo_capture},{GC(0x025D7B24),potential_event},{GC(0x020A47B4),bk_carry_drop},{GC(0x021D0294),mo_carry_drop},{GC(0x020A3B18),water_fail},{GC(0x02041570),fire},{GC(0x02041F94),damage_reaction},{GC(0x02043F34),damage_set},{GC(0x025D57E0),delete_request},{GC(more::kMorthDeathEffect),morth_death},{GC(more::kStageLayer),stage_layer},{GC(more::kCreateChild),create_child},{GC(more::kAreaManagerSet),area_set},{GC(more::kFastCreate),fast_create},{GC(more::kSceneRequest),scene_request},{GC(more::kWallCannonDeleteInit),wall_cannon_delete_init},{GC(more::kGyDeathInit),gy_death_init},{GC(more::kGyBombDeathInit),gy_bomb_death_init},{GC(more::kFmModeProc),fm_mode},{GC(more::kFmSearchOther),fm_search_other},{GC(more::kOctoModeProc),octo_mode},{GC(more::kOctoDeathInit),octo_death}};
  for(const auto&h:child_hooks(std::make_index_sequence<std::size(more::kChildClasses)>{}))hooks.push_back(h);  // their owned children's classes
  for(const auto&h:more_hooks(std::make_index_sequence<std::size(more::kNatives)>{}))hooks.push_back(h);  // the table kinds' methods (a retail copy passes through)
- for(const auto&h:hooks)if(!owner(h.first).empty())return false;
- for(Kind k:all_kinds()){if(!supported(k))continue;const auto&d=story_enemy_ownership::descriptor(k);uint32_t storage=profiles[unsigned(k)],native=ld32(GD(0x101F3EE0)+4*d.native_profile);if(!native_actor_profiles::valid_storage(storage)||!memory(native,0x30)||ld32(native+0x10)!=d.bytes)return false;}
- for(Kind k:all_kinds()){if(!supported(k))continue;const auto&d=story_enemy_ownership::descriptor(k);uint32_t storage=profiles[unsigned(k)],native=ld32(GD(0x101F3EE0)+4*d.native_profile);std::memcpy(mem::ptr(storage),mem::ptr(native),0x30);st16(storage+8,d.profile);if(!native_actor_profiles::add(d.profile,storage))return false;}
- if(!native_actor_profiles::install(owner,replace))return false;for(const auto&h:hooks)replace(h.first,h.second);installed=true;return true;
+ // Each kind all or nothing: it is left out when a function it needs (its own, or a helper every kind uses) is another's, or the
+ // game's tables for it aren't as expected; its functions are then not hooked, so the game's (or that mod's) code runs for it
+ left.clear();const std::vector<Kind> kinds=all_kinds();const auto&of=hook_kinds();
+ for(const auto&h:hooks)if(const std::string by=owner(h.first);!by.empty()){char t[200];std::snprintf(t,sizeof t,"the game function %08X is replaced by %s",unsigned(h.first),by.c_str());
+  const auto it=of.find(h.first);for(Kind k:it==of.end()?kinds:it->second)left.emplace(k,t);}
+ for(Kind k:kinds){if(!supported(k)||left.count(k))continue;const auto&d=story_enemy_ownership::descriptor(k);uint32_t storage=profiles[unsigned(k)],native=ld32(GD(0x101F3EE0)+4*d.native_profile);if(!native_actor_profiles::valid_storage(storage)||!memory(native,0x30)||ld32(native+0x10)!=d.bytes)left.emplace(k,"the game's tables for it aren't as expected");}
+ const auto in=[&](Kind k){return supported(k)&&!left.count(k);};
+ if(std::none_of(kinds.begin(),kinds.end(),in)){if(why)*why=left.empty()?std::string("no kind is offered"):left.begin()->second;return false;}
+ for(Kind k:kinds){if(!in(k))continue;const auto&d=story_enemy_ownership::descriptor(k);uint32_t storage=profiles[unsigned(k)],native=ld32(GD(0x101F3EE0)+4*d.native_profile);std::memcpy(mem::ptr(storage),mem::ptr(native),0x30);st16(storage+8,d.profile);if(!native_actor_profiles::add(d.profile,storage))return false;}
+ if(!native_actor_profiles::install(owner,replace))return false;
+ for(const auto&h:hooks){const auto it=of.find(h.first);if(it==of.end()||std::any_of(it->second.begin(),it->second.end(),[&](Kind k){return !left.count(k);}))replace(h.first,h.second);}
+ installed=true;return true;
 }
+bool kind_installed(Kind k){return installed&&supported(k)&&!left.count(k);}
+std::vector<std::pair<Kind,std::string>> left_out(){return {left.begin(),left.end()};}
+void forget_install(){installed=false;left.clear();}
 }

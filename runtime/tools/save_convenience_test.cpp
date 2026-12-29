@@ -56,5 +56,16 @@ int main() {
     // Last session: on for players, off for scripted runs unless asked for
     assert(last_session_enabled(nullptr, false) && !last_session_enabled(nullptr, true));
     assert(!last_session_enabled("0", false) && last_session_enabled("1", true) && last_session_enabled("", false));
+    // issue #876: the quit couldn't save Link's place: the newest Auto save of this run newer than the Last session there
+    {
+        using ss::convenience::StateFile;
+        const std::vector<StateFile> saves{{111, 1000}, {112, 1200}, {113, 1100}};
+        assert(last_session_fallback(saves, 900, 500) == 112);    // the newest one
+        assert(last_session_fallback(saves, 1300, 500) == 0);     // the Last session there is newer: kept
+        assert(last_session_fallback(saves, 0, 1150) == 112);     // only this run's
+        assert(last_session_fallback(saves, 0, 1250) == 0);       // none written in this run
+        assert(last_session_fallback({{110, 2000}, {114, 2000}}, 0, 0) == 0);  // not Auto saves
+        assert(last_session_fallback({}, 0, 0) == 0);
+    }
     return 0;
 }

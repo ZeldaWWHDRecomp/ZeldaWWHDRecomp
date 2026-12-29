@@ -1,4 +1,5 @@
 // World editor MCP interface (mcp.h): HTTP parsing, the checks, JSON-RPC and the tools. No game dependencies.
+#include <ctime>
 #include "mcp.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -375,6 +377,8 @@ const std::vector<PathParam>& path_params() {
         {"replace_model", "file", false},
         {"watch_model", "file", false},
         {"import_ground", "file", false},
+        {"import_texture", "file", false},
+        {"import_demo_camera", "file", false},
         {"add_item", "icon_file", false},
         {"set_item", "icon_file", false},
         {"export_package", "path", true},
@@ -433,7 +437,7 @@ bool needs_allow(const std::string& command, const Value& args) {
     if (!c) return false;
     if (c->destructive) return true;
     if (command == "replace_model" || (command == "watch_model" && args.get("on").boolean)) return true;  // replaces a model's file (now, or when it changes)
-    return (command == "import_model" || command == "import_ground") && args.get("confirm").type == Value::Bool && args.get("confirm").boolean;  // replaces a file
+    return (command == "import_model" || command == "import_ground" || command == "import_texture") && args.get("confirm").type == Value::Bool && args.get("confirm").boolean;  // replaces a file
 }
 std::string describe(const std::string& command, const Value& args) {
     std::string s = command;
@@ -592,6 +596,24 @@ bool Handler::allowed(const std::string& name, const Value& args) {
 
 bool Handler::check_paths(const std::string& command, Value& args, std::string& why) {
     for (const auto& pp : path_params()) {
+        // an export over MCP (editor MCP gap 7): without a path, a new folder <mod>-<date> in the editor's export folder;
+        // a relative path is inside that folder (the client can't know where it is)
+        if (pp.write && command == pp.command) {
+            const auto roots = backend_.export_roots();
+            const Value& v = args.get(pp.param);
+            if (!roots.empty() && (v.type == Value::Null || (v.type == Value::String && !v.text.empty() && !fs::path(v.text).is_absolute()))) {
+                std::string name;
+                if (v.type == Value::String) name = v.text;
+                else {
+                    const std::time_t now = std::time(nullptr);
+                    char stamp[32];
+                    std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&now));
+                    const std::string mod = fs::path(backend_.package_dir()).filename().string();
+                    name = (mod.empty() ? std::string("mod") : mod) + "-" + stamp;
+                }
+                args[pp.param] = (fs::path(roots.front()) / name).string();
+            }
+        }
         if (command != pp.command || args.get(pp.param).type != Value::String) continue;
         const std::string given = args.get(pp.param).text;
         if (given.empty() || !fs::path(given).is_absolute()) return why = std::string("\"") + pp.param + "\" must be a full path", false;
@@ -619,6 +641,30 @@ bool Handler::check_paths(const std::string& command, Value& args, std::string& 
 }
 
 Value Handler::call_tool(const std::string& name, const Value& args_in) {
+    if (name == "wait_marks") {
+        // marks.h: the call waits (outside the call lock) until the mod has a mark newer than `after`, looking every quarter
+        // second; a mark from the Mark shortcut or add_mark ends it
+        const Value& s = args_in.get("seconds");
+        const double seconds = s.type == Value::Number ? s.number : 30;
+        if (!(seconds >= 1 && seconds <= 120)) return tool_result(text_content("seconds is 1..120"), true);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int64_t(seconds * 1000));
+        for (;;) {
+            Value r;
+            {
+                std::lock_guard<std::mutex> lk(call_mu_);
+                ++calls_;
+                Value args = args_in;
+                if (args.type == Value::Null) args.type = Value::Object;
+                r = backend_.run(name, args);
+            }
+            const bool ok = r.get("ok").type == Value::Bool && r.get("ok").boolean;
+            if (!ok) return tool_result(text_content(r.get("error").string("failed")), true);
+            if (!r.get("result").get("marks").array.empty() || std::chrono::steady_clock::now() >= until) {
+                return tool_result(text_content(mods::json::dump(r.get("result"))), false);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    }
     std::lock_guard<std::mutex> lk(call_mu_);
     ++calls_;
     Value args = args_in;

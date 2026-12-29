@@ -916,17 +916,17 @@ private:
             const std::string initial = q.mod_name.empty() ? "?" : q.mod_name.substr(0, 1);
             out.push_back(text(pcx - text_width(bold(initial), 22) / 2, pcy - 11, 22, kSeal, bold(initial)));
         }
-        out.push_back(text(pcx + pr + 10, pcy - 11, 18, 0x2C6CA8FF, bold("From")));
-        out.push_back(text(pcx + pr + 10 + text_width(bold("From"), 18) + 8, pcy - 12, 20, kInk, fit(q.mod_name, 20, uline.w - 2 * pr - 70)));
-        // the progress at the right of the sender's line; the step done before under it
-        {
-            const unsigned total = unsigned(std::min<size_t>(q.steps.size(), 12));
-            const float width = 26.0f * float(total) + 6 + text_width(bold("Step 99 of 99"), 20);
-            progress(out, r, uline.x + uline.w - width, pcy - 11);
-        }
+        // two lines beside the seal: "From" and the name over the wave line's width (a long mod name ran into the
+        // step markers when they shared its line), under it the progress, ending at the wave line's right end
+        const unsigned total_steps = unsigned(std::min<size_t>(q.steps.size(), 12));
+        const float progress_x = uline.x + uline.w - (26.0f * float(total_steps) + 6 + text_width(bold("Step 99 of 99"), 20));
+        const float name_x = pcx + pr + 10 + text_width(bold("From"), 18) + 8;
+        out.push_back(text(pcx + pr + 10, pcy - 21, 18, 0x2C6CA8FF, bold("From")));
+        out.push_back(text(name_x, pcy - 22, 20, kInk, fit(q.mod_name, 20, uline.x + uline.w - name_x)));
+        progress(out, r, progress_x, pcy + 1);
         const unsigned now = r.step;
         if (r.status == Status::InProgress && now >= 2 && now - 2 < q.steps.size() && !q.steps[now - 2].empty())
-            out.push_back(text(pcx - pr, pcy + pr + 4, 17, kInkLight, fit("Done: " + q.steps[now - 2], 17, uline.w)));
+            out.push_back(text(pcx - pr, pcy + pr + 6, 17, kInkLight, fit("Done: " + q.steps[now - 2], 17, uline.w)));
         // the three bands: what to do next, where, the reward
         // a finished quest: "Finished" with no Where
         const bool done = r.status == Status::Done;
@@ -938,7 +938,8 @@ private:
         else if (!q.hint.empty()) bodies[0] = q.hint + (q.next.empty() ? std::string() : " " + q.next);
         else bodies[0] = q.next.empty() ? std::string("(not written down yet)") : q.next;
         if (q.hint.rfind("Not yet possible", 0) == 0 && !q.next.empty()) bodies[0] = q.next + "\n" + q.hint;
-        bodies[1] = where_text(r);
+        // a step with no place on the chart says so, also with its place's name (as the plain page does)
+        bodies[1] = !q.has_place && !q.where.empty() && r.status != Status::New ? q.where + " (no place on the chart)" : where_text(r);
         bodies[2] = q.reward.empty() ? std::string("(none named)") : r.status == Status::Done ? q.reward + " (received)" : q.reward;
         for (int i = 0; i < 3; i++) {
             if (done && i == 1) continue;

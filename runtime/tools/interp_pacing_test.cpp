@@ -113,7 +113,21 @@ static void test_cap() {
     CHECK(cap_fps(60, 30, true) == 60);     // never below 60
     CHECK(cap_fps(240, 0, true) == 240);    // unknown rate: as chosen
     CHECK(cap_fps(240, 60, false) == 240);  // no vsync (mailbox, immediate): as chosen
-    CHECK(cap_fps(100, 240, true) == 60);   // invalid choices round down
+    CHECK(cap_fps(130, 240, true) == 120);  // invalid choices round down
+    // 90 fps: shown evenly with VRR (any_rate) or on a whole multiple of 90 Hz; elsewhere 60
+    CHECK(valid_fps(90) == 90 && valid_fps(100) == 90 && valid_fps(119) == 90 && valid_fps(89) == 60);
+    CHECK(cap_fps(90, 120, true, true) == 90);   // ProMotion, an Android ARR phone at 120 Hz: VRR
+    CHECK(cap_fps(90, 120, true) == 60);         // a fixed 120 Hz screen: 1, 1, 2 refreshes would be uneven
+    CHECK(cap_fps(90, 60, true, true) == 60);    // a 60 Hz display (VRR or not): 60
+    CHECK(cap_fps(90, 270, true) == 90 && cap_fps(90, 89, true) == 90);  // 270 Hz; 89.91 Hz modes
+    CHECK(cap_fps(90, 165, true, true) == 90 && cap_fps(90, 165, true) == 60);  // FreeSync / G-Sync at 165 Hz
+    CHECK(cap_fps(90, 60, true) == 60);
+    CHECK(cap_fps(90, 90, true) == 90 && cap_fps(90, 180, true) == 90);  // 90 / 180 Hz displays
+    CHECK(cap_fps(90, 144, true) == 60 && cap_fps(90, 144, true, true) == 90);
+    CHECK(cap_fps(90, 0, true) == 90 && cap_fps(90, 120, false) == 90);  // unknown rate, no vsync: as chosen
+    CHECK(cap_fps(100, 240, true) == 60);   // (rounds down to 90; 240 Hz is no multiple of 90)
+    CHECK(is_fps90(90) && !is_fps90(120) && !is_fps90(60));
+    CHECK(!even_on_display(90, 120) && even_on_display(90, 90) && even_on_display(90, 180) && !even_on_display(90, 60));
 }
 
 static void test_plan_and_next() {
@@ -393,7 +407,7 @@ static StepSim simulate_steps(int fps, const std::function<int64_t(int)>& logicC
     using namespace vsync_pacing;
     constexpr Clock kClock{16'683'333, 4};
     const bool f40 = is_fps40(fps);  // 40 fps: 3 steps over 4 frames (granule 1.5 vsyncs)
-    const uint64_t g = f40 ? 6 : fps >= 240 ? 1 : fps >= 120 ? 2 : 4;  // granule: ticks per drawn frame
+    const uint64_t g = f40 ? 6 : fps >= 240 ? 1 : fps >= 90 ? 2 : 4;  // granule: ticks per drawn frame (90 fps: the 120 fps grid)
     const int nMax = f40 ? 1 : fps / 30 - 1;
     uint64_t steps40 = 0;  // (40 fps without a slot: the first step of every three gets the in-between frame)
     const int64_t tick = kClock.granule_ns(g), step = slots || old60 ? 2 * kClock.period : 33'333'333, budget = step + 2'000'000;
@@ -1176,6 +1190,100 @@ static void test_fast_forward_resume() {
     }
 }
 
+// 90 fps (is_fps90): 3 frames a step on the 120 fps virtual vsync (granule 2 ticks, a step 8), the
+// in-between frames at t = 1/3 and 2/3. The game's flips come 8.3, 8.3 and 16.7 ms apart (the 120 fps
+// grid); the renderer's even schedule (EvenSchedule, interval = step / 3, interp.cpp
+// frame_interval_ns) spaces them 11.12 ms apart, which a VRR screen shows as they come (VI2 presents
+// each image for 1/90 s: backend.cpp). When 3 frames a step do not fit, 2 (60 fps).
+static void test_steps_90() {
+    constexpr int64_t kMs = 1'000'000, kStep = 2 * 16'683'333;
+    const auto ms = [](double v) { return [v](int) { return int64_t(v * 1e6); }; };
+    const int64_t from = 3'000 * kMs;
+    CHECK(pass_fraction(0, 2, false) == 1.0f / 3.0f && pass_fraction(1, 2, false) == 2.0f / 3.0f && pass_fraction(2, 2, false) == 1.0f);
+    // the console's case: logic 6 ms, in-between passes 5 ms
+    StepSim a = simulate_steps(90, ms(6), ms(5), 60);
+    const double share = a.drawn_share(from, a.steps.back(), 2);
+    std::printf("90 fps, 6 ms logic, 5 ms holds: %.3f steps/s, %.2f flips/s, %.0f%% in-between drawn, %d skips\n", a.steps_per_s(from),
+                a.flips_per_s(from), 100 * share, a.skips);
+    CHECK_NEAR(a.steps_per_s(from), 29.97, 0.01);
+    CHECK_NEAR(a.flips_per_s(from), 89.91, 0.3);
+    CHECK(share > 0.99);
+    // every frame shows the game a third of a step after the one before it
+    {
+        int off = 0;
+        for (double d : a.shown_steps(from)) off += std::fabs(d - 1.0 / 3.0) > 1e-3;
+        CHECK(off == 0);
+    }
+    // the flips themselves follow the 120 fps grid (uneven); the even schedule makes them 11.12 ms apart
+    {
+        EvenSchedule e;
+        const int64_t iv = kStep / 3;
+        int unevenFlips = 0, unevenPresents = 0;
+        int64_t prev = -1, prevFlip = -1, worst = 0;
+        for (int64_t f : a.flips) {
+            const int64_t t = e.plan(f, iv);
+            if (f >= from && prev >= 0) {
+                unevenFlips += std::llabs((f - prevFlip) - iv) > kMs;
+                unevenPresents += std::llabs((t - prev) - iv) > kMs;
+                worst = std::max<int64_t>(worst, std::llabs((t - prev) - iv));
+            }
+            prev = t;
+            prevFlip = f;
+        }
+        std::printf("90 fps presents: %d of the flips off 11.12 ms by more than 1 ms, %d of the presents (worst %.2f ms)\n", unevenFlips,
+                    unevenPresents, worst / 1e6);
+        CHECK(unevenFlips > 1000);
+        CHECK(unevenPresents == 0);
+    }
+    // a fixed 120 Hz screen would show them for 1, 1 and 2 refreshes: hence 60 fps there (cap_fps)
+    {
+        std::vector<int64_t> even;
+        for (int i = 0; i < 300; i++) even.push_back(from + i * (kStep / 3));
+        StepSim e;
+        e.flips = even;
+        int ones = 0, twos = 0;
+        for (int r : e.refreshes(from, 16'683'333 / 2.0, 0.3e6)) (r == 1 ? ones : twos)++;
+        CHECK(ones > 90 && twos > 90);
+    }
+    // too slow for 3 frames a step (14 ms logic, 12 ms in-between: 38 ms a step): 2 a step (60 fps), full speed
+    a = simulate_steps(90, ms(14), ms(12), 60);
+    std::printf("90 fps, 14 ms logic, 12 ms holds: %.3f steps/s, %.2f flips/s, %.2f in-between per step\n", a.steps_per_s(from),
+                a.flips_per_s(from), 2 * a.drawn_share(from, a.steps.back(), 2));
+    CHECK(a.steps_per_s(from) > 29.9);
+    CHECK_NEAR(2 * a.drawn_share(from, a.steps.back(), 2), 1.0, 0.05);
+    CHECK_NEAR(a.flips_per_s(from), 59.94, 1.5);
+}
+
+// 90 fps on the even schedule (interp.cpp plan_step): 3 frames a step divide a 90 / 180 Hz display's refreshes per
+// step, not a fixed 120 or 144 Hz one's (there output_fps draws 60, and with VRR the count is not held to them);
+// the sticky count keeps 3 frames after a single slow step only after 30 steps that fit
+static void test_steps_90_plan() {
+    CHECK(even_in_between(2, 3) == 2 && even_in_between(2, 6) == 2);   // 90 Hz: 3 refreshes, 180 Hz: 6
+    CHECK(even_in_between(2, 4) == 1 && even_in_between(2, 2) == 1);   // fixed 120 / 60 Hz: 60 fps
+    StickyCount st;
+    CHECK(st.plan(2, 30) == 2);
+    CHECK(st.plan(1, 30) == 1 && st.drops == 1);  // fewer fit: at once
+    for (int i = 0; i < 29; i++) CHECK(st.plan(2, 30) == 1);
+    CHECK(st.plan(2, 30) == 2 && st.rises == 1);  // the 30th step that fits: back to 90
+    CHECK(st.plan(1, 30) == 1);
+    for (int i = 0; i < 10; i++) st.plan(2, 30);
+    CHECK(st.plan(1, 30) == 1 && st.up == 0);     // a slow step starts the count over
+    for (int i = 0; i < 29; i++) CHECK(st.plan(2, 30) == 1);
+    CHECK(st.plan(2, 30) == 2 && st.drops == 2 && st.rises == 2);
+    StickyCount off;
+    CHECK(off.plan(1, 0) == 1 && off.plan(2, 0) == 2 && off.plan(3, 0) == 3);  // steps 0: as planned
+    // flapping load (every other step fits 3): sticky holds 60 instead of flipping 90/60 every step
+    StickyCount flap;
+    int flips = 0, last = 0;
+    for (int i = 0; i < 300; i++) {
+        const int n = flap.plan(i % 2 ? 2 : 1, 30);
+        flips += last && n != last;
+        last = n;
+    }
+    CHECK(flips == 0);
+    std::printf("90 fps plan: even counts on 90/180 Hz, sticky count (30 steps): %d flips under a flapping load\n", flips);
+}
+
 int main() {
     test_fast_forward_resume();
     test_fractions();
@@ -1189,6 +1297,8 @@ int main() {
     test_steps_60_skips();
     test_unpaced_60();
     test_steps_40();
+    test_steps_90();
+    test_steps_90_plan();
     test_even_schedule();
     test_even_in_between();
     if (g_failed) {

@@ -85,9 +85,4 @@ void bind_vertex_shader_regs(ShaderBindRegs& regs, uint32 vs) { bind_vs(regs, vs
 void bind_pixel_shader_regs(uint32* regs, uint32 ps) { bind_ps(regs, ps); }
 void bind_pixel_shader_regs(ShaderBindRegs& regs, uint32 ps) { bind_ps(regs, ps); }
 
-void bind_geometry_shader_regs(uint32* regs, uint32 gs) {
-    (void)regs;
-    (void)gs;  // TODO: geometry shaders
-}
-
 }  // namespace gx2

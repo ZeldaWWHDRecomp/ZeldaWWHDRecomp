@@ -27,13 +27,14 @@ std::atomic<bool> mute{env("WWHD_MOD_FF_MUTE", 1) != 0};
 std::atomic<bool> active{false}, release_required{false};
 std::atomic<uint32_t> held{0};
 std::atomic<bool> hold_request{false};  // fast_forward_hold
+std::atomic<unsigned> skip_rate{0};      // fast_forward_skip
 const uint32_t play = GD(0x1046F0B0);
 bool eligible_as(bool enabled, uint32_t buttons, uint32_t button) {
     const char* stage = reinterpret_cast<const char*>(mem::ptr(play + 0x5134));
     const bool gameplay = *stage && std::strncmp(stage, "sea_T", 8) && std::strncmp(stage, "Name", 8) && std::strncmp(stage, "ENDumi", 8);
     // Same HD event mode as savestate.cpp's kEventRun. Exclude menus and scene transitions.
     return fast_forward_gate(enabled, ld8(play + 0x5292),
-        gameplay && ld32(play + 0x5B34) != 0 && !ld8(play + 0x5140 + 12) && !ld32(GD(0x101F36CC)),
+        gameplay && ld32(play + GI(0x5B34)) != 0 && !ld8(play + 0x5140 + 12) && !ld32(GD(0x101F36CC)),
         ld8(GD(0x101EA069)) != 0, overlay::blocks_input(), buttons, button);
 }
 bool eligible(uint32_t buttons) { return eligible_as(fast_forward(), buttons, fast_forward_button()); }
@@ -51,6 +52,7 @@ bool fast_forward_mute() { return mute.load(); }
 void set_fast_forward_mute(bool on) { mute = on; }
 bool fast_forward_active() { return active.load(); }
 void fast_forward_reset() {
+    skip_rate = 0;
     if (!fast_forward() && !active.load()) return;
     release_required = true;
     held = 0;
@@ -64,13 +66,21 @@ void fast_forward_input(uint32_t& buttons) {
     if (eligible(buttons)) buttons &= ~fast_forward_button();
 }
 void fast_forward_hold(bool on) { hold_request.store(on, std::memory_order_relaxed); }
+void fast_forward_skip(unsigned rate) { skip_rate = rate; }
+bool fast_forward_skip_rate(unsigned rate) {
+    unsigned was = skip_rate.load();
+    while (was && !skip_rate.compare_exchange_weak(was, rate)) {}
+    return was != 0;
+}
+bool fast_forward_skipping() { return skip_rate.load() != 0; }
 void fast_forward_service() {
-    if (!fast_forward() && !active.load() && !hold_request.load()) return;
-    const bool on = (!release_required.load() && eligible(held.load())) || hold_eligible();
+    const unsigned skip = skip_rate.load();
+    if (!fast_forward() && !active.load() && !hold_request.load() && !skip) return;
+    const bool on = skip || (!release_required.load() && eligible(held.load())) || hold_eligible();
     if (active.exchange(on) != on) {
         audio::flush(); // discard queued output at the boundary, never guest audio callbacks
-        trace("fast forward %s (%ux)", on ? "on" : "off", fast_forward_rate());
+        trace("fast forward %s (%ux)", on ? "on" : "off", skip ? skip : fast_forward_rate());
     }
-    timebase::set_clock_rate(on ? fast_forward_rate() : 1);
+    timebase::set_clock_rate(skip ? skip : on ? fast_forward_rate() : 1);
 }
 }

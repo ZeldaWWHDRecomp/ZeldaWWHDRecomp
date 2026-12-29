@@ -1,10 +1,14 @@
 #include "manager.h"
+#include "cutscene_skip_host.h"
 #include "packages.h"
 #include "mods.h"
+#include "camera_mouse.h"
 #include "climb.h"
+#include "mouse_wheel.h"
 #include "game_progress_host.h"
 #include "achievements_host.h"
 #include "../overlay/hostui.h"
+#include <algorithm>
 #include <cstdlib>
 #include <cmath>
 #include <string>
@@ -23,8 +27,11 @@ const Entry catalogue[] = {
      "Lock-on, ongoing first-person aim and other projectile pitch stay native. New item coverage needs gameplay validation.",
      "WWHD_MOD_CAMERA_DIRECTED_ITEMS", camera_directed_items, set_camera_directed_items},
     {"mouse-camera", "Mouse camera", "Camera",
-     "Click the game picture to capture the mouse. Move it to look around on foot or while sailing, or to aim the boat cannon; Esc releases it.",
+     "Click the game picture to capture the mouse. Move it to look around on foot or while sailing, to look and aim in first person "
+     "(R3 look, bow, hookshot, boomerang, grappling hook, telescope, Picto Box) as in a PC shooter, or to aim the boat cannon; "
+     "Esc releases it.",
      "WWHD_MOD_MOUSE_CAMERA", mouse_camera, set_mouse_camera},
+    // the Mouse wheel choice's First person (issue #696, mouse_wheel.h): Controls shows the choice, not this switch
     {"first-person", "First-person shortcut", "Camera",
      "Enter first person with R3 or the mouse wheel.",
      "WWHD_MOD_FIRST_PERSON", first_person_wheel, set_first_person_wheel},
@@ -78,10 +85,13 @@ const Entry catalogue[] = {
     {"fast-forward", "Fast forward cutscenes and dialogue", "Gameplay",
      "Hold the selected button during events to play faster. Choices still wait for input.",
      "WWHD_MOD_FAST_FORWARD", fast_forward, set_fast_forward},
+    {"cutscene-skip", "Skip cutscenes", "Gameplay",
+     "Hold + during a cutscene to skip the rest of it. Questions to you and parts you play stop the skip.",
+     "WWHD_MOD_CUTSCENE_SKIP", cutscene_skip, set_cutscene_skip},
     {"story-system", "Story system", "Story",
      "Letters, quests, the story notebook and mod charts. It comes with the Story Notebook package, which the "
      "mod manager downloads from the mod catalogue and keeps installed while this is on.",
-     "WWHD_STORY_SYSTEM", story_system, set_story_system, true},
+     "WWHD_STORY_SYSTEM", story_system, set_story_system, true, true},  // on by default, as g_story_system starts
     {"game-progress", "Game progress", "Game",
      "How far your save file is: a percent and a checklist of what you have collected and what is still missing, and a "
      "map of where each thing is found. On the item menu's settings page (Game tab); optionally the percent on screen.",
@@ -100,9 +110,24 @@ const Entry catalogue[] = {
     {"no-text-pauses", "No pauses in texts", "Gameplay",
      "Leaves out the short pauses written into some texts, so the rest of the line follows at once.",
      "WWHD_MOD_NO_TEXT_PAUSES", no_text_pauses, set_no_text_pauses},
+    {"fix-game-bugs", "Fix original game bugs", "Game",
+     "Fixes bugs that are in the original game, such as the pause menu losing its selection cursor after a door "
+     "when the map's chart was zoomed in. Off, the game behaves exactly as the original.",
+     "WWHD_MOD_FIX_GAME_BUGS", fix_game_bugs, set_fix_game_bugs, false, true},
+    // shown in Mods > More > Speedrun (overlay/mods_tab.h), not in the built-in list
+    {"classic-wind-waker", "Classic Wind Waker (dive and storage)", "Speedrun",
+     "Brings back the original GameCube Wind Waker behaviour that speedrun tricks use: the dive out of a ledge climb "
+     "and dry storage. HD normally cancels the Wind Waker as soon as Link starts to fall, and puts him back into his "
+     "waiting state when it ends. Takes effect at once.",
+     "WWHD_MOD_CLASSIC_TACT", classic_wind_waker, set_classic_wind_waker},
 };
 std::string key(const Entry& entry) { return std::string("mod.")+entry.id+".enabled"; }
 bool player_preferences() { return !std::getenv("WWHD_NO_HOST_INPUT"); }
+constexpr const char* kMouseWheelKey = "mod.mouse-wheel";  // mouse_wheel::Mode (issue #696)
+void save_mouse_wheel() {
+    if (player_preferences() && !std::getenv("WWHD_MOUSE_WHEEL"))
+        hostui::set(kMouseWheelKey, std::to_string(mouse_wheel_mode()).c_str());
+}
 const NumberOption traversal_catalogue[] = {
     {"mod.ladder-speed.factor", "ladder-speed.factor", "WWHD_MOD_LADDER_FACTOR", ladder_speed_factor, set_ladder_speed_factor},
     {"mod.sidle-speed.factor", "sidle-speed.factor", "WWHD_MOD_SIDLE_FACTOR", sidle_speed_factor, set_sidle_speed_factor},
@@ -143,10 +168,27 @@ void load_saved() {
     if (!player_preferences()) return;
     for (const auto& entry : catalogue) {
         // An explicitly supplied zero also overrides a saved enabled preference.
-        if (std::getenv(entry.startup_env) || (std::string_view(entry.id) == "target-letterbox" && std::getenv("WWHD_TARGET_LETTERBOX_MODE"))) continue;
+        if (std::getenv(entry.startup_env) || (std::string_view(entry.id) == "target-letterbox" && std::getenv("WWHD_TARGET_LETTERBOX_MODE")) ||
+            (std::string_view(entry.id) == "first-person" && std::getenv("WWHD_MOUSE_WHEEL")))
+            continue;
         std::string value;
         if (hostui::get(key(entry).c_str(), value) && (value == "0" || value == "1"))
             if (entry.enabled() != (value == "1")) entry.apply(value == "1");
+    }
+    // Mouse wheel (issue #696): the choice, once saved; before that the old switch above gave First person (on) or
+    // Bindings (off, the default)
+    if (!std::getenv("WWHD_MOUSE_WHEEL") && !std::getenv("WWHD_MOD_FIRST_PERSON")) {
+        std::string v;
+        if (hostui::get(kMouseWheelKey, v) && v.size() == 1 && v[0] >= '0' && v[0] < '0' + mouse_wheel::kModeCount)
+            set_mouse_wheel_mode(v[0] - '0');
+    }
+    // Test aid for the settings round trip (a run that saves player preferences): WWHD_TEST_BUILTIN_SET=<id>=<0|1>
+    // switches one built-in mod as its switch in the Settings window does, saved for the next start.
+    if (const char* t = std::getenv("WWHD_TEST_BUILTIN_SET")) {
+        const std::string_view v = t;
+        const size_t eq = v.rfind('=');
+        if (eq != std::string_view::npos && (v.substr(eq + 1) == "0" || v.substr(eq + 1) == "1"))
+            set_enabled(v.substr(0, eq), v.substr(eq + 1) == "1");
     }
     auto number = [](const char* key, const char* env, float lo, float hi, void (*apply)(float)) {
         if (std::getenv(env)) return;
@@ -253,7 +295,10 @@ void load_saved() {
         auto value = std::strtoul(button.c_str(), &end, 10);
         if (end != button.c_str() && *end == '\0' && value <= UINT32_MAX) set_move_speed_button(uint32_t(value));
     }
-    number("mod.mouse-camera.sensitivity", "WWHD_MOD_MOUSE_SENS", .08f, .3f, set_mouse_sensitivity);
+    number("mod.mouse-camera.sensitivity", "WWHD_MOD_MOUSE_SENS", camera_mouse::kSensitivityMin, camera_mouse::kSensitivityMax,
+           set_mouse_sensitivity);
+    number("mod.mouse-camera.first-person", "WWHD_MOD_MOUSE_FP", camera_mouse::kFirstPersonMin, camera_mouse::kFirstPersonMax,
+           set_mouse_first_person_scale);
     auto flag = [](const char* key, const char* env, void (*apply)(bool)) {
         std::string v;
         if (!std::getenv(env) && hostui::get(key, v) && (v == "0" || v == "1")) apply(v == "1");
@@ -282,6 +327,18 @@ bool set_enabled(std::string_view id, bool on) {
     if (entry->enabled() != on) entry->apply(on);
     if (player_preferences()) hostui::set(key(*entry).c_str(), on ? "1" : "0");
     packages::remember_builtin(std::string(id), on);
+    if (id == "first-person") save_mouse_wheel();  // the choice follows the switch
+    return true;
+}
+bool set_mouse_wheel(int mode) {
+    mode = std::clamp(mode, 0, mouse_wheel::kModeCount - 1);
+    const bool fp = mode == mouse_wheel::kFirstPerson;
+    std::string error;
+    if (first_person_wheel() != fp && !packages::builtin_change_allowed("first-person", fp, error)) return false;
+    set_mouse_wheel_mode(mode);
+    if (player_preferences()) hostui::set("mod.first-person.enabled", fp ? "1" : "0");
+    packages::remember_builtin("first-person", fp);
+    save_mouse_wheel();
     return true;
 }
 void disable_all() {

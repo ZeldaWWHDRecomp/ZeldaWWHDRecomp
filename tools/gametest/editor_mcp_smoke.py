@@ -8,7 +8,7 @@ command line. Standard library only.
 
     WWHD_TEST_EDITOR_MCP_TOKEN=... python3 tools/gametest/editor_mcp_smoke.py --port 47615 --out runs/mcp
 
-Steps: initialize, tools/list (every expected tool), wait until Link is in the world and the editor view
+Steps: initialize, tools/list (every expected tool), read_state at once (the game may still be starting), wait until Link is in the world and the editor view
 is up, warp (to the open mod's first placed actor), add_actor at Link, move it, set its dialogue,
 screenshot (saved as OUT/screenshot-tv.png), read_state, check_package, remove_actor without
 "confirm" (must be refused, the actor stays) and command_log (the calls are marked MCP).
@@ -114,6 +114,11 @@ def main():
     missing = [t for t in EXPECTED_TOOLS if t not in names]
     step("tools/list", not missing, "%d tools%s" % (len(names), ", missing " + ", ".join(missing) if missing else ""))
 
+    # asked at once, possibly while the game is still starting: it must answer (it waits for the game's memory), not
+    # crash the game (the boot crash of read_state before the game image was loaded)
+    ok, early = c.command("read_state")
+    step("read_state during boot", ok, early if not ok else "answered")
+
     # Link in the world, the editor view up, nothing running
     state = None
     while time.time() < deadline:
@@ -137,12 +142,15 @@ def main():
         ok, r = c.command("warp", params)
         step("warp", ok, "%s -> %s" % (target["id"], r))
         arrived = None
+        # the stage as the game names it: a mod stage's location gives the package's stage id ("stage:<mod>/<id>"),
+        # read_state the game's own name of it ("Z..."); the warp's answer says which ("to": {"stage"})
+        expected = (r.get("to", {}) if ok and isinstance(r, dict) else {}).get("stage") or target["stage"]
         t_end = time.time() + 180
         time.sleep(5)
         while time.time() < t_end:
             ok, s = c.command("read_state")
             link = s.get("link", {}) if ok else {}
-            if ok and link.get("valid") and link.get("stage") == target["stage"] and not s.get("busy") and s.get("fly", {}).get("on"):
+            if ok and link.get("valid") and link.get("stage") == expected and not s.get("busy") and s.get("fly", {}).get("on"):
                 arrived = link
                 break
             time.sleep(3)

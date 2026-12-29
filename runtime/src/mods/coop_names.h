@@ -8,6 +8,8 @@
 #pragma once
 #include <cstdint>
 
+#include "guest_addr.h"  // GI / GD: the members and globals other builds of the game moved
+
 namespace mods::coop::names {
 
 // The current stage's name as a clean 8-byte code: the name, then zeros. The game keeps it in a char[8] it fills with
@@ -33,16 +35,14 @@ constexpr uint32_t kNextStage = kPlay + 0x3EA0;           // play.mNextStage (dS
 constexpr uint32_t kNextStageEnabled = kNextStage + 0xC;  // dStage_nextStage_c::enabled (after the start stage, 0xC)
 constexpr uint32_t kEvtCtrl = kPlay + 0x3F30;             // play.mEvtCtrl (PLAY_EVTCTRL)
 constexpr uint32_t kEvtManager = kPlay + 0x4024;          // play.mEvtManager (PLAY_EVTMANAGER)
-constexpr uint32_t kParticle = kPlay + 0x4810;            // play.mParticle (PLAY_PARTICLE)
-constexpr uint32_t kPlayerInfo = kPlay + 0x488C;          // play.mPlayerInfo[0].mpPlayer (PLAY_PLAYER)
-constexpr uint32_t kLink = kPlay + 0x4894;                // play.mpPlayerPtr[0] (PLAY_PLAYERPTR)
-constexpr uint32_t kShip = kPlay + 0x4894 + 8;            // play.mpPlayerPtr[2] (dComIfGp_getShipActor)
-constexpr uint32_t kItemRupeeCount = kPlay + 0x48A8;      // play.mItemRupeeCount
-constexpr uint32_t kMesgStatus = kPlay + 0x4912;          // play.mMesgStatus
-constexpr uint32_t kDrawlist = 0x5D30;                    // drawlist (dDlst_list_c, PLAY_DLST)
-static_assert(kCcS == 0x26A4 && kCurStage == 0x5134 && kNextStage == 0x5140 && kEvtCtrl == 0x51D0 && kEvtManager == 0x52C4 &&
-              kParticle == 0x5AB0 && kPlayerInfo == 0x5B2C && kLink == 0x5B34 && kShip == 0x5B3C && kMesgStatus == 0x5BB2 &&
-              kItemRupeeCount == 0x5B48);
+const uint32_t kParticle = GI(0x5AB0);                    // play.mParticle (PLAY_PARTICLE)
+const uint32_t kPlayerInfo = GI(0x5B2C);                  // play.mPlayerInfo[0].mpPlayer (PLAY_PLAYER)
+const uint32_t kLink = GI(0x5B34);                        // play.mpPlayerPtr[0] (PLAY_PLAYERPTR)
+const uint32_t kShip = GI(0x5B3C);                        // play.mpPlayerPtr[2] (dComIfGp_getShipActor)
+const uint32_t kItemRupeeCount = GI(0x5B48);              // play.mItemRupeeCount
+const uint32_t kMesgStatus = GI(0x5BB2);                  // play.mMesgStatus
+const uint32_t kDrawlist = GI(0x5D30);                    // drawlist (dDlst_list_c, PLAY_DLST)
+static_assert(kCcS == 0x26A4 && kCurStage == 0x5134 && kNextStage == 0x5140 && kEvtCtrl == 0x51D0 && kEvtManager == 0x52C4);
 }  // namespace inf
 
 // dEvt_control_c (wwhd_src include/d/d_event.h); dEvDtEvent_c (d_event_data.h: its name first, field_0x24 its kind)
@@ -54,8 +54,8 @@ constexpr uint32_t ev_field_0x24 = 0x24;
 // dStage_roomControlData (wwhd_src include/d/d_stage.h: mStayNo at GD 0x1047E6C8, mStatus at +0x14) and
 // dStage_roomStatus_c (0x22C each, mFlags +0x21C)
 namespace rmc {
-constexpr uint32_t kData = 0x1047E6B8, kStatus = kData + 0x14, kStatusSize = 0x22C, mFlags = 0x21C;
-static_assert(kStatus + mFlags == 0x1047E8E8);
+const uint32_t kData = GD(0x1047E6B8), kStatus = kData + 0x14;
+constexpr uint32_t kStatusSize = 0x22C, mFlags = 0x21C;
 }
 
 // dDlst_list_c (wwhd_src include/d/d_drawlist.h, every member held by WWHD_OFFSET)

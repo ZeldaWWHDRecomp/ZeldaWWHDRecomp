@@ -40,6 +40,10 @@ struct AllocRec { uint32_t addr, size; uint64_t tag; };
 std::vector<AllocRec> runtime_alloc_log();  // sorted by address
 inline uint8_t* ptr(uint32_t ea) { return PPC_MEM_BASE + ea; }
 inline uint32_t guest(const void* p) { return (uint32_t)((const uint8_t*)p - PPC_MEM_BASE); }
+// the game's image (cking.rpx) is in guest memory: before that, threads other than the game's (the world editor's
+// command thread, its MCP requests) must not read game addresses (main.cpp sets it right after loading it)
+bool game_loaded();
+void set_game_loaded();
 std::string read_cstr(uint32_t ea);
 void write_cstr(uint32_t ea, const std::string& s, uint32_t max);
 }  // namespace mem
@@ -51,6 +55,7 @@ struct LoadedModule {
     uint32_t sda2_base;  // r2
     uint32_t stack_size;
     uint32_t data_end;   // end of .bss: first free MEM2 address
+    uint32_t relocated;  // places the module's relocations changed (0 for the retail game; rpx_relocs.h)
 };
 bool load_rpx(const std::string& path, LoadedModule& out);
 
@@ -118,6 +123,14 @@ void park_sleep_until(std::chrono::steady_clock::time_point t,
 // (1: any such thread, 2: only at the place a loaded snapshot has them)
 bool quiesce(int timeout_ms, std::string& busy, int entry_mode = 0, int entry_after_ms = 0);
 void thaw();
+// test aid WWHD_TEST_SYNC_LOADS (threads.cpp): the main thread, before each full logic step, waits until the game's
+// loader threads are idle (requests of one frame complete before the next); nothing without the switch
+void sync_loads_wait(uint64_t step);
+// a cutscene skip: the same wait before each of its steps (at most max_ms), so the steps never outrun the loading
+void loads_wait(int max_ms);
+// the step clock's AX frames (hle/ax.cpp): wait (at most max_us) until the game's audio threads (JASThread, nw::snd's
+// sound and task threads, the DVD thread) have nothing left to do, as between two AX frames 3 ms apart; false on timeout
+bool audio_idle_wait(int max_us);
 }  // namespace threads
 
 // ---- time ----
@@ -142,7 +155,6 @@ struct HleReg {
     HleReg(const char* l, const char* n, PpcFunc f);
 };
 PpcFunc hle_find(const char* lib, const char* name);  // null if not implemented
-PpcFunc hle_find_any(const char* name);
 
 struct GuestExit { uint32_t value; };
 #ifdef WWHD_WRITE_WATCH  // diagnostic build: a raw write made by an import is named by that import (guest_write_watch.cpp)
@@ -177,6 +189,12 @@ void log_msg(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 #define LOG(...) log_msg(__VA_ARGS__)
 // every later log line also goes to `sink` (one line without '\n'); nullptr stops (main.cpp: log file)
 void log_set_sink(void (*sink)(const char*, size_t));
+// log_msg queues the line (crash ring at once); a writer thread writes the file sink and stderr (log_queue.h).
+// WWHD_LOG_SYNC=1: written on the calling thread, as before. log_flush(): waits (up to 3 s) until every line logged
+// before is written (before _exit / _Exit; exit() runs it through atexit). log_crash_flush(): crash handlers, the
+// lines still queued, written without waiting on a lock (skipped when the queue or the sink is busy).
+bool log_flush();
+void log_crash_flush();
 void log_ring_write(int fd, void (*out)(int, const char*, size_t));  // the recent lines, oldest first
 // writes the last ~200 log lines through out(fd, text, len) (used by crash logs; no locking)
 void log_ring_write(int fd, void (*out)(int, const char*, size_t));

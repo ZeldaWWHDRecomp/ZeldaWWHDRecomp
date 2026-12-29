@@ -90,7 +90,9 @@ std::vector<size_t> default_path(const Value& scene) {
             const int d = s.get("default").type == Value::Number ? int(s.get("default").number) : 0;
             const auto& options = s.get("options").array;
             if (d >= 0 && size_t(d) < options.size()) next = index_of_id(scene, options[size_t(d)].get("next").string(), i);
-        } else if (s.get("next").type == Value::String)
+        } else if (type_of(s) == "branch")
+            next = index_of_id(scene, s.get("on").string(), i);  // the timeline shows the "on" way
+        else if (s.get("next").type == Value::String)
             next = index_of_id(scene, s.get("next").text, i);
         else
             next = long(i + 1);
@@ -100,6 +102,12 @@ std::vector<size_t> default_path(const Value& scene) {
     return out;
 }
 // the first actor of the manifest that fits a step
+// a placed villager's own walking pace (units a second; 0: it has no walk of its own, story_resident_types.h)
+double own_walk_pace(const Value& actor) {
+    const auto* type = story_resident_types::find(actor.get("parameters").get("resident").string());
+    const auto* w = type ? story_resident_types::walker(type->subtype) : nullptr;
+    return w && w->borrowed < 0 ? w->pace : 0;
+}
 std::string first_actor(const Value& m, const char* what) {
     for (const auto& a : m.get("actors").array) {
         const std::string id = a.get("id").string(), actor = a.get("actor").string(), kind = a.get("kind").string();
@@ -109,7 +117,8 @@ std::string first_actor(const Value& m, const char* what) {
             for (const auto& md : m.get("models").array)
                 if (md.get("id").string() == a.get("model").string()) skinned = md.get("kind").string() == "skinned";
         const std::string w = what;
-        if (w == "any" || (w == "mover" && (resident || kind == "mod")) || (w == "skinned" && skinned) || (w == "uo2" && resident && a.get("parameters").get("resident").string() == "uo2"))
+        if (w == "any" || (w == "mover" && (resident || kind == "mod")) || (w == "skinned" && skinned) || (w == "uo2" && resident && a.get("parameters").get("resident").string() == "uo2") ||
+            (w == "walker" && (skinned || (resident && own_walk_pace(a) > 0))))
             return id;
     }
     return {};
@@ -139,6 +148,15 @@ unsigned scene_step_frames(const Value& step) {
     if (!scene_step_timed(t)) return 0;
     if (step.get("seconds").type == Value::Number && step.get("seconds").number > 0) return unsigned(std::ceil(step.get("seconds").number * 60));
     if (step.get("frames").type == Value::Number && step.get("frames").number > 0) return unsigned(step.get("frames").number);
+    // a villager's walk (no frames): as long as its points take at its speed
+    if (t == "walk" && step.get("speed").type == Value::Number && step.get("speed").number > 0 && step.get("points").type == Value::Array) {
+        double d = 0;
+        WorldPoint a{}, b{};
+        for (size_t i = 1; i < step.get("points").array.size(); i++)
+            if (pos(step.get("points").array[i - 1], a) && pos(step.get("points").array[i], b))
+                d += std::sqrt(double(b.x - a.x) * (b.x - a.x) + double(b.y - a.y) * (b.y - a.y) + double(b.z - a.z) * (b.z - a.z));
+        return clampf(d / step.get("speed").number * 60);
+    }
     return 0;
 }
 
@@ -166,6 +184,11 @@ std::vector<long> scene_successors(const Value& scene, size_t i) {
     if (type_of(s) == "end") return out;
     if (type_of(s) == "choice") {
         for (const auto& o : s.get("options").array) out.push_back(index_of_id(scene, o.get("next").string(), i));
+        return out;
+    }
+    if (type_of(s) == "branch") {  // on, then off (a switch or a flag decides when it plays)
+        out.push_back(index_of_id(scene, s.get("on").string(), i));
+        out.push_back(index_of_id(scene, s.get("off").string(), i));
         return out;
     }
     if (s.get("next").type == Value::String) out.push_back(index_of_id(scene, s.get("next").text, i));
@@ -379,7 +402,11 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
         s["actor"] = who;
         s["clip"] = "idle";
     } else if (type == "walk") {
-        const std::string who = mover("skinned", "actor with a skinned model");
+        // an actor with a skinned model, or a villager with a walk of its own (uo1-uo3, um1-um2: played as a demo of
+        // it, at its own pace, as long as its points take)
+        // (a skinned actor first: the walk of an actor of the mod's own)
+        const std::string who = first_actor(m, "skinned").empty() ? mover("walker", "actor with a skinned model or villager that walks (uo1-uo3, um1-um2)")
+                                                                     : first_actor(m, "skinned");
         if (who.empty()) return false;
         WorldPoint a = ahead;
         actor_position(m, who, a);
@@ -387,8 +414,28 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
         s["points"] = arr();
         s["points"].array.push_back(pt(a));
         s["points"].array.push_back(pt({a.x + 200, a.y, a.z}));
-        s["speed"] = 60;
-        s["frames"] = 300;
+        double pace = 0;
+        for (const auto& x : m.get("actors").array)
+            if (x.get("id").string() == who && x.get("kind").string() != "mod") pace = own_walk_pace(x);
+        if (pace > 0) {
+            s["speed"] = pace;
+        } else {
+            s["speed"] = 60;
+            s["frames"] = 300;
+        }
+    } else if (type == "switch") {
+        // a switch of the mod's stages (the first named one; Link must be in that stage when it plays): the game's actors
+        // watching it react as in play
+        std::string name;
+        for (const auto& st : m.get("stages").array) {
+            for (const auto& room : st.get("rooms").array)
+                for (const auto& a : room.get("actors").array)
+                    for (const char* k : {"switch", "sets"})
+                        if (name.empty() && a.get(k).type == Value::String) name = a.get(k).text;
+        }
+        if (name.empty()) s["switch"] = 0;
+        else s["switch"] = name;
+        s["on"] = true;
     } else if (type == "music") {
         s["cue"] = "theme";
         s["action"] = "start";
@@ -398,6 +445,29 @@ bool new_scene_steps(const std::string& type, const Value& m, const Value& scene
     } else if (type == "particle") {
         s["effect"] = "auction-sparkle";
         s["position"] = pt(ahead);
+    } else if (type == "branch") {
+        // two ways on without a box, by a stage switch (the first the mod's stages name) or a flag: "on" and "off" steps
+        const std::string id = free_step_id(scene, "branch");
+        std::string name;
+        for (const auto& st : m.get("stages").array)
+            for (const auto& room : st.get("rooms").array)
+                for (const auto& a : room.get("actors").array)
+                    for (const char* k : {"switch", "sets"})
+                        if (name.empty() && a.get(k).type == Value::String) name = a.get(k).text;
+        Value a, b;
+        a["id"] = id + "-on";
+        a["type"] = "wait";
+        a["frames"] = 30;
+        b["id"] = id + "-off";
+        b["type"] = "wait";
+        b["frames"] = 30;
+        s["id"] = id;
+        if (name.empty()) s["switch"] = 0;
+        else s["switch"] = name;
+        s["on"] = id + "-on";
+        s["off"] = id + "-off";
+        out = {s, a, b};
+        return true;
     } else if (type == "choice") {
         const std::string id = free_step_id(scene, "choice");
         Value a, b;
@@ -793,6 +863,8 @@ bool scene_trigger(const std::string& type, const Value& p, const Place& place, 
         if (p.get("quest").type != Value::String || p.get("step").type != Value::Number) return why = "a quest_step trigger names a \"quest\" and its \"step\"", false;
         trigger["quest"] = p.get("quest");
         trigger["step"] = p.get("step");
+    } else if (type == "code") {
+        // played by the mod's code (wwhd_scene_play): no place, actor or quest starts it
     } else if (type == "salvage") {
         if (p.get("chart").type != Value::String) return why = "a salvage trigger names a \"chart\"", false;
         trigger["chart"] = p.get("chart");

@@ -6,7 +6,7 @@ Save states come in two kinds that share the five slots:
 |---|---|---|
 | File | `slotN.wwstate` | `slotN.bin` |
 | Size | a few KB (refused above 64 KB) | about 270–300 MB |
-| Holds | the save data of the current Quest Log, Link's place, a header | all guest memory (game code, decompressed assets), threads, HLE state |
+| Holds | the save data of the current Quest Log, Link's place, a header; beside it the mod progress (`slotN.wwstate.records`) | all guest memory (game code, decompressed assets), threads, HLE state |
 | Shareable | yes, attach it to bug reports | **never**: it contains game code and data |
 | Loads into | any session of the same game, any build | only the same build, exactly where it was saved |
 | Exact | no (see below) | yes |
@@ -14,6 +14,53 @@ Save states come in two kinds that share the five slots:
 Both live in the states folder (its path is shown in the Saves tab; releases keep it in `data/user`, builds from source
 use `~/Library/Application Support/wwhd/states/` on macOS and the configuration folder elsewhere; `WWHD_STATE_DIR` overrides it). Loading a slot loads whichever kind it holds (the newer file if it
 holds both). Crash Recovery's automatic states are always full states.
+
+Full states also record which kind of build made them: the normal game, the decomp version's plain build or its fast
+mode ([decomp-build.md](decomp-build.md)). Each loads only full states of its own kind and says so for the others
+("full state of the normal game; it loads only there (use a portable state)"); portable states load in all of them.
+Scripted comparisons that load one full state into builds of different kinds (`WWHD_STATE_LOAD_AT`, `WWHD_TEST_LOAD`,
+or `WWHD_STATE_ANY_BUILD=1`) are allowed to.
+
+## Cloud sync (chosen save folder)
+
+With a save folder chosen in **Settings → Saves → Save folder**, **Save states sync** can keep portable
+states in `<save folder>/states/` too. The choice is per install and applies at the next start:
+
+- **No sync** (default): states stay in the local states folder.
+- **Manual save slots only**: slots 1-5 (`slotN.wwstate` and its `slotN.wwstate.records`).
+- **Manual and autosaved states**: also Last session (`last_session.wwstate`) and Auto save 1-3
+  (`autosave/autosaveN.wwstate`), with their `.records`.
+
+Only the portable kinds above move to the chosen folder. Full states (`slotN.bin`), Crash Recovery,
+screenshots (`slotN.png`), slot names (`slot_names.cfg`) and settings (`save_options.cfg`,
+`full_save_states.cfg`, `full_save_path.cfg`) stay in the local states folder; with **Manual save slots only**, Last session
+and Auto saves stay local as well. A chosen save folder's sync uses the same `wwhd-playing.lock` as
+the save files.
+
+At the next start, cloud-app copies of a synced state (`slot1-PC.wwstate`,
+`slot1 (conflicted copy ...).wwstate`, `slot1 2.wwstate`; likewise under `autosave/` and for
+`last_session`) are resolved per slot, with the same choice as `cking*.sav`: the state folder is
+backed up to the local `state-backups` folder first, the chosen state and its matching `.records`
+become the slot, and the other offered copies are removed (still in `state-backups`). Without an
+answer nothing is removed; the only copy of a slot without a canonical file becomes the slot without
+a question. Writes go to a temporary file and are renamed into place. A mod's own save profile
+(`save_profile`) follows its isolated cloud save folder and its own `state-backups-<namespace>`
+folder.
+
+When sync is turned on for a chosen folder that has no save states yet, the first start copies the
+local synced portable states (and their `.records`, for the selected mode) into `<chosen>/states`.
+This is a copy, never a move: the local files stay in the local states folder. If the chosen folder
+already contains any state files, nothing is copied, so two computers' states are not mixed. A
+partially failed copy keeps retrying missing files at the next start. Changing to another chosen
+folder while sync is on copies the states from the previous chosen folder's `states/`, not the older
+local ones.
+
+Changing from **Manual save slots only** to **Manual and autosaved states** copies the newly synced
+kinds (Last session and Auto save 1-3) from the local states folder into `<chosen>/states` when
+missing there. Turning sync off, going back to **No sync**, or narrowing the mode copies the synced
+slots that are no longer synced back into the local states folder when the synced copy is newer or
+the local one is missing; the local state files replaced are backed up into `state-backups` first.
+Conflicting cloud copies are resolved before that copy-back, so the newer copy is the one kept.
 
 ## Choosing the kind
 
@@ -31,6 +78,18 @@ newer one; when a portable state is the newer one and an older full state (`slot
 there, the Saves tab says so under the slot ("also holds an older full state (slotN.bin, 273 MB)")
 and the log notes it when saving, so the large file is not forgotten (delete it in the states
 folder if you no longer need it).
+
+## Slot names
+
+**Rename**, left of **Save** in the Saves tab, gives slot 1-5 a name of up to 32 characters (emoji count as
+two; an empty name removes it). An empty slot can't be renamed; Last session, auto saves and Crash Recovery have no names.
+
+A name belongs to the slot, not to the state in it: saving over the slot keeps the name, and it shows for
+whichever kind the slot holds. The names are in one text file, `slot_names.cfg` (`slot1=Before the fight`), in the
+local states folder. The state files are unchanged, so older versions load them as before, and a
+missing or damaged names file only means no names. The names stay on this computer: **Save states sync**
+does not copy them, and a state shared for a bug report does not carry its slot's name
+(`runtime/src/state_names.h`, tested by `runtime/tools/state_names_test.cpp`).
 
 ## When a portable state can be saved
 
@@ -65,17 +124,23 @@ slots 1–5 and Crash Recovery's automatic states are not touched.
 - **Auto save every** Off (default), 2, 5 or 10 minutes writes Auto save 1 to 3 in turn
   (`autosave/autosave1.wwstate` ...), the oldest first. During a cutscene or dialogue it tries
   again a few seconds later. Auto saves are quiet: no message on screen.
-- **At start**: *Intro as usual* (default), *Continue last session* or a slot. The state is loaded
-  as soon as you continue a Quest Log on the title screen, like any portable state. An empty slot
-  starts the game as usual.
+- **At start**: *Intro as usual* (default), *Continue last session* or a slot. A portable state is
+  loaded on the title screen itself: once the title has faded in, the game goes straight into the
+  saved place, in the Quest Log the state was made in (saving in game writes to that log), with no
+  file select or intro. A full state (`slotN.bin`) still waits until you continue a Quest Log. An
+  empty slot starts the game as usual. A portable state loaded on the title screen by its hotkey or
+  the menu goes straight in the same way. While a Quest Log is being played, a state always goes into
+  that Quest Log (with a notice when it was made in another one).
 
 Test switches: `WWHD_LAST_SESSION=0|1` (scripted runs with `WWHD_NO_HOST_INPUT` take no last
-session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start.
+session unless it is 1), `WWHD_AT_START=intro|last|slotN` for one start, `WWHD_DIRECT_START=0`
+to load a portable state asked for on the title screen the old way (once a Quest Log is being played).
 
 ## Bug reports
 
-The Saves tab's **Copy save for bug report** copies the paths of the newest portable state and of
-`cking.sav`. The issue template asks for both. A developer loads a received state by copying it
+The Saves tab's **Copy save for bug report** copies the paths of the newest portable state, of its
+mod progress file when there is one (see [Mod progress](#mod-progress)) and of `cking.sav`. The issue
+template asks for the state and the save file. A developer loads a received state by copying it
 into the states folder as `slotN.wwstate` and loading slot N, or with
 `WWHD_PORTABLE_LOAD=<file>` (applied as soon as a Quest Log is being played). `tools/savegame/wwstate.py info <file>`
 shows what a state holds (place, hearts, items, songs, ...) and `wwstate.py to-sav <file> -o <dir>`
@@ -103,6 +168,49 @@ A UTF-8 text file of `key = value` lines (`runtime/src/portable_state.h`):
 
 Weather is not recorded: it follows from the progress, the place and the time of day.
 
+## Mod progress
+
+Story mods keep their progress per Quest Log in the story block of `cking.sav`
+([mod-sdk-v2.md](mod-sdk-v2.md#where-story-progress-is-saved)): mod items (how many, their place in the
+Delivery Bag, their buttons), quests, letters, charts, actor flags, a mod stage's save group record
+(opened chests, doors, switches, small keys, map, compass and big key) and where the Quest Log continues
+in a mod stage. A portable state keeps all of it as it is at that moment, saved or not, in a second file
+beside the state: `slotN.wwstate.records` (also `last_session.wwstate.records`,
+`autosave/autosaveN.wwstate.records`). The state file itself keeps its format, so older builds still load
+it (without the mod progress).
+
+- **Writing** (`runtime/src/portable_mod_progress.h`): the state is made after the game's `putSave` of
+  the current stage, so in a mod stage its live working record (`dSv_info_c` +0x778: what Link opened in
+  the room he is in) is already in the loaded Quest Log's story area. Every record of that area goes into
+  the file except the save file's own (its long name, Link's look). Records keep their keys (16-bit hashes
+  of the package id and the item, stage or save group id; versions are not part of them) and are listed
+  under the installed package that owns them (from its manifest: `runtime/src/mods/story_record_keys.h`);
+  records of no installed package go under `other`. The file names the CRC-32 of the state's text, so a
+  file left beside another state is not used. Both files are written to temporary files first: if either
+  fails, the slot keeps its previous pair. In a session without story mods no file is written (an old one
+  beside the slot is removed).
+- **Loading**: after the state's `card_to_memory` and before `getSave` of the current stage, the loaded
+  Quest Log's story area becomes the file's records (the save file's own records stay). A mod stage's
+  working record, the mod items and quests are then those of the moment of the save; the log says
+  `[savestate] portable load: mod progress loaded (<mod> <version>: N records, ...)` and, entering the
+  stage, `[mod-stages] <stage>: record of save group <group> loaded (chests ..., keys ..., dungeon items ...)`.
+- **The Quest Log on the card** is not written: the story areas the game saves (`memory_to_card`) only
+  take the progress with the next in-game save, exactly as the game's own progress from a portable state.
+  Quitting without saving leaves `cking.sav` as it was.
+- **A mod that isn't installed**: its records are kept in the Quest Log's area (as a Quest Log keeps them
+  for a removed mod) and the notice says "Mod progress of <mod> is kept aside: that mod isn't installed".
+  Saving in game keeps them in the Quest Log; they work again once the mod is installed.
+- **No file** (a state made before this, or in a session without story mods): the state still loads,
+  and the mod progress is the Quest Log's as last saved (also when the state is loaded on the title
+  screen). Once per session the notice says "This state has no mod progress (made by an older version):
+  mod progress is as last saved in Quest Log N". A file of another state, or one that can't be read, is
+  not used either, with its own notice.
+
+`runtime/tools/portable_mod_progress_test.cpp` tests the file (owners, round trip, the guard, the area a
+state makes); `runtime/tools/story_mail_test.cpp` makes the round trip with the story areas (a save group
+record and a mod item set, written, cleared, loaded, compared; the saved copy untouched; a state without
+the file).
+
 **Guard**: the writer and the reader accept only these fields, the binary ones at exactly these
 sizes, text values up to 128 characters and files up to 64 KB; a file that breaks any of this is
 not written, and not read. A state can therefore never carry a memory dump.
@@ -112,9 +220,13 @@ checksums, the size guard, unknown or repeated fields).
 ## Loading
 
 At the frame boundary on the game's main thread, once a Quest Log is being played (the title
-screen and file select wait):
+screen and file select wait; a portable load asked for on the title screen is the exception: it is
+applied there, in the state's own Quest Log, the title's static sound waves are loaded
+(`JAIZelBasic::loadStaticWaves`, which the title's create phase normally does) and the title then
+changes to the play scene with `fopScnM_ChangeReq` as the file select does):
 
-1. `dSv_info_c::card_to_memory` (025BA7B0) puts the save data into the game;
+1. `dSv_info_c::card_to_memory` (025BA7B0) puts the save data into the game, then the mod progress
+   beside the state goes into the loaded Quest Log's story area ([Mod progress](#mod-progress));
    `dSv_info_c::getSave` of the current stage makes the stage memory the loaded one (the stage
    change puts it back), the dungeon bits (`dSv_danBit_c::init(-1)`) and temporary flags start
    fresh, the HD sections are copied in, and the SaveMgr's refresh (02721880) sets the item buttons
@@ -158,6 +270,12 @@ has the boat (gametest `ghost`): swim to the boat, climb aboard, set sail, save 
 load, Link is on the boat and the boat at its place and heading; with gametest `helm`: a portable
 save while the King of Red Lions talks is refused and writes nothing, a full save at the same
 moment works, a portable save after the dialogue works. Last, full save states still save and load.
+
+`tools/gametest/state_load_music.sh <wwhd> <game> <state.wwstate> <out>` checks the music after a load from the title screen:
+the state is loaded there and once more from the running game, and both times the place's own music must run. The title is no
+play scene, so the loader starts the play scene itself and has to tell the sound the next stage, as the file select does
+(`mDoAud_setSceneName`); a load from the running game gets that from the play scene. Without it many places, for example Dragon
+Roost and Windfall, stayed without music; a state at sea had its music all the same.
 
 ## Repeatable comparison runs
 

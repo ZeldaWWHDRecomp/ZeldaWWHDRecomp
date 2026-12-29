@@ -14,7 +14,12 @@
 #include <map>
 #include <set>
 namespace static_models {
-inline constexpr size_t kMaxSourceBytes=8*1024*1024;
+// A model's GLB file: big enough for a detailed model's pictures as PNG (eight 2048 x 2048 photographs take about 50 MiB); only
+// the host reads it, the game gets the converted archive.
+inline constexpr size_t kMaxSourceBytes=64*1024*1024;
+// The converted archive (tools/story_mods/actor_model.py, skinned_actor_model.py: stored, not packed): a detailed model's
+// 23 MiB of pictures, its vertices and the template's shaders
+inline constexpr size_t kMaxArchiveBytes=32*1024*1024;
 inline constexpr unsigned kMaxVertices=4096,kMaxTriangles=8192,kMaxTextureDimension=512;
 // a collision mesh (story_world_collision_mesh.h MaxVertices/MaxTriangles)
 inline constexpr unsigned kMaxCollisionVertices=8192,kMaxCollisionTriangles=8192;
@@ -25,10 +30,20 @@ inline constexpr double kMaxCollisionExtent=100000;
 // take at most 1 MiB decoded (one 512 x 512 RGBA8 texture, the single-material maximum).
 inline constexpr unsigned kMaxMaterials=16,kMaxPrimitives=32;
 inline constexpr size_t kMaxTextureBytes=1024*1024;
-struct Image {size_t offset=0,size=0;unsigned width=0,height=0;};
+// What a model may have. A model with "detail": "high" (static or skinned, docs/mod-sdk-v3.md "Detailed models") has its
+// pictures compressed with smaller copies on the player's machine (actor_textures_bc.h), so they are counted as they are
+// stored: half a byte a texel for an opaque one, one byte for one a cut-out uses, and a third more for the smaller copies.
+// The high limits are Nintendo's own largest (measured in the game's 242 object archives): 23,662 vertices (Forest Haven's
+// room), 11,856 triangles (a figurine), 2,048 pixels a side and 23 MB of textures in one archive (the figurine archives;
+// bosses take 6.8 to 8.8 MB). A graphics chip without the format (many phones) unpacks them to four to eight times as much.
+struct Limits {unsigned vertices=kMaxVertices,triangles=kMaxTriangles,texture_side=kMaxTextureDimension;size_t stored_textures=0;};
+inline constexpr Limits kStandard{};
+inline constexpr Limits kHigh{24576,16384,2048,23*1024*1024};
+inline constexpr const Limits& limits(bool high){return high?kHigh:kStandard;}
+struct Image {size_t offset=0,size=0;unsigned width=0,height=0;bool cutout=false;};
 // texture_width/height and image_offset/size describe the first image; images lists them all.
 struct ModelInfo {unsigned vertex_count=0,triangle_count=0,texture_width=0,texture_height=0;size_t image_offset=0,image_size=0;std::array<float,3> minimum{},maximum{};
-    unsigned material_count=0,cutout_count=0,double_sided_count=0;size_t texture_bytes=0;std::vector<Image> images;};
+    unsigned material_count=0,cutout_count=0,double_sided_count=0;size_t texture_bytes=0;std::vector<Image> images;std::vector<std::string> material_names;std::vector<unsigned> primitive_materials;};
 inline uint32_t le32(const uint8_t* p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);}
 inline uint32_t be32(const uint8_t* p){return uint32_t(p[3])|(uint32_t(p[2])<<8)|(uint32_t(p[1])<<16)|(uint32_t(p[0])<<24);}
 // The collision material names a GLB may use (tools/story_mods/collision_mesh.py SEMANTICS; docs/world-objects.md).
@@ -41,7 +56,9 @@ inline int collision_surface(const std::string& name){
 }
 inline bool collision_material(const std::string& name){return collision_surface(name)>=0;}
 inline bool integer(const mods::json::Value& v,size_t lo,size_t hi){return v.type==mods::json::Value::Number&&std::isfinite(v.number)&&v.number>=double(lo)&&v.number<=double(hi)&&std::floor(v.number)==v.number;}
-inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::string& why,bool collision=false){
+// The stored size of a "high" model's picture (actor_textures_bc.h stored_bytes computes the exact one with its row padding)
+inline size_t compressed_bytes(unsigned width,unsigned height,bool cutout){return size_t(width)*height*(cutout?2:1)/2*4/3;}
+inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::string& why,bool collision=false,const Limits& limit=kStandard){
     using mods::json::Value;info={};auto fail=[&](const std::string& s){why=s;return false;};
     if(b.size()<28||b.size()>kMaxSourceBytes||std::memcmp(b.data(),"glTF",4)||le32(b.data()+4)!=2||le32(b.data()+8)!=b.size())return fail("invalid or oversized GLB 2.0");
     const size_t jl=le32(b.data()+12);if(jl%4||jl>b.size()-28||le32(b.data()+16)!=0x4E4F534A)return fail("invalid GLB JSON chunk");
@@ -70,7 +87,7 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
     struct Access {size_t offset=0,count=0,stride=0;unsigned component=0;};
     auto accessor=[&](const Value& index,const char* type,size_t components,bool indices,Access& out){
         if(accessors.type!=Value::Array||accessors.array.empty()||!integer(index,0,accessors.array.size()-1))return false;const auto& a=accessors.array[size_t(index.number)];
-        if(a.get("type").string()!=type||!integer(a.get("count"),1,indices?kMaxTriangles*3:kMaxVertices)||a.get("sparse").type!=Value::Null||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean)))return false;
+        if(a.get("type").string()!=type||!integer(a.get("count"),1,indices?limit.triangles*3:limit.vertices)||a.get("sparse").type!=Value::Null||(a.get("normalized").type!=Value::Null&&(a.get("normalized").type!=Value::Bool||a.get("normalized").boolean)))return false;
         if(!integer(a.get("componentType"),0,65535))return false;unsigned component=unsigned(a.get("componentType").number);if(indices?(component!=5121&&component!=5123&&component!=5125):component!=5126)return false;
         size_t off,len,stride;if(!view(a.get("bufferView"),off,len,stride))return false;const size_t width=(component==5121?1:component==5123?2:4)*components;
         if(a.get("byteOffset").type!=Value::Null&&!integer(a.get("byteOffset"),0,len))return false;const size_t local=a.get("byteOffset").type==Value::Null?0:size_t(a.get("byteOffset").number);const size_t count=size_t(a.get("count").number);
@@ -83,7 +100,10 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         if(p.type!=Value::Object||p.get("targets").type!=Value::Null||p.get("extensions").type!=Value::Null||(p.get("mode").type!=Value::Null&&!integer(p.get("mode"),4,4)))return fail("static model must use unextended triangles without morphs");
         Primitive q;const auto& at=p.get("attributes");
         if(at.type!=Value::Object||!accessor(at.get("POSITION"),"VEC3",3,false,q.pos)||!accessor(p.get("indices"),"SCALAR",1,true,q.idx)||q.idx.count%3)return fail("invalid model attributes or indices");
-        if(!collision&&(at.object.size()!=3||!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.pos.count!=q.nrm.count||q.pos.count!=q.uv.count))return fail("invalid static model attributes");
+        // vertex colours (COLOR_0, COLOR_1, ...) may come along and are not drawn: the game's shaders take colour and alpha
+        // from the texture
+        size_t colours=0;if(at.type==Value::Object)for(const auto& [k,v]:at.object)colours+=k.rfind("COLOR_",0)==0;
+        if(!collision&&(at.object.size()!=3+colours||!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.pos.count!=q.nrm.count||q.pos.count!=q.uv.count))return fail("invalid static model attributes");
         if(collision){if(at.get("NORMAL").type!=Value::Null&&(!accessor(at.get("NORMAL"),"VEC3",3,false,q.nrm)||q.nrm.count!=q.pos.count))return fail("invalid collision normals");if(at.get("TEXCOORD_0").type!=Value::Null&&(!accessor(at.get("TEXCOORD_0"),"VEC2",2,false,q.uv)||q.uv.count!=q.pos.count))return fail("invalid collision UVs");for(const auto& [key,value]:at.object)if(key!="POSITION"&&key!="NORMAL"&&key!="TEXCOORD_0")return fail("unsupported collision attributes");}
         vertices+=q.pos.count;triangles+=q.idx.count/3;
         // a double-sided material draws a mirrored back copy of its faces: they count twice toward the limits
@@ -91,7 +111,7 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         if(const auto& all=doc.get("materials");!collision&&all.type==Value::Array&&!all.array.empty()&&integer(p.get("material"),0,all.array.size()-1)){const auto& d=all.array[size_t(p.get("material").number)].get("doubleSided");if(d.type==Value::Bool&&d.boolean)sides=2;}
         drawn_vertices+=sides*q.pos.count;drawn_triangles+=sides*(q.idx.count/3);
         if(collision&&(vertices>kMaxCollisionVertices||triangles>kMaxCollisionTriangles))return fail("collision exceeds vertex/triangle limits");
-        if(!collision&&(drawn_vertices>kMaxVertices||drawn_triangles>kMaxTriangles))return fail("the visible mesh has more than 4096 vertices or 8192 triangles (all primitives together, double-sided faces twice); indices exceed the limit");
+        if(!collision&&(drawn_vertices>limit.vertices||drawn_triangles>limit.triangles))return fail("the visible mesh has more than "+std::to_string(limit.vertices)+" vertices or "+std::to_string(limit.triangles)+" triangles (all primitives together, double-sided faces twice); indices exceed the limit");
         for(const auto& pair:{std::pair{q.pos,size_t(3)},std::pair{q.nrm,size_t(3)},std::pair{q.uv,size_t(2)}})for(size_t i=0;i<pair.first.count;++i)for(size_t k=0;k<pair.second;++k){const auto& a=pair.first;const uint32_t bits=le32(b.data()+a.offset+i*a.stride+k*4);float f;std::memcpy(&f,&bits,4);if(!std::isfinite(f))return fail("nonfinite model coordinate");}
         for(size_t i=0;i<q.idx.count;++i){const auto* r=b.data()+q.idx.offset+i*q.idx.stride;const uint32_t n=q.idx.component==5121?uint32_t(r[0]):q.idx.component==5123?uint32_t(r[0])|(uint32_t(r[1])<<8):le32(r);if(n>=q.pos.count)return fail("model index outside vertex buffer");}
         prims.push_back(q);
@@ -146,8 +166,8 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
     const auto& materials=doc.get("materials");const auto& textures=doc.get("textures");const auto& images=doc.get("images");
     if(materials.type!=Value::Array||materials.array.empty()||textures.type!=Value::Array||textures.array.empty()||images.type!=Value::Array||images.array.empty())return fail("static GLB needs a material with a base colour texture");
     if(materials.array.size()>kMaxMaterials){why="the model has "+std::to_string(materials.array.size())+" materials; at most 16 are supported";return false;}
-    std::vector<bool> used_material(materials.array.size()),used_texture(textures.array.size()),used_image(images.array.size());
-    for(const auto& p:primitives){if(!integer(p.get("material"),0,materials.array.size()-1))return fail("every primitive needs one of the model's materials");used_material[size_t(p.get("material").number)]=true;}
+    std::vector<bool> used_material(materials.array.size()),used_texture(textures.array.size()),used_image(images.array.size()),cutout_image(images.array.size());std::vector<std::string> names;std::vector<unsigned> drawn_with;
+    for(const auto& p:primitives){if(!integer(p.get("material"),0,materials.array.size()-1))return fail("every primitive needs one of the model's materials");drawn_with.push_back(unsigned(p.get("material").number));used_material[size_t(p.get("material").number)]=true;}
     unsigned cutouts=0,double_sided=0;
     for(size_t m=0;m<materials.array.size();++m){
         const auto& mat=materials.array[m];const auto label="material "+std::to_string(m)+(mat.get("name").type==Value::String?" ("+mat.get("name").text+")":std::string())+": ";
@@ -158,11 +178,17 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
         const auto& texture=textures.array[size_t(colour.get("index").number)];
         if(!integer(texture.get("source"),0,images.array.size()-1))return bad("model needs embedded base colour PNG on UV0");
         used_texture[size_t(colour.get("index").number)]=true;used_image[size_t(texture.get("source").number)]=true;
-        const auto& mode=mat.get("alphaMode");const bool mask=mode.type==Value::String&&mode.text=="MASK";
-        if(mode.type==Value::String&&mode.text=="BLEND")return bad("blended transparency (alphaMode BLEND) is not supported; use MASK for cut-out leaves, fences and foliage cards, or OPAQUE");
-        if(mode.type!=Value::Null&&!(mode.type==Value::String&&(mode.text=="OPAQUE"||mask)))return bad("unsupported material inputs (alphaMode)");
+        const auto& mode=mat.get("alphaMode");const bool mask=mode.type==Value::String&&mode.text=="MASK",blend=mode.type==Value::String&&mode.text=="BLEND";
+        if(mode.type!=Value::Null&&!(mode.type==Value::String&&(mode.text=="OPAQUE"||mask||blend)))return bad("unsupported material inputs (alphaMode)");
+        // a blended material (a soft glow, beam or light spot: the texture's alpha blends it; extras "blend": "add" adds its
+        // light): drawn like the game's own glows (tools/story_mods/multi_material.py BLEND_KINDS)
+        const auto& extras_blend=mat.get("extras").get("blend");
+        if(extras_blend.type!=Value::Null&&(!blend||extras_blend.type!=Value::String||(extras_blend.text!="alpha"&&extras_blend.text!="add")))
+            return bad("extras blend must be \"alpha\" or \"add\", with alphaMode BLEND");
         const auto& cutoff=mat.get("alphaCutoff");
         if(cutoff.type!=Value::Null&&(!mask||cutoff.type!=Value::Number||!std::isfinite(cutoff.number)||cutoff.number<=0||cutoff.number>=1))return bad("alphaCutoff needs alphaMode MASK and a value between 0 and 1");
+        if(mask||blend)cutout_image[size_t(texture.get("source").number)]=true;  // its alpha is kept
+        names.push_back(mat.get("name").string());
         cutouts+=mask;double_sided+=mat.get("doubleSided").type==Value::Bool&&mat.get("doubleSided").boolean;
         const auto& pbr=mat.get("pbrMetallicRoughness");
         if((mat.get("doubleSided").type!=Value::Null&&mat.get("doubleSided").type!=Value::Bool)||pbr.get("metallicRoughnessTexture").type!=Value::Null)return bad("unsupported material inputs");
@@ -173,13 +199,17 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
     for(bool used:used_texture)if(!used)return fail("every texture must be used by a material");
     for(bool used:used_image)if(!used)return fail("every embedded image must be used by a material");
     auto crc=[](const uint8_t* data,size_t size){uint32_t value=0xFFFFFFFFu;for(size_t i=0;i<size;++i){value^=data[i];for(unsigned bit=0;bit<8;++bit)value=(value>>1)^(0xEDB88320u&uint32_t(-int32_t(value&1)));}return value^0xFFFFFFFFu;};
-    std::vector<Image> found;size_t texture_bytes=0;
+    std::vector<Image> found;size_t texture_bytes=0,stored=0;
     for(const auto& image:images.array){
         if(image.get("uri").type!=Value::Null||image.get("mimeType").string()!="image/png")return fail("model needs embedded base colour PNG on UV0");
         size_t off,len,stride;if(!view(image.get("bufferView"),off,len,stride)||stride||len<33)return fail("invalid embedded image");const auto* png=b.data()+base+off;
         if(std::memcmp(png,"\x89PNG\r\n\x1a\n",8)||be32(png+8)!=13||std::memcmp(png+12,"IHDR",4)||png[24]!=8||(png[25]!=2&&png[25]!=6)||png[26]||png[27]||png[28])return fail("texture needs noninterlaced RGB/RGBA8 PNG");
-        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>kMaxTextureDimension||h>kMaxTextureDimension||w%64||h%8)return fail("model texture exceeds 512 pixels");
-        texture_bytes+=size_t(w)*h*4;if(texture_bytes>kMaxTextureBytes)return fail("the textures of one model take more than 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)");
+        const auto w=be32(png+16),h=be32(png+20);if(!w||!h||w>limit.texture_side||h>limit.texture_side||w%64||h%8){const std::string name=image.get("name").type==Value::String&&!image.get("name").text.empty()?image.get("name").text:"texture "+std::to_string(found.size()+1);
+            return fail(name+" is "+std::to_string(w)+" x "+std::to_string(h)+": its width must be a multiple of 64 and its height a multiple of 8, each at most "+
+                        std::to_string(limit.texture_side)+(limit.texture_side<kHigh.texture_side?" (or "+std::to_string(kHigh.texture_side)+" with \"detail\": \"high\")":std::string()));}
+        const bool cutout=cutout_image[found.size()];stored+=compressed_bytes(w,h,cutout);
+        if(limit.stored_textures&&stored>limit.stored_textures)return fail("the compressed textures of one model take more than "+std::to_string(limit.stored_textures>>20)+" MiB (an opaque 2048 x 2048 texture takes 2.7 MiB, one a cut-out uses 5.3 MiB)");
+        texture_bytes+=size_t(w)*h*4;if(!limit.stored_textures&&texture_bytes>kMaxTextureBytes)return fail("the textures of one model take more than 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)");
         bool image_data=false,ended=false;size_t cursor=8;
         while(cursor<len){if(len-cursor<12)return fail("truncated PNG chunk");const size_t count=be32(png+cursor);if(count>len-cursor-12)return fail("PNG chunk outside image");const auto* kind=png+cursor+4;
             if(crc(kind,count+4)!=be32(png+cursor+8+count))return fail("PNG CRC mismatch");
@@ -191,10 +221,10 @@ inline bool validate_glb_strict(std::span<const uint8_t> b,ModelInfo& info,std::
             cursor+=12+count;
         }
         if(!ended)return fail("incomplete PNG image");
-        found.push_back({base+off,len,w,h});
+        found.push_back({base+off,len,w,h,cutout});
     }
     info={unsigned(vertices),unsigned(triangles),found[0].width,found[0].height,found[0].offset,found[0].size,minimum,maximum};
-    info.material_count=unsigned(materials.array.size());info.cutout_count=cutouts;info.double_sided_count=double_sided;info.texture_bytes=texture_bytes;info.images=std::move(found);return true;
+    info.material_count=unsigned(materials.array.size());info.cutout_count=cutouts;info.double_sided_count=double_sided;info.texture_bytes=limit.stored_textures?stored:texture_bytes;info.images=std::move(found);info.material_names=std::move(names);info.primitive_materials=std::move(drawn_with);return true;
 }
 
 // A kit model's GLB (ManifestModel kind "kit", tools/story_mods/kit_model.py): drawn with game materials named after a
@@ -253,7 +283,7 @@ inline bool validate_kit_glb(std::span<const uint8_t> b,const std::vector<std::s
 
 // Partition original collision-only meshes before reusing the strict rendering
 // validator. The projection preserves node transforms and embedded BIN offsets.
-inline bool validate_glb(std::span<const uint8_t> b,ModelInfo& info,std::string& why,bool collision_requested=false){
+inline bool validate_glb(std::span<const uint8_t> b,ModelInfo& info,std::string& why,bool collision_requested=false,const Limits& limit=kStandard){
     using mods::json::Value;info={};auto fail=[&](const char* text){why=text;return false;};
     if(b.size()<28||b.size()>kMaxSourceBytes||std::memcmp(b.data(),"glTF",4)||le32(b.data()+4)!=2||le32(b.data()+8)!=b.size())return fail("invalid or oversized GLB 2.0");
     const size_t jl=le32(b.data()+12);if(jl%4||jl>b.size()-28||le32(b.data()+16)!=0x4E4F534A)return fail("invalid GLB JSON chunk");
@@ -265,7 +295,7 @@ inline bool validate_glb(std::span<const uint8_t> b,ModelInfo& info,std::string&
     auto named=[](const Value& value){return value.get("name").type==Value::String&&value.get("name").text.ends_with("_col");};
     for(size_t i=0;i<nodes.array.size();++i){const auto& node=nodes.array[i];if(node.get("mesh").type==Value::Null)continue;if(!integer(node.get("mesh"),0,meshes.array.size()-1))return fail("node mesh outside input");const size_t mi=size_t(node.get("mesh").number);used.insert(mi);(named(node)||named(meshes.array[mi])?collision:render).emplace_back(i,mi);}
     if(collision.empty()){
-        if(!validate_glb_strict(b,info,why))return false;
+        if(!validate_glb_strict(b,info,why,false,limit))return false;
         // collision from the visible triangles: each visible material's col_* name selects its surface
         if(collision_requested){ModelInfo geometry;if(!validate_glb_strict(b,geometry,why,true)){info={};return false;}for(const auto& material:doc.get("materials").array){const auto name=material.get("name").string();if(name.starts_with("col_")&&!collision_material(name)){info={};return fail("unknown or unsupported collision material");}}}
         return true;

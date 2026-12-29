@@ -690,13 +690,6 @@ std::vector<Mask> compute_from_szs(const Bytes& link_szs) {
     return compute(f->second);
 }
 
-std::vector<Mask> compute_from_pack(const Bytes& pack3d) {
-    const auto files = item_icons::read_sarc(pack3d);
-    const auto it = files.find("Link.szs");
-    if (it == files.end()) throw std::runtime_error("Link.szs not in the 3D pack");
-    return compute_from_szs(it->second);
-}
-
 Bytes sarc_member(const std::string& path, const std::string& name) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error(path + " can't be read");

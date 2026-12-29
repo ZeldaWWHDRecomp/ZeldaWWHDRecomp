@@ -24,6 +24,7 @@
 //   WWHD_TEST_GAME_SOURCES=<absolute JSON>  game-ID -> local path; setup diagnostics require
 //                                              NO_HOST_INPUT and explicit MOD_MANAGER_DIR too
 //   WWHD_TEST_OVERLAY=perf                     only the performance overlay
+//   WWHD_TEST_OVERLAY=perf-minimal             only the minimal performance overlay (one line)
 //   WWHD_TEST_PERF_REPORT=<file>                export the clipboard report in a headless test
 //   WWHD_TEST_PERF_REPORT_AT=<frame>            export at this presented frame (default 300)
 //   WWHD_TEST_PERF_REPORT=<file>@<frame>,...    several reports, each at its presented frame
@@ -40,6 +41,10 @@ namespace overlay {
 // Host input thread, every input poll (the AppKit host: the overlay's frame): the settings shortcut
 // (Home, Select held) and the platform's shortcuts (extensions.h).
 void poll_controller_shortcuts(const float* values);
+// Host input thread, after the shortcuts' buttons are taken from the game's values: Select stays from the
+// game while a hold could still open Settings (settings_shortcut.h SelectForGame). `device` keeps one
+// state per controller (any value for the hosts' combined values).
+void hold_select_for_settings(uint64_t device, float* game);
 // Native Controls capture also owns controller presses until they are released.
 void external_binding_capture(bool active);
 // A new controller (no bindings of its own, not declined) was first used: offer the controller setup
@@ -63,15 +68,21 @@ bool captures();
 // a small panel drawn over the game (online co-op): `draw` gets the controller values and returns true when it is
 // done; it has the input while shown (any thread)
 void show_panel(bool (*draw)(const float*));
-bool dialog_open();  // any thread: a dialog or a list is open in Settings (Esc and Android's Back close it)
+bool dialog_open();  // any thread: a dialog or a list is open in Settings (Esc and Android's Back close it),
+                     // or the PiP placement diagram moves with the D-pad (they finish that)
 // the world editor's overlays (extensions.h InputLayer): a layer is active while the menu is closed, and
 // takes the pointer now (its mode, or the pointer over one of its windows)
 bool pointer_layer_active();
 bool layer_takes_pointer();
 // the renderer draws the overlay (frame() ran within the last second): the text prompt can show
 bool alive();
-bool perf_shown();          // performance overlay (FPS, frame time) on
-void set_perf_shown(bool on);
+bool perf_shown();          // performance overlay (FPS, frame time) on, minimal or full
+void set_perf_shown(bool on);  // on: the full overlay
+// Performance overlay: off, minimal (one line in the corner: fps, frame time, render-thread CPU) or full.
+// Saved as perfOverlay in settings.ini: 0 off, 1 full (as before the minimal mode), 2 minimal.
+enum class PerfOverlay : int { Off = 0, Minimal = 1, Full = 2 };
+PerfOverlay perf_mode();
+void set_perf_mode(PerfOverlay mode);
 
 // ---- host input (main thread)
 // Key codes are macOS virtual key codes (kVK_*); the SDL host maps to them (platform/keycodes.h).
@@ -109,4 +120,6 @@ ImDrawData* frame(float pw, float ph, void (*renderer_init)());
 // frame (the Metal backend draws colours as they are; the Vulkan renderer converts in its shader).
 void linearize_colors(ImDrawData* d,bool fresh_copy=false);
 
+// debug: the controller inputs WWHD_TEST_PAD holds this TV frame (input_map::kPadCount values, max-merged into v)
+void test_pad_values(float* v);
 }  // namespace overlay

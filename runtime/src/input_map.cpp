@@ -38,6 +38,8 @@ const ActionInfo kActions[kActionCount] = {
     {"RightStickLeft", "Right stick ← (camera)", 0}, {"RightStickRight", "Right stick → (camera)", 0},
     {"Screenshot", "Screenshot (app)", 0},
     {"Jump", "Jump anywhere (mod)", 0}, {"MoonJump", "Moon jump (cheat)", 0},
+    {"SlowWalk", "Slow walk (hold)", 0},
+    {"MenuConfirm", "Menu confirm", 0}, {"MenuBack", "Menu back", 0},
 };
 
 struct PadInfo { const char* id; const char* label; };
@@ -113,7 +115,9 @@ const KeyInfo* find_key(int code) {
 const char* action_id(int a) { return a >= 0 && a < kActionCount ? kActions[a].id : ""; }
 const char* action_label(int a) { return a >= 0 && a < kActionCount ? kActions[a].label : ""; }
 uint32_t action_bit(int a) { return a >= 0 && a < kActionCount ? kActions[a].bit : 0; }
-uint32_t action_virtual(int a) { return a == kJump ? input::kVirtJump : a == kMoonJump ? input::kVirtMoonJump : 0; }
+uint32_t action_virtual(int a) {
+    return a == kJump ? input::kVirtJump : a == kMoonJump ? input::kVirtMoonJump : a == kSlowWalk ? input::kVirtSlowWalk : 0;
+}
 int action_from_id(const std::string& id) {
     for (int a = 0; a < kActionCount; a++)
         if (id == kActions[a].id) return a;
@@ -182,6 +186,7 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
      {kVK_F11}, {kVK_Return, kModAlt}},
 #endif
     {"Screenshot", "Screenshot", "General", {kVK_F10}, {}},
+    {"Quit", "Quit Game", "General", {}, {}},
     {"Save1", "Save state 1", "Save states", {kVK_F1, kModShift}, {}},
     {"Save2", "Save state 2", "Save states", {kVK_F2, kModShift}, {}},
     {"Save3", "Save state 3", "Save states", {kVK_F3, kModShift}, {}},
@@ -198,6 +203,7 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
     {"Aniso", "Anisotropic filtering", "Graphics", {kVK_ANSI_N}, {}},
     {"Interpolation", "Frame interpolation", "Graphics", {kVK_ANSI_6}, {}},
     {"FXAA", "FXAA", "Graphics", {kVK_ANSI_8}, {}},
+#if WWHD_ONLINE
     // online co-op's emotes (mods/coop_emotes.h kEmotes, in its order; the others see your Link play it): Alt+1..5,
     // which nothing else uses (Alt shortcuts take the key before the game's D-pad on 1-4 sees it)
     {"Emote1", "Emote: Wave", "Online", {kVK_ANSI_1, kModAlt}, {}},
@@ -208,11 +214,18 @@ static const ShortcutInfo kShortcuts[kShortcutCount] = {
     // online co-op's text chat (mods/coop_chat.h): T opens the line to type (Enter, the usual chat key, is the game's
     // Plus, its pause menu); a controller button bound here opens the chat menu with the quick phrases
     {"Chat", "Chat", "Online", {kVK_ANSI_T}, {}},
+#endif
     {"PiP", "GamePad picture-in-picture", "Display and audio", {}, {}},
     {"Performance", "Performance overlay", "Display and audio", {}, {}},
     {"Mute", "Mute", "Display and audio", {}, {}},
     {"VolumeDown", "Volume down", "Display and audio", {}, {}},
     {"VolumeUp", "Volume up", "Display and audio", {}, {}},
+    // #666 follow-up: unbound by default (no key, no button); overlay::activate_shortcut flips the saved choice
+    {"AimStick", "Switch first-person aiming", "Controls", {}, {}},
+    // #453: unbound by default; overlay::activate_shortcut brings the HUD fades' elements back for 5 s
+    {"ShowHud", "Show HUD", "Screen (HUD)", {}, {}},
+    // the world editor's test mode (editor::start_mark): elsewhere the key does nothing
+    {"Mark", "Mark a spot (editor test mode)", "General", {kVK_F9}, {}},
 };
 const ShortcutInfo& shortcut_info(int a) { return kShortcuts[a]; }
 std::array<ShortcutBinding, kShortcutCount> shortcut_defaults() {
@@ -299,9 +312,10 @@ Mapping Mapping::defaults() {
     key(kLUp, kVK_ANSI_W); key(kLDown, kVK_ANSI_S); key(kLLeft, kVK_ANSI_A); key(kLRight, kVK_ANSI_D);
     key(kRUp, kVK_UpArrow); key(kRDown, kVK_DownArrow); key(kRLeft, kVK_LeftArrow); key(kRRight, kVK_RightArrow);
     key(kScreenshot, kVK_F10);  // free on every host (F11: SDL full screen, F12/P: debug frame capture)
-    // Jump anywhere and the moon jump where they always were, on the L inputs: in play the game gets no
-    // L from them (play_buttons), so L1 / Q jump without turning the GamePad page
+    // Jump anywhere and the moon jump where they always were, on the L inputs: in play, while one of them
+    // is on, the game gets no L from them (play_buttons), so L1 / Q jump without turning the GamePad page
     key(kJump, kVK_ANSI_Q); key(kMoonJump, kVK_ANSI_Q);
+    // Slow walk (issue #626): unbound. Left Shift, the usual walk key, is the keyboard's ZL (target) here.
     // controllers map by position: the bottom face button (Xbox A) is the Wii U's B (face_layout)
     const int pads[kActionCount] = {
         kPadNone, kPadNone, kPadNone, kPadNone,  // A B X Y: face-layout preset, filled below
@@ -310,6 +324,8 @@ Mapping Mapping::defaults() {
         kPadLSUp, kPadLSDown, kPadLSLeft, kPadLSRight, kPadRSUp, kPadRSDown, kPadRSLeft, kPadRSRight,
         kPadNone,  // Screenshot: no controller input by default (every button already plays)
         kPadLB, kPadLB,  // Jump, MoonJump: L1 (shared with the Wii U's L, see above)
+        kPadNone,        // SlowWalk: every controller input already plays (the stick itself walks slowly)
+        kPadNone, kPadNone,  // MenuConfirm, MenuBack (issue #858): unbound, the menus read A and B as today
     };
     for (int a = 0; a < kActionCount; a++) m.pad[a] = pads[a];
     apply_face_layout(m, FaceLayout::kPosition);
@@ -321,7 +337,50 @@ Mapping Mapping::defaults() {
 namespace {
 const int kFaceByPosition[4] = {kPadB, kPadA, kPadY, kPadX};  // by position (default)
 const int kFaceByLabel[4] = {kPadA, kPadB, kPadX, kPadY};     // by label (Xbox)
+
+// The four face bindings as the prompts show them: Wii U A/B/X/Y -> host face index 0..3, or -1
+// when the set cannot be told apart. When a virtual action takes a face button its game action
+// moves off the faces (L1, d-pad down, or off); the virtual action now holds the one free face
+// button, so the prompt keeps the face it had and the whole look stays as without the remap. Any
+// virtual action on the free face counts, not only the one that caused the remap (today Jump
+// anywhere, the moon jump and Slow walk): a Mapping keeps no history, so the current layout is the
+// evidence. The moved action's prompt then names the button that now carries it: that pre-remap picture
+// is intended (a truthful prompt would need a shoulder glyph this path cannot draw). Duplicate
+// bindings or two off-face actions have no single button to put back.
+std::array<int, 4> prompt_faces(const Mapping& m) {
+    const std::array<int, 4> none = {-1, -1, -1, -1};
+    std::array<int, 4> faces = none;
+    unsigned used = 0;
+    int missing = -1;
+    for (int i = 0; i < 4; ++i) {
+        const int b = m.pad[kA + i] - kPadA;
+        if (b < 0 || b >= 4) {
+            if (missing >= 0) return none;
+            missing = i;
+            continue;
+        }
+        if (used & (1u << b)) return none;
+        used |= 1u << b;
+        faces[i] = b;
+    }
+    if (missing < 0) return faces;
+    int free = 0;
+    while (used & (1u << free)) ++free;
+    for (int v = kFirstVirtual; v < kActionCount; ++v)
+        if (is_virtual(v) && m.pad[v] == kPadA + free) {
+            faces[missing] = free;
+            return faces;
+        }
+    return none;
 }
+
+// Host face indices in the by-label order (A -> A, B -> B, X -> X, Y -> Y).
+bool by_label(const std::array<int, 4>& faces) {
+    for (int i = 0; i < 4; ++i)
+        if (faces[i] != i) return false;
+    return true;
+}
+}  // namespace
 
 FaceLayout face_layout(const Mapping& m) {
     bool pos = true, lab = true;
@@ -348,6 +407,13 @@ int face_input(int action) {
     return p != kPadNone ? p : kFaceByPosition[action - kA];
 }
 
+int menu_input(int action) {
+    std::string guid, name;
+    active_controller(guid, name);
+    const Mapping m = current();
+    return menu_faces(guid.empty() && name.empty() ? m.pad : pads_for(m, guid, name))[action - kA];
+}
+
 const char* face_layout_label(FaceLayout l) {
     switch (l) {
     case FaceLayout::kPosition: return "by position (Nintendo)";
@@ -371,10 +437,15 @@ int label_letter(FaceLabel l) {
 }
 
 FaceLabel word_letter(const std::string& w) {
-    if (w == "a" || w == "xmark" || w == "cross") return FaceLabel::kA;
-    if (w == "b" || w == "circle") return FaceLabel::kB;
-    if (w == "x" || w == "square") return FaceLabel::kX;
-    if (w == "y" || w == "triangle") return FaceLabel::kY;
+    // PlayStation's shapes stay shapes (the PlayStation prompts); they bind as the letters in their places
+    if (w == "a") return FaceLabel::kA;
+    if (w == "b") return FaceLabel::kB;
+    if (w == "x") return FaceLabel::kX;
+    if (w == "y") return FaceLabel::kY;
+    if (w == "xmark" || w == "cross") return FaceLabel::kCross;
+    if (w == "circle") return FaceLabel::kCircle;
+    if (w == "square") return FaceLabel::kSquare;
+    if (w == "triangle") return FaceLabel::kTriangle;
     return FaceLabel::kUnknown;
 }
 }  // namespace
@@ -443,6 +514,65 @@ void apple_face_labels(AppleFaceLayout layout, FaceLabel labels[4]) {
     for (int i = 0; i < 4; ++i) labels[apple_face_input(layout, kPadA + i) - kPadA] = raw[i];
 }
 
+static std::string lower(const char* a, const char* b) {
+    std::string s = std::string(a ? a : "") + " " + (b ? b : "");
+    for (char& c : s) c = (char)tolower((unsigned char)c);
+    return s;
+}
+
+void family_face_labels(const char* vendor_name, const char* product_category, FaceLabel out[4]) {
+    using FL = FaceLabel;
+    const std::string who = lower(vendor_name, product_category);
+    auto has = [&](const char* w) { return who.find(w) != std::string::npos; };
+    if (apple_face_layout(product_category, vendor_name) == AppleFaceLayout::kNintendo) {
+        out[0] = FL::kB; out[1] = FL::kA; out[2] = FL::kY; out[3] = FL::kX;
+    } else if (has("sony") || has("dualsense") || has("dualshock") || has("playstation")) {
+        // the Xbox letters' places; the in-game prompts show the shapes (#143)
+        out[0] = FL::kCross; out[1] = FL::kCircle; out[2] = FL::kSquare; out[3] = FL::kTriangle;
+    } else if (has("xbox") || has("microsoft") || has("steam") || has("stadia") || has("luna")) {
+        out[0] = FL::kA; out[1] = FL::kB; out[2] = FL::kX; out[3] = FL::kY;
+    }
+}
+
+bool gamecube_named(const char* vendor_name, const char* product_category) {
+    return lower(vendor_name, product_category).find("gamecube") != std::string::npos;
+}
+
+int apple_button_input(const char* element_name) {
+    if (!element_name) return kPadNone;
+    static constexpr std::pair<const char*, int> names[] = {
+        {"Button A", kPadA}, {"Button B", kPadB}, {"Button X", kPadX}, {"Button Y", kPadY},
+        {"Left Shoulder", kPadLB}, {"Right Shoulder", kPadRB}, {"Left Bumper", kPadLB}, {"Right Bumper", kPadRB},
+        {"Left Trigger", kPadLT}, {"Right Trigger", kPadRT}, {"Trigger", kPadRT},
+        {"Button Menu", kPadMenu}, {"Button Options", kPadOptions}, {"Button Home", kPadHome},
+        {"Button Share", kPadCapture}, {"Left Thumbstick Button", kPadL3}, {"Right Thumbstick Button", kPadR3},
+        {"Thumbstick Button", kPadL3},
+    };
+    for (const auto& [n, pad] : names)
+        if (!std::strcmp(element_name, n)) return pad;
+    return kPadNone;
+}
+
+AppleDpad apple_dpad_kind(const char* element_name) {
+    if (!element_name) return AppleDpad::kNone;
+    if (!std::strcmp(element_name, "Direction Pad")) return AppleDpad::kDpad;
+    if (!std::strcmp(element_name, "Left Thumbstick") || !std::strcmp(element_name, "Thumbstick"))
+        return AppleDpad::kLeftStick;
+    if (!std::strcmp(element_name, "Right Thumbstick")) return AppleDpad::kRightStick;
+    return AppleDpad::kNone;
+}
+
+void named_face_labels(const char* vendor_name, const char* product_category, const char* const faces[4],
+                       FaceLabel labels[4]) {
+    bool any = false;
+    for (int i = 0; i < 4; i++) {
+        labels[i] = face_label_from_text(faces[i]);
+        any |= labels[i] != FaceLabel::kUnknown;
+    }
+    apple_face_labels(apple_face_layout(product_category, vendor_name), labels);
+    if (!any) family_face_labels(vendor_name, product_category, labels);
+}
+
 bool apple_face_workaround(const Mapping& m, AppleFaceLayout layout) {
     return layout == AppleFaceLayout::kNintendo && !m.face_auto && face_layout(m) == FaceLayout::kLabels;
 }
@@ -507,26 +637,24 @@ std::array<int, 4> hud_spots(const Mapping& m) {
     return spots;
 }
 
-PromptStyle prompt_style(const Mapping& m, PadFamily family) {
+PromptStyle prompt_style(const Mapping& m, PadFamily family, InputDevice device) {
     PromptStyle s;
-    const bool labels = face_layout(m) == FaceLayout::kLabels;
-    bool unambiguous = true;
-    unsigned used = 0;
-    for (int i = 0; i < 4; ++i) {
-        const int button = m.pad[kA + i] - kPadA;
-        // Non-face inputs and duplicate bindings cannot describe a four-button pad picture.
-        // Fall back as a complete set rather than mixing original and restyled icons.
-        if (button < 0 || button >= 4 || (used & (1u << button))) { unambiguous = false; break; }
-        used |= 1u << button;
-        s.buttons[i] = button;
-    }
-    if (unambiguous) {
+    // A face set the game can describe keeps its buttons: a face taken by a virtual action (Jump
+    // anywhere, the moon jump, Slow walk) is put back from the virtual action that holds it.
+    // Duplicate or non-face bindings cannot
+    // describe a four-button picture, so they keep the game's own complete icon set.
+    const std::array<int, 4> faces = prompt_faces(m);
+    const bool faces_known = faces[0] >= 0;
+    const bool labels = faces_known && by_label(faces);
+    if (faces_known) {
+        s.buttons = faces;
         switch (m.prompts) {
         case Mapping::Prompts::kAuto:
             s.face = gamecube_pad() ? FaceStyle::kGameCube : m.preset.gamecube ? FaceStyle::kOriginal : family == PadFamily::kPlayStation ? FaceStyle::kPlayStation
                    : labels || family == PadFamily::kXbox ? FaceStyle::kXbox : FaceStyle::kOriginal;
             break;
-        case Mapping::Prompts::kXbox: s.face = FaceStyle::kXbox; break;
+        case Mapping::Prompts::kXbox:
+        case Mapping::Prompts::kNintendo: s.face = FaceStyle::kXbox; break;
         case Mapping::Prompts::kPlayStation: s.face = FaceStyle::kPlayStation; break;
         case Mapping::Prompts::kGameCube: s.face = FaceStyle::kGameCube; break;
         case Mapping::Prompts::kKeyboard: break;
@@ -536,11 +664,20 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family) {
     if (s.face == FaceStyle::kOriginal || s.face == FaceStyle::kGameCube) s.buttons = {0, 1, 2, 3};
     s.positions = s.face != FaceStyle::kOriginal && labels;
     if (s.face != FaceStyle::kOriginal) s.spots = s.face == FaceStyle::kGameCube ? std::array<int,4>{0,1,2,3} : hud_spots(m);
-    s.colours = s.face != FaceStyle::kOriginal && m.prompt_colours;
-    s.text_colours = s.face != FaceStyle::kOriginal && m.prompt_text_colours;
+    const bool nintendo = faces_known && m.prompts == Mapping::Prompts::kNintendo;
+    if (nintendo) {  // the letter printed on each bound button, drawn where a Nintendo pad has it (#584)
+        if (!labels || family == PadFamily::kNintendo)  // else the input named A is the button printed A
+            for (int& b : s.buttons) b ^= 1;            // south B, east A, west Y, north X
+        s.spots = s.buttons;
+        s.positions = false;
+    }
+    s.colours = s.face != FaceStyle::kOriginal && m.face_colours != Mapping::FaceColours::kOff;
+    s.gamecube_colours = s.face == FaceStyle::kXbox && m.face_colours == Mapping::FaceColours::kGameCube;
+    s.text_colours = text_colours_apply(s) && m.prompt_text_colours;
     switch (m.shoulder_names) {
     case Mapping::ShoulderNames::kAuto:
-        s.shoulders = s.face == FaceStyle::kXbox ? ShoulderStyle::kXbox
+        s.shoulders = nintendo ? ShoulderStyle::kOriginal
+                    : s.face == FaceStyle::kXbox ? ShoulderStyle::kXbox
                     : s.face == FaceStyle::kPlayStation ? ShoulderStyle::kNumbered
                     : s.face == FaceStyle::kGameCube ? ShoulderStyle::kGameCube : ShoulderStyle::kOriginal;
         break;
@@ -548,13 +685,33 @@ PromptStyle prompt_style(const Mapping& m, PadFamily family) {
     case Mapping::ShoulderNames::kNumbered: s.shoulders = ShoulderStyle::kNumbered; break;
     case Mapping::ShoulderNames::kXbox: s.shoulders = ShoulderStyle::kXbox; break;
     }
-    if (m.prompts == Mapping::Prompts::kKeyboard) {
+    // Automatic follows the keyboard and mouse while they are in use (#731)
+    if (m.prompts == Mapping::Prompts::kKeyboard ||
+        (m.prompts == Mapping::Prompts::kAuto && device == InputDevice::kKeyboardMouse)) {
         s.face = FaceStyle::kKeyboard;
         s.buttons = s.spots = {0,1,2,3};
-        s.positions = s.colours = s.text_colours = false;
+        s.positions = s.colours = s.gamecube_colours = s.text_colours = false;
         s.shoulders = ShoulderStyle::kOriginal;
     }
     return s;
+}
+
+const char* face_colours_label(Mapping::FaceColours c) {
+    switch (c) {
+    case Mapping::FaceColours::kOff: return "Off";
+    case Mapping::FaceColours::kXbox: return "Xbox";
+    case Mapping::FaceColours::kGameCube: return "GameCube";
+    }
+    return "Xbox";
+}
+
+FaceLayout recovered_face_layout(const Mapping& m) {
+    if (m.prompts == Mapping::Prompts::kNintendo) return FaceLayout::kPosition;
+    const std::array<int, 4> faces = prompt_faces(m);
+    if (faces[0] < 0) return face_layout(m);
+    bool pos = true;
+    for (int i = 0; i < 4; ++i) pos &= faces[i] == kFaceByPosition[i] - kPadA;
+    return by_label(faces) ? FaceLayout::kLabels : pos ? FaceLayout::kPosition : face_layout(m);
 }
 
 const char* prompts_label(Mapping::Prompts p) {
@@ -565,6 +722,7 @@ const char* prompts_label(Mapping::Prompts p) {
     case Mapping::Prompts::kPlayStation: return "PlayStation";
     case Mapping::Prompts::kGameCube: return "GameCube";
     case Mapping::Prompts::kKeyboard: return "Keyboard / mouse";
+    case Mapping::Prompts::kNintendo: return "Nintendo";
     }
     return "?";
 }
@@ -607,7 +765,10 @@ std::vector<int> pad_users(const Mapping& m, int pad, int except) {
 // other (the moon jump wins) and with the game buttons unused in play (L, d-pad down); a game button
 // moved to d-pad down shares it (play_buttons gives it to one of them by the game's state).
 static bool shares_ok(int a, int b) {
-    if (is_virtual(a) && is_virtual(b)) return true;
+    // Menu confirm / Menu back (issue #858) act outside play only: they share with anything that plays,
+    // not with each other or the screenshot
+    if (is_menu(a) || is_menu(b)) return !(is_menu(a) && is_menu(b)) && a != kScreenshot && b != kScreenshot;
+    if (is_virtual(a) && is_virtual(b)) return is_jump(a) && is_jump(b);  // the slow walk would also jump
     if (is_virtual(a) || is_virtual(b)) return free_in_play(is_virtual(a) ? b : a);
     if (a == kScreenshot || b == kScreenshot) return false;
     return (a == kDDown) != (b == kDDown) && !free_in_play(a == kDDown ? b : a);
@@ -619,7 +780,7 @@ bool has_conflict(const Mapping& m, int a) {
         if (k != kNoKey)
             for (int b : key_users(m, k, a))
                 if (!shares_ok(a, b)) return true;
-    if (a < kScreenshot) for (int k : m.keys[a]) if (k != kNoKey)
+    if (a < kScreenshot || is_menu(a)) for (int k : m.keys[a]) if (k != kNoKey)
         for (const auto& b : m.shortcuts) for (auto key : b.keys)
             if (key.code == k && !(key.mods & (kModCtrl | kModAlt | kModSuper))) return true;
     if (m.pad[a] != kPadNone)
@@ -735,12 +896,20 @@ input::PadState keyboard_state(const Mapping& m, const bool* keys, int count) {
             s.buttons |= action_bit(a);
             s.virt |= action_virtual(a);
         }
+    // issue #858: outside play a bound Menu confirm / Menu back key presses A / B instead of A / B's own
+    // keys, and nothing else
+    const auto kv = menu_key_view(m);
+    uint32_t menu = 0;
+    for (int a = 0; a < kScreenshot; a++)
+        for (int k : kv[a])
+            if (k >= 0 && k < count && keys[k]) menu |= action_bit(a);
+    set_menu_buttons(s, menu);
     s.lx = v[kLRight] - v[kLLeft];
     s.ly = v[kLUp] - v[kLDown];
     s.rx = v[kRRight] - v[kRLeft];
     s.ry = v[kRUp] - v[kRDown];
     if (s.lx && s.ly) { s.lx *= 0.7071f; s.ly *= 0.7071f; }  // keep diagonal walking at full-stick length
-    // invert_camera_y is not applied here: the camera applies it (camera_invert.h, issue #167)
+    // invert_camera_y / _x are not applied here: the camera applies them (camera_invert.h, issues #167, #604)
     return s;
 }
 
@@ -769,6 +938,81 @@ input::PadState controller_state(const Mapping& m, const float values[kPadCount]
     return controller_state(m, values, m.pad);
 }
 
+// issue #858: Menu confirm / Menu back's inputs, with the swap when one alone sits on the other's game button
+std::array<int, 2> menu_pads(const std::array<int, kActionCount>& pad) {
+    int c = pad[kMenuConfirm], b = pad[kMenuBack];
+    if (c == kPadNone && b != kPadNone && b == pad[kA] && pad[kB] != kPadNone) c = pad[kB];
+    else if (b == kPadNone && c != kPadNone && c == pad[kB] && pad[kA] != kPadNone) b = pad[kA];
+    return {c, b};
+}
+
+std::array<std::array<int, kKeysPerAction>, kActionCount> menu_key_view(const Mapping& m) {
+    auto v = m.keys;
+    const auto mk = menu_keys(m);
+    v[kMenuConfirm] = v[kMenuBack] = {kNoKey, kNoKey};
+    const auto bound = [](const std::array<int, kKeysPerAction>& k) { return k[0] != kNoKey || k[1] != kNoKey; };
+    if (!bound(mk[0]) && !bound(mk[1])) return v;
+    if (bound(mk[0])) v[kA] = mk[0];
+    if (bound(mk[1])) v[kB] = mk[1];
+    const auto in = [](const std::array<int, kKeysPerAction>& set, int k) { return k != kNoKey && (set[0] == k || set[1] == k); };
+    const auto menu_key = [&](int k) { return (bound(mk[0]) && in(mk[0], k)) || (bound(mk[1]) && in(mk[1], k)); };
+    std::vector<int> freed;
+    for (int a : {(int)kA, (int)kB})
+        for (int k : m.keys[a])
+            if (k != kNoKey && !in(v[kA], k) && !in(v[kB], k) && std::find(freed.begin(), freed.end(), k) == freed.end())
+                freed.push_back(k);
+    size_t next = 0;
+    for (int a = 0; a < kScreenshot; a++) {
+        if (a == kA || a == kB || !action_bit(a)) continue;
+        for (int& k : v[a])
+            if (menu_key(k)) k = next < freed.size() ? freed[next++] : kNoKey;
+    }
+    return v;
+}
+
+std::array<std::array<int, kKeysPerAction>, 2> menu_keys(const Mapping& m) {
+    const auto none = [](const std::array<int, kKeysPerAction>& k) { return k[0] == kNoKey && k[1] == kNoKey; };
+    const auto meets = [](const std::array<int, kKeysPerAction>& x, const std::array<int, kKeysPerAction>& y) {
+        for (int k : x)
+            if (k != kNoKey && (y[0] == k || y[1] == k)) return true;
+        return false;
+    };
+    std::array<std::array<int, kKeysPerAction>, 2> r = {m.keys[kMenuConfirm], m.keys[kMenuBack]};
+    if (none(r[0]) && !none(r[1]) && meets(r[1], m.keys[kA])) r[0] = m.keys[kB];
+    else if (none(r[1]) && !none(r[0]) && meets(r[0], m.keys[kB])) r[1] = m.keys[kA];
+    return r;
+}
+
+std::array<int, kActionCount> menu_view(const std::array<int, kActionCount>& pad) {
+    std::array<int, kActionCount> v = pad;
+    const auto mp = menu_pads(pad);
+    v[kMenuConfirm] = v[kMenuBack] = kPadNone;
+    if (mp[0] == kPadNone && mp[1] == kPadNone) return v;
+    if (mp[0] != kPadNone) v[kA] = mp[0];
+    if (mp[1] != kPadNone) v[kB] = mp[1];
+    // A's and B's play inputs that no menu input took: free for the buttons the menu inputs displaced
+    int freed[2] = {kPadNone, kPadNone}, n = 0;
+    for (int old : {pad[kA], pad[kB]})
+        if (old != kPadNone && old != v[kA] && old != v[kB] && (n == 0 || freed[0] != old)) freed[n++] = old;
+    int next = 0;
+    for (int a = 0; a < kScreenshot; a++) {
+        if (a == kA || a == kB || !action_bit(a) || pad[a] == kPadNone) continue;
+        if ((mp[0] != kPadNone && pad[a] == mp[0]) || (mp[1] != kPadNone && pad[a] == mp[1]))
+            v[a] = next < n ? freed[next++] : kPadNone;
+    }
+    return v;
+}
+
+// issue #858: the buttons the held controller inputs press outside play (`held(p)`: input p is held)
+template <class Held>
+static uint32_t menu_from(const std::array<int, kActionCount>& pad, Held held) {
+    const auto v = menu_view(pad);
+    uint32_t menu = 0;
+    for (int a = 0; a < kScreenshot; a++)
+        if (action_bit(a) && v[a] != kPadNone && held(v[a])) menu |= action_bit(a);
+    return menu;
+}
+
 input::PadState controller_state(const Mapping& m, const float values[kPadCount], const std::array<int, kActionCount>& pad) {
     float resolved[kPadCount];
     std::copy_n(values, kPadCount, resolved);
@@ -792,6 +1036,7 @@ input::PadState controller_state(const Mapping& m, const float values[kPadCount]
             s.buttons |= action_bit(a);
             s.virt |= action_virtual(a);
         }
+    set_menu_buttons(s, menu_from(pad, [&](int p) { return p > kPadNone && p < kPadCount && resolved[p] > 0.5f; }));
     s.lx = v[kLRight] - v[kLLeft];
     s.ly = v[kLUp] - v[kLDown];
     s.rx = v[kRRight] - v[kRLeft];
@@ -820,6 +1065,9 @@ input::PadState StartGate::read(const Mapping& m, const float values[kPadCount],
         if (!down && (directions & (1 << c))) filtered[kPadDUp+c] = 0;
     }
     auto s = controller_state(m, filtered);
+    // issue #858: Start as a modifier holds back what it presses in menus alike
+    const uint32_t start_menu = menu_from(m.pad, [](int p) { return p == kPadMenu; });
+    uint32_t menu = menu_buttons(s);
     if (down) {
         tap_until = 0;
         if (!held) used = false;
@@ -829,6 +1077,7 @@ input::PadState StartGate::read(const Mapping& m, const float values[kPadCount],
         // Start is a modifier until released. Chord outputs were already evaluated above.
         for (int a = 0; a < kActionCount; ++a)
             if (m.pad[a] == kPadMenu) { s.buttons &= ~action_bit(a); s.virt &= ~action_virtual(a); }
+        menu &= ~start_menu;
     } else if (held && !used) {
         // Host polling may outrun the game's 30 Hz input read. Keep one press long enough to be seen.
         tap_until = seconds + .1;
@@ -836,7 +1085,9 @@ input::PadState StartGate::read(const Mapping& m, const float values[kPadCount],
     if (!down && seconds < tap_until) {
         for (int a = 0; a < kActionCount; ++a)
             if (m.pad[a] == kPadMenu) { s.buttons |= action_bit(a); s.virt |= action_virtual(a); }
+        menu |= start_menu;
     }
+    set_menu_buttons(s, menu);
     held = down;
     return s;
 }
@@ -964,7 +1215,29 @@ Mapping active_view(const Mapping& m) {
     return guid.empty() && name.empty() ? m : view_for(m, profile_index(m, guid, name));
 }
 
-PromptStyle active_prompt_style() { return prompt_style(active_view(current()), pad_family()); }
+// issue #858: outside play the button pictures follow the menu bindings (Menu confirm's button is the A picture)
+static std::atomic<bool> g_menu_context{false};
+static bool has_menu_bindings(const Mapping& m) {
+    const auto mp = menu_pads(m.pad);
+    const auto mk = menu_keys(m);
+    return mp[0] != kPadNone || mp[1] != kPadNone || mk[0][0] != kNoKey || mk[0][1] != kNoKey || mk[1][0] != kNoKey ||
+           mk[1][1] != kNoKey;
+}
+Mapping menu_prompt_view(const Mapping& m) {
+    Mapping v = m;
+    v.pad = menu_view(m.pad);
+    v.keys = menu_key_view(m);
+    return v;
+}
+bool menu_context() { return g_menu_context.load(std::memory_order_relaxed); }
+Mapping prompt_mapping() {
+    const Mapping m = current();
+    return menu_context() ? menu_prompt_view(m) : m;
+}
+PromptStyle active_prompt_style() {
+    const Mapping v = active_view(current());
+    return prompt_style(menu_context() ? menu_prompt_view(v) : v, pad_family(), input_device());
+}
 
 void store_view(Mapping& m, const Mapping& view, int index) {
     if (index < 0 || index >= (int)m.controllers.size()) {
@@ -990,6 +1263,28 @@ void store_view(Mapping& m, const Mapping& view, int index) {
     m.setup_declined = declined;
 }
 
+void BindingChoice::choose(const std::string& active_guid, const std::string& active_name) {
+    chosen = true;
+    by_guid = active_guid;
+    by_name = active_name;
+}
+
+bool BindingChoice::open(const Mapping& m, const std::string& active_guid, const std::string& active_name, bool& own,
+                         std::string& guid, std::string& name) {
+    if (chosen && by_guid == active_guid && by_name == active_name) return false;
+    chosen = false;  // another controller is in use: the page follows it again
+    own = !(active_guid.empty() && active_name.empty()) && profile_index(m, active_guid, active_name) >= 0;
+    guid = own ? active_guid : std::string();
+    name = own ? active_name : std::string();
+    return true;
+}
+
+std::string shared_view_notice(const Mapping& m, const std::string& active_guid, const std::string& active_name) {
+    if ((active_guid.empty() && active_name.empty()) || profile_index(m, active_guid, active_name) < 0) return "";
+    return (active_name.empty() ? std::string("The controller in use") : active_name) +
+           " uses its own bindings, so changes here don't apply to it.";
+}
+
 bool setup_offer_due(const Mapping& m, const std::string& guid, const std::string& name, bool is_virtual) {
     if (is_virtual || (guid.empty() && name.empty())) return false;
     if (profile_index(m, guid, name) >= 0) return false;
@@ -997,13 +1292,65 @@ bool setup_offer_due(const Mapping& m, const std::string& guid, const std::strin
     return std::find(m.setup_declined.begin(), m.setup_declined.end(), key) == m.setup_declined.end();
 }
 
-input::PadState combine(const input::PadState& a, const input::PadState& b) {
-    input::PadState s = a;
+void set_menu_buttons(input::PadState& s, uint32_t menu) {
+    s.menu_on = menu & ~s.buttons;
+    s.menu_off = s.buttons & ~menu;
+}
+
+void merge_buttons(input::PadState& s, const input::PadState& b) {
+    const uint32_t menu = menu_buttons(s) | menu_buttons(b);
     s.buttons |= b.buttons;
     s.virt |= b.virt;
+    set_menu_buttons(s, menu);
+}
+
+uint32_t MenuGate::apply(const input::PadState& s, bool play) {
+    const uint32_t out = play ? s.buttons : menu_buttons(s);
+    if (in_play >= 0 && play != (in_play != 0))
+        held_back |= out & ~last & (s.menu_on | s.menu_off);  // only what the menu bindings change
+    in_play = play ? 1 : 0;
+    held_back &= out;  // let go: free again
+    last = out & ~held_back;
+    return last;
+}
+
+std::array<int, 4> menu_faces(const std::array<int, kActionCount>& pad) {
+    auto filled = pad;
+    for (int i = 0; i < 4; i++)
+        if (filled[kA + i] == kPadNone) filled[kA + i] = kFaceByPosition[i];
+    const auto v = menu_view(filled);
+    return {v[kA], v[kB], v[kX], v[kY]};
+}
+
+input::PadState combine(const input::PadState& a, const input::PadState& b) {
+    input::PadState s = a;
+    merge_buttons(s, b);
     if (b.lx * b.lx + b.ly * b.ly > s.lx * s.lx + s.ly * s.ly) { s.lx = b.lx; s.ly = b.ly; }
     if (b.rx * b.rx + b.ry * b.ry > s.rx * s.rx + s.ry * s.ry) { s.rx = b.rx; s.ry = b.ry; }
     return s;
+}
+
+void apply_slow_walk(input::PadState& s, float share) {
+    if (!(s.virt & input::kVirtSlowWalk)) return;
+    share = std::clamp(share, kMinSlowWalk, kMaxSlowWalk);
+    s.lx *= share;  // a uniform scale: the vector's length becomes share of it, its direction stays
+    s.ly *= share;
+}
+
+std::string stick_readout(const float values[kPadCount], bool right, float x, float y) {
+    const int first = right ? kPadRSUp : kPadLSUp;  // up, down, left, right
+    static const char* const arrows[4] = {"\u2191", "\u2193", "\u2190", "\u2192"};
+    std::string out;
+    char b[32];
+    for (int q = 0; q < 4; q++) {
+        const float v = std::clamp(values[first + q], 0.0f, 1.0f);
+        if (v <= 0.02f) continue;
+        std::snprintf(b, sizeof b, "%s%s%.2f", out.empty() ? "" : " ", arrows[q], v);
+        out += b;
+    }
+    if (out.empty()) return out;
+    std::snprintf(b, sizeof b, " \u00B7 %.2f", std::min(1.0f, std::sqrt(x * x + y * y)));
+    return out + b;
 }
 
 // ---- virtual actions on game buttons
@@ -1056,14 +1403,13 @@ bool bind_virtual(Mapping& m, int v, int pad, Displace d) {
         // the other virtual action there (Jump and the moon jump sit together on L1 by default) comes
         // along to the new input: on one input the moon jump wins while it is on
         for (int o = kFirstVirtual; o < kActionCount; o++)
-            if (o != v && to[i] != kPadNone && m.pad[o] == to[i]) m.pad[o] = pad;
+            if (o != v && is_jump(o) && is_jump(v) && to[i] != kPadNone && m.pad[o] == to[i]) m.pad[o] = pad;
     }
     m.pad[v] = pad;
     return true;
 }
 
-uint32_t play_buttons(const Mapping& m, uint32_t b, bool in_play) {
-    if (in_play && !m.l_turns_page) b &= ~input::kL;
+uint32_t play_buttons(const Mapping& m, uint32_t b, bool in_play, uint32_t acting_virt) {
     auto shares = [&](int f, int g) {
         if (m.pad[f] != kPadNone && m.pad[f] == m.pad[g]) return true;
         for (const auto& c : m.controllers)  // a controller's own bindings count as well
@@ -1072,6 +1418,15 @@ uint32_t play_buttons(const Mapping& m, uint32_t b, bool in_play) {
             if (k != kNoKey && (m.keys[g][0] == k || m.keys[g][1] == k)) return true;
         return false;
     };
+    // L leaves in play only while it would also jump: a Jump / moon jump input that acts now (its mod or
+    // cheat on, held this poll) and shares an input with L. Otherwise L turns the GamePad page as on the
+    // Wii U, whichever game window is in front (issue #406).
+    if (in_play && !m.l_turns_page && (b & input::kL))
+        for (int v = kFirstVirtual; v < kActionCount; v++)
+            if ((acting_virt & action_virtual(v)) && shares(kL, v)) {
+                b &= ~input::kL;
+                break;
+            }
     for (int f : {(int)kL, (int)kDDown}) {
         const uint32_t fb = action_bit(f);
         if (!(b & fb)) continue;
@@ -1247,9 +1602,13 @@ static PadPreset read_preset(const Json* j) {
     if (!j || j->type != Json::Obj) return p;
     if (auto* g = j->get("gamecube"); g && g->type == Json::Bool) p.gamecube = g->b;
     if (auto* a = j->get("automatic"); a && a->type == Json::Bool) p.saved_auto = a->b;
-    if (auto* a = j->get("previous"); a && a->type == Json::Arr && a->arr.size() == kActionCount) {
+    // a save from before the slow walk (issue #626) or the menu bindings (issue #858) lists fewer actions:
+    // they had no controller input
+    if (auto* a = j->get("previous"); a && a->type == Json::Arr && (a->arr.size() == kActionCount || a->arr.size() == kMenuConfirm ||
+                                                              a->arr.size() == kSlowWalk)) {
         p.saved = true;
-        for (int i = 0; i < kActionCount; ++i) {
+        p.previous.fill(kPadNone);
+        for (int i = 0; i < (int)a->arr.size(); ++i) {
             const auto& v = a->arr[i];
             int b = v.type == Json::Str ? pad_from_id(v.s) : -1;
             if (b < 0) { p.saved = false; p.previous = {}; break; }
@@ -1277,19 +1636,32 @@ std::string to_json(const Mapping& m) {
         o += a + 1 < kActionCount ? ",\n" : "\n";
     }
     // button prompts: written only when not the default, as face_layout
-    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard"};
+    static const char* const kPromptIds[] = {"auto", "original", "xbox", "playstation", "gamecube", "keyboard", "nintendo"};
     static const char* const kShoulderIds[] = {"auto", "nintendo", "numbered", "xbox"};
     std::string prompts;
     if (m.prompts != Mapping::Prompts::kAuto)
         prompts += std::string(",\n    \"button_prompts\": \"") + kPromptIds[(int)m.prompts] + "\"";
     if (m.shoulder_names != Mapping::ShoulderNames::kAuto)
         prompts += std::string(",\n    \"shoulder_names\": \"") + kShoulderIds[(int)m.shoulder_names] + "\"";
-    if (!m.prompt_colours) prompts += ",\n    \"button_colours\": false";
+    // #584: "face_colours" when not Xbox; Off also keeps the older "button_colours": false, so an
+    // older build reads it as off (GameCube reads there as on, the Xbox colours)
+    if (m.face_colours == Mapping::FaceColours::kOff) prompts += ",\n    \"face_colours\": \"off\",\n    \"button_colours\": false";
+    if (m.face_colours == Mapping::FaceColours::kGameCube) prompts += ",\n    \"face_colours\": \"gamecube\"";
     if (!m.prompt_text_colours) prompts += ",\n    \"button_text_colours\": false";
     // issue #267: written only when on (files without it stay as they were)
     if (m.background_controllers) prompts += ",\n    \"background_controllers\": true";
+    // issue #757: written only when not Automatic
+    if (m.home_button != Mapping::HomeButton::kAuto)
+        prompts += std::string(",\n    \"home_button\": \"") + (m.home_button == Mapping::HomeButton::kOn ? "on" : "off") + "\"";
+    // issue #604: written only when on
+    if (m.invert_camera_x) prompts += ",\n    \"invert_camera_x\": true";
     if (m.l_turns_page) prompts += ",\n    \"l_turns_gamepad_page\": true";
     if (!m.settings_pause_page) prompts += ",\n    \"settings_pause_page\": false";
+    if (m.slow_walk_share != kDefaultSlowWalk) {  // issue #626: older files and untouched ones stay without it
+        char share[64];
+        snprintf(share, sizeof share, ",\n    \"slow_walk_share\": %.3g", m.slow_walk_share);
+        prompts += share;
+    }
     char opt[320];
     snprintf(opt, sizeof opt,
              "  },\n  \"options\": {\n    \"format\": 2,\n    \"stick_deadzone\": %.3g,\n"
@@ -1422,10 +1794,15 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             m.left_range = std::clamp((float)r->n, kMinStickRange, kMaxStickRange);
         if (const Json* r = op->get("right_stick_range"); r && r->type == Json::Num)
             m.right_range = std::clamp((float)r->n, kMinStickRange, kMaxStickRange);
+        if (const Json* r = op->get("slow_walk_share"); r && r->type == Json::Num)  // issue #626
+            m.slow_walk_share = std::clamp((float)r->n, kMinSlowWalk, kMaxSlowWalk);
         if (const Json* i = op->get("file_select_quit"); i && i->type == Json::Bool) m.file_select_quit = i->b;
         if (const Json* i = op->get("skip_controller_selection"); i && i->type == Json::Bool) m.skip_controller_selection = i->b;
         if (const Json* i = op->get("invert_camera_y"); i && i->type == Json::Bool) m.invert_camera_y = i->b;
+        if (const Json* i = op->get("invert_camera_x"); i && i->type == Json::Bool) m.invert_camera_x = i->b;
         if (const Json* i = op->get("background_controllers"); i && i->type == Json::Bool) m.background_controllers = i->b;
+        if (const Json* h = op->get("home_button"); h && h->type == Json::Str)  // issue #757; unknown: Automatic
+            m.home_button = h->s == "on" ? Mapping::HomeButton::kOn : h->s == "off" ? Mapping::HomeButton::kOff : Mapping::HomeButton::kAuto;
         if (const Json* i = op->get("l_turns_gamepad_page"); i && i->type == Json::Bool) m.l_turns_page = i->b;
         if (const Json* i = op->get("settings_pause_page"); i && i->type == Json::Bool) m.settings_pause_page = i->b;
         // only "automatic" is stored: the two manual presets are the shape of the face bindings
@@ -1437,6 +1814,7 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             else if (p->s == "playstation") m.prompts = Mapping::Prompts::kPlayStation;
             else if (p->s == "gamecube") m.prompts = Mapping::Prompts::kGameCube;
             else if (p->s == "keyboard") m.prompts = Mapping::Prompts::kKeyboard;
+            else if (p->s == "nintendo") m.prompts = Mapping::Prompts::kNintendo;
             else if (p->s != "auto") warn += "unknown button_prompts \"" + p->s + "\"; ";
         }
         if (const Json* n = op->get("shoulder_names"); n && n->type == Json::Str) {
@@ -1445,7 +1823,15 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
             else if (n->s == "xbox") m.shoulder_names = Mapping::ShoulderNames::kXbox;
             else if (n->s != "auto") warn += "unknown shoulder_names \"" + n->s + "\"; ";
         }
-        if (const Json* c = op->get("button_colours"); c && c->type == Json::Bool) m.prompt_colours = c->b;
+        // the older on/off "button_colours" (Xbox / Off), then "face_colours" over it (#584)
+        if (const Json* c = op->get("button_colours"); c && c->type == Json::Bool)
+            m.face_colours = c->b ? Mapping::FaceColours::kXbox : Mapping::FaceColours::kOff;
+        if (const Json* c = op->get("face_colours"); c && c->type == Json::Str) {
+            if (c->s == "off") m.face_colours = Mapping::FaceColours::kOff;
+            else if (c->s == "xbox") m.face_colours = Mapping::FaceColours::kXbox;
+            else if (c->s == "gamecube") m.face_colours = Mapping::FaceColours::kGameCube;
+            else warn += "unknown face_colours \"" + c->s + "\"; ";
+        }
         if (const Json* c = op->get("button_text_colours"); c && c->type == Json::Bool) m.prompt_text_colours = c->b;
     }
     m.preset = read_preset(root.get("pad_preset"));
@@ -1549,16 +1935,21 @@ static Mapping g_map = Mapping::defaults();
 static std::atomic<uint32_t> g_gen{1};
 static std::atomic<bool> g_skip_controller_selection{true};
 static std::atomic<bool> g_background_controllers{false};
+static std::atomic<Mapping::HomeButton> g_home_button{Mapping::HomeButton::kAuto};
 static std::atomic<bool> g_file_select_quit{true};
 static std::atomic<bool> g_invert_camera_y{false};
+static std::atomic<bool> g_invert_camera_x{false};
 static std::atomic<bool> g_l_turns_page{false};
 static std::atomic<bool> g_settings_pause_page{true};
+static std::atomic<float> g_slow_walk_share{kDefaultSlowWalk};
 // format 1 (or no file) at startup: the old Jump anywhere button is still to be applied
 static std::mutex g_legacy_mu;
 static bool g_loaded = false, g_legacy = true;
 static uint32_t g_legacy_bit = 0;
 static std::mutex g_active_mu;
 static std::string g_active_guid, g_active_name;
+static std::atomic<int> g_active_family{(int)PadFamily::kUnknown};
+static std::atomic<int> g_active_gamecube{-1};  // -1: no controller in use
 
 // the dominant pad's labels as note_face_labels last reported them (its own lock: set_current
 // takes g_mu)
@@ -1569,12 +1960,18 @@ static FaceLabel g_labels[4] = {FaceLabel::kUnknown, FaceLabel::kUnknown, FaceLa
 static std::atomic<int> g_family{(int)PadFamily::kUnknown};
 static std::atomic<bool> g_gamecube_pad{false};
 
-PadFamily pad_family() { return (PadFamily)g_family.load(std::memory_order_relaxed); }
+PadFamily pad_family() {
+    const int active = g_active_family.load(std::memory_order_relaxed);
+    return (PadFamily)(active != (int)PadFamily::kUnknown ? active : g_family.load(std::memory_order_relaxed));
+}
 void note_gamecube(bool detected) {
     if (g_gamecube_pad.exchange(detected, std::memory_order_relaxed) != detected)
         g_gen.fetch_add(1, std::memory_order_relaxed);
 }
-bool gamecube_pad() { return g_gamecube_pad.load(std::memory_order_relaxed); }
+bool gamecube_pad() {
+    const int active = g_active_gamecube.load(std::memory_order_relaxed);
+    return active >= 0 ? active != 0 : g_gamecube_pad.load(std::memory_order_relaxed);
+}
 
 void note_face_labels(const FaceLabel labels[4]) {
     Mapping m = current();
@@ -1584,10 +1981,9 @@ void note_face_labels(const FaceLabel labels[4]) {
     }
     // the prompts follow the family (button_glyphs re-reads the style on a new generation). An
     // unplugged pad (all unknown) keeps the last family, as the Automatic face preset keeps its choice.
-    if (const PadFamily f = pad_family_from_labels(labels); f != PadFamily::kUnknown && f != pad_family()) {
-        g_family.store((int)f, std::memory_order_relaxed);
+    if (const PadFamily f = pad_family_from_labels(labels);
+        f != PadFamily::kUnknown && g_family.exchange((int)f, std::memory_order_relaxed) != (int)f)
         g_gen++;
-    }
     if (!m.face_auto) return;
     int out[4];
     if (!face_bindings_from_labels(labels, out)) return;
@@ -1659,12 +2055,75 @@ void adopt_legacy_jump_button(uint32_t vpad_bit) {
     }
 }
 
-void set_active_controller(const std::string& guid, const std::string& name) {
+bool DeviceTracker::update(bool keys, bool pad, uint64_t now_ms) {
+    const bool key_press = keys && !keys_held, pad_press = pad && !pad_held;
+    keys_held = keys;
+    pad_held = pad;
+    // a press of one device alone names it; both at once (or none) leave the choice as it is
+    if (key_press != pad_press) {
+        const InputDevice pressed = key_press ? InputDevice::kKeyboardMouse : InputDevice::kController;
+        pending = pressed == device ? InputDevice::kNone : pressed;  // the device in use again: stay
+    }
+    if (pending == InputDevice::kNone) return false;
+    if (device != InputDevice::kNone && now_ms - switched_ms < kDwellMs) return false;
+    device = pending;
+    pending = InputDevice::kNone;
+    switched_ms = now_ms;
+    return true;
+}
+
+bool device_input_active(const input::PadState& s) {
+    constexpr float kHalf = 0.5f;  // above stick drift and a thumb resting on the stick
+    return s.buttons || s.virt || std::fabs(s.lx) > kHalf || std::fabs(s.ly) > kHalf || std::fabs(s.rx) > kHalf ||
+           std::fabs(s.ry) > kHalf;
+}
+
+static std::mutex g_device_mu;
+static DeviceTracker g_device;
+static std::atomic<int> g_input_device{(int)InputDevice::kNone};
+
+void note_device_input(const input::PadState& keys, const input::PadState& pad) {
+    static const auto start = std::chrono::steady_clock::now();
+    const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - start).count();
+    const bool k = device_input_active(keys), p = device_input_active(pad);
+    InputDevice now_device;
+    {
+        std::lock_guard<std::mutex> lk(g_device_mu);
+        if (!g_device.update(k, p, now)) return;
+        now_device = g_device.device;
+    }
+    if (g_input_device.exchange((int)now_device, std::memory_order_relaxed) == (int)now_device) return;
+    // (only Automatic prompts read it; a switch rebuilds the cached text once, button_glyphs::style)
+    if (current().prompts == Mapping::Prompts::kAuto)
+        fprintf(stderr, "[input] Automatic prompts: %s\n",
+                now_device == InputDevice::kKeyboardMouse ? "keyboard / mouse" : "controller");
+    g_gen++;
+}
+
+InputDevice input_device() { return (InputDevice)g_input_device.load(std::memory_order_relaxed); }
+
+void set_input_device_for_test(InputDevice d) {
+    {
+        std::lock_guard<std::mutex> lk(g_device_mu);
+        g_device = DeviceTracker{};
+        g_device.device = d;
+    }
+    if (g_input_device.exchange((int)d, std::memory_order_relaxed) != (int)d) g_gen++;
+}
+
+void set_active_controller(const std::string& guid, const std::string& name, PadFamily family, bool gamecube) {
+    const bool none = guid.empty() && name.empty();
+    const int f = none ? (int)PadFamily::kUnknown : (int)family, gc = none ? -1 : (int)gamecube;
     std::lock_guard<std::mutex> lk(g_active_mu);
-    if (g_active_guid == guid && g_active_name == name) return;
+    if (g_active_guid == guid && g_active_name == name && g_active_family.load(std::memory_order_relaxed) == f &&
+        g_active_gamecube.load(std::memory_order_relaxed) == gc)
+        return;
     g_active_guid = guid;
     g_active_name = name;
-    g_gen++;  // the game's prompts follow the bindings of the controller in use (button_glyphs::style)
+    g_active_family.store(f, std::memory_order_relaxed);
+    g_active_gamecube.store(gc, std::memory_order_relaxed);
+    g_gen++;  // the game's prompts follow the controller in use (button_glyphs::style)
 }
 void active_controller(std::string& guid, std::string& name) {
     std::lock_guard<std::mutex> lk(g_active_mu);
@@ -1693,23 +2152,38 @@ void set_current(const Mapping& requested, bool save) {
         // writer overwrite a newer value, leaving the camera inverted while
         // current().invert_camera_y is false until another mapping update.
         g_invert_camera_y = m.invert_camera_y;
+        g_invert_camera_x = m.invert_camera_x;
     }
     g_skip_controller_selection = m.skip_controller_selection;
     g_background_controllers = m.background_controllers;
+    g_home_button = m.home_button;
     g_file_select_quit = m.file_select_quit;
     g_l_turns_page = m.l_turns_page;
     g_settings_pause_page = m.settings_pause_page;
+    g_slow_walk_share = m.slow_walk_share;
     g_gen++;
     if (save && !save_file(default_path(), m))
         fprintf(stderr, "[input] could not save controls to %s\n", default_path().c_str());
 }
 
 uint32_t generation() { return g_gen.load(); }
+
+void set_menu_context(bool menus) {
+    if (g_menu_context.exchange(menus, std::memory_order_relaxed) == menus) return;
+    // only a set with menu bindings looks different in menus: then the prompts are rebuilt once (button_glyphs)
+    const Mapping m = current();
+    bool any = has_menu_bindings(m);
+    for (const auto& c : m.controllers) any = any || menu_pads(c.pad)[0] != kPadNone || menu_pads(c.pad)[1] != kPadNone;
+    if (any) g_gen++;
+}
 bool file_select_quit() { return g_file_select_quit.load(std::memory_order_relaxed); }
 bool skip_controller_selection() { return g_skip_controller_selection.load(std::memory_order_relaxed); }
 bool background_controllers() { return g_background_controllers.load(std::memory_order_relaxed); }
+Mapping::HomeButton home_button() { return g_home_button.load(std::memory_order_relaxed); }
 bool invert_camera_y() { return g_invert_camera_y.load(std::memory_order_relaxed); }
+bool invert_camera_x() { return g_invert_camera_x.load(std::memory_order_relaxed); }
 bool settings_pause_page() { return g_settings_pause_page.load(std::memory_order_relaxed); }
+float slow_walk_share() { return g_slow_walk_share.load(std::memory_order_relaxed); }
 bool l_turns_page() { return g_l_turns_page.load(std::memory_order_relaxed); }
 
 }  // namespace input_map

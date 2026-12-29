@@ -235,6 +235,10 @@ with their content:
   runs once per displayed frame. Use `wwhd_logic_dt()` for anything time-based, and don't
   count displayed frames as game steps.
 - Calling convention is the game's: arguments in r3–r10 / f1–f8, results in r3/r4/f1.
+- Don't rely on the guest stack layout of a hooked function's callers, and don't walk the back
+  chain through them. In the decomp build, decompiled functions call each other natively and
+  leave no guest frame (`WWHD_DECOMP_NATIVE=0` turns this off). Hooking any function, at start-up
+  or later, is unaffected.
 
 ## Game functions, data and objects
 
@@ -260,6 +264,27 @@ the port translates hook targets, game calls, function pointers and `WWHD_GAME_D
 references to the EU build. Functions that differ or don't exist in EU are refused with an
 error naming them. Don't cast integers to pointers (that hard-codes a USA address), and only
 use object fields that are the same in both versions.
+
+**Japanese installs.** The same translation applies. The Japanese build also moved some members of
+the play object (`wwhd_play_get()`, `g_dComIfG_gameInfo`), so the SDK's `WWHD_PLAY_*_OFFSET` values
+are resolved for the build when the mod is installed. For a member the SDK doesn't name, declare it
+once at file scope and use its USA offset:
+
+```c
+WWHD_GAME_INFO_MEMBER(0x5B2C);
+u8* slot = wwhd_play_get() + WWHD_GAME_INFO_OFFSET(0x5B2C);
+```
+
+Write the offset in hex with `0x`: the macro keeps its text, and the translator refuses an offset
+without the prefix rather than read `100` as `0x100`. These offsets are fixed when the mod is linked,
+so they can initialize variables but can't be case labels, array sizes or static asserts. On the
+Japanese build, the translator refuses any mod whose code adds a raw unrelocated offset between
+`0x5AB0` and `0x62F7` (use `WWHD_GAME_INFO_OFFSET`), as well as any mod built with an older SDK that
+calls or hooks `wwhd_play_get` or addresses `g_dComIfG_gameInfo`. Mods rebuilt with this SDK
+(`__wwhd_ginfo_*`, `guestmod-0.4`) won't load on older ports (`0.5.1` and earlier): set
+`"minimum_manager_version": "1.13.0"` in `manifest.json` and `"port_versions": {"minimum": "0.5.2"}`
+in the catalogue entry (and omit `"builds"` in a shared `index.json` when the mod supports all three
+builds, since `0.5.1` and earlier reject `index.json` if any entry's `"builds"` lists `"JP"`).
 
 ### Native save event flags
 
@@ -303,10 +328,11 @@ service requirement and do not change how ordinary saves are loaded.
 | `wwhd_item_action_dispatch` | Preserve quick-use bookkeeping immediately before an eligible native ready hookshot, rope or boomerang action; takes Link and item ID, preserves CPU context and writes no global input/equipment |
 | `wwhd_item_ready_trigger` | Preserve the port’s local quick-use predicate after a native ready-item query; takes Link and the original result, changes no global pad input |
 | `wwhd_input_filter_register` | Change the controller state the game reads, below |
-| `wwhd_touch_register`, `wwhd_touch_claim` | Touches (or mouse clicks) on parts of the TV picture your mod claims, and pinches there, below |
+| `wwhd_touch_register`, `wwhd_touch_claim` | Touches (or mouse clicks) on parts of the TV or GamePad picture your mod claims, and pinches on the TV picture, below |
 | `wwhd_screen_point` | Where the drawn camera shows a point of the world, in the touches' layout units, below |
 | `wwhd_mic_open`, `_close`, `_state`, `_pitch` | The microphone's pitch, for an option the player turned on (asks for permission then), below |
 | `wwhd_file_read`, `wwhd_file_write` | Flat file names in your mod's own data folder, at most 1 MiB per call; write replaces the file; return bytes or -1 |
+| `wwhd_asset_read` | Read-only parts of a file in your own package's `assets/` (`"assets/<flat name>"`, readable types: `.rmc`), from an offset, at most 1 MiB per call; returns bytes, 0 at the end, -1 on failure. Streaming, below |
 | `wwhd_logic_dt`, `wwhd_logic_step` | Length of the current logic step in seconds (60 fps modes included) and the step counter |
 | `wwhd_setting_get`, `wwhd_setting_changed` | Read-only port settings, below |
 | `wwhd_hud_*` | Drawing on screen, below |
@@ -352,6 +378,27 @@ on-screen stick, no talk by touch. It stays yours until it lifts, even outside t
 overlap the newest wins. Claim only while your feature shows something to touch, and remove the claim (an
 empty rectangle, x1 <= x0) when it doesn't, so the player's thumbs work the game again. Events arrive at the
 next controller read, before the input filters, so a touch can become a button in the same read.
+
+**Touches on the GamePad picture.** `wwhd_touch_claim(WWHD_TOUCH_GAMEPAD | slot, x0, y0, x1, y1)` claims a
+rectangle of the GamePad picture in its touch coordinates: 854 x 480 from the top left, +y down. It works wherever the GamePad
+shows: a GamePad window, a phone, or One screen mode. The rules are the TV picture's: register the callback
+first; a finger that lands in a claim goes only to your callback until it lifts, even outside the rectangle;
+the newest claim wins where claims overlap; remove a claim with an empty rectangle. The game and the port's own
+GamePad pages don't see that finger, and neither do the input filters (`touch` stays 0). Its events have
+`WWHD_TOUCH_GAMEPAD` added to `kind` (`WWHD_TOUCH_GAMEPAD | WWHD_TOUCH_DOWN`, and so on), so one callback can
+tell the pictures apart. The GamePad's 8 slots are separate from the TV picture's. There are no pinches on the
+GamePad picture. Hosts from before mod manager 1.12.0 refuse such a slot and return 0, so the return value is
+the feature test: fall back to something else there, or set `"minimum_manager_version": "1.12.0"`.
+
+```c
+static void touched(const wwhd_touch_event* e) {
+    if (e->kind == (WWHD_TOUCH_GAMEPAD | WWHD_TOUCH_UP)) answer(e->x, e->y);  /* a tap on our button */
+}
+/* while the prompt is up (0 on older hosts: fall back): */
+claimed = wwhd_touch_claim(WWHD_TOUCH_GAMEPAD | 0, 190, 300, 680, 370);
+/* when it closes: */
+wwhd_touch_claim(WWHD_TOUCH_GAMEPAD | 0, 0, 0, 0, 0);
+```
 
 **Pinches.** A second finger next to your mod's finger (Android, with the on-screen controls shown or hidden), or the
 mouse wheel over one of your claims (desktop), comes as `WWHD_TOUCH_PINCH` with `x` = the spread now divided by the
@@ -409,20 +456,23 @@ settings once per logic step.
 
 | Key | Type | Values |
 | --- | --- | --- |
-| `input.face_layout` | STRING | `position`, `labels`, `custom` |
+| `input.face_layout` | STRING | `position`, `labels`, `custom`: the face layout of the bindings the controller in use plays with, with a face taken by Jump anywhere, the moon jump or Slow walk put back. Not the prompt glyph family (Xbox letters, PlayStation or GameCube art), which the Prompts setting chooses |
 | `input.controller_mode` | STRING | `gamepad`, `pro` |
 | `game.language` | U32 | Wii U language code 0–11 in use (set at startup) |
 | `game.build` | STRING | `USA`, `EU` |
 | `display.drc_mode` | STRING | `window`, `pip`, `auto`, `off`, `gamepad` |
-| `display.aspect` | F64 | Aspect ratio of the current frame |
+| `display.aspect` | F64 | Aspect ratio of the current frame (the game's picture) |
+| `display.hud_aspect` | F64 | Aspect ratio the game's HUD is laid out in: equal to `display.aspect`, or narrower when Graphics > Constrain HUD to aspect ratio constrains the HUD. Missing on older ports: fall back to `display.aspect` |
 | `render.interp_fps` | U32 | Frame rate shown: 30 or the interpolation rate |
 | `render.true60` | BOOL | Always 0: True 60 was retired; kept so older mods still read a value. `wwhd_logic_dt` is one 30 Hz step (1/30 s) in every mode |
+| `randomizer.active` | BOOL | 1 when the game being played is a randomized seed (made in setup or imported from the official randomizer), 0 for the game as it is. Missing on older ports |
+| `randomizer.permalink` | STRING | The seed's randomizer permalink, which carries its settings and seed name; an empty string when the game is not randomized or the seed has none (a seed imported from the official randomizer). Missing on older ports. A game is one run (playing another needs a restart), so the value does not change while a mod runs; its `wwhd_setting_changed` revision still changes whenever the value does |
 | `settings.<id>` | BOOL, U32 or F64 | A setting of the item menu's Settings page by its ID: switches are BOOL, choices U32 (the choice's index), numbers F64. For example `settings.camera.invert-y`, `settings.direct-camera.speed`, `settings.screen.fov` |
 
 ```c
 static char layout[16];
 if (wwhd_setting_get("input.face_layout", WWHD_SETTING_STRING, layout, sizeof layout)) {
-    /* layout holds the current preset name */
+    /* layout holds "position", "labels" or "custom" */
 }
 ```
 
@@ -458,7 +508,9 @@ WWHD_HOOK(WWHD_ADDR_daPy_Execute, register_box, (void* link)) {
   tint, rotation and alpha or additive blending. Keep elements and text in static storage or
   your heap.
 - **Coordinates:** TV 1280 × 720, GamePad 854 × 480 (`WWHD_HUD_BOTH` uses TV coordinates,
-  scaled). Anchors keep elements at the screen edges on wide screens.
+  scaled). Anchors keep elements at the screen edges on wide screens. With Graphics > Constrain
+  HUD to aspect ratio, TV edge anchors follow the chosen HUD shape instead; centre anchors do not
+  move, and the GamePad keeps its own edges.
 - **Images:** `wwhd_hud_texture(WWHD_HUD_PACKAGE, "assets/x.png")` loads your package's own
   art from `assets/` or `textures/`; `WWHD_HUD_DATA` loads from your mod's data folder.
   Keep the handle and free it with `wwhd_hud_release`. After a state load the handles are
@@ -498,6 +550,27 @@ Older hosts refuse reversed UVs and drop the whole list, so check first:
 `wwhd_hud_mirrored_images()` (the unsigned setting `hud.mirrored-images.version`) is 1 on
 hosts that draw them and 0 before. Rotation, tint, blending and clips work as for any image.
 Other element kinds keep the old rule (`u1 >= u0`, `v1 >= v0`).
+
+**Text in the game's font.** A text element is drawn in the port's font. Set its `image` to `WWHD_HUD_FONT_MESSAGE` for the font
+of the game's talks, or to `WWHD_HUD_FONT_MENU` for that of its menus, and it looks like the game's own: a name card, a sign, a
+result at the end of a minigame. Everything else about the element stays the same.
+
+```c
+static wwhd_hud_element name = {.kind = WWHD_HUD_TEXT, .size = 48, .thickness = 1, .u1 = 1, .v1 = 1, .rgba = 0xFFFFFFFF,
+                                .text = "Ophion", .text_bytes = 6, .image = WWHD_HUD_FONT_MESSAGE};
+const f32 w = wwhd_hud_text_width(name.image, name.text, name.text_bytes, name.size);  /* 0: in the port's font */
+name.x = 640 - (w ? w : 150) / 2;
+```
+
+- The letters are read from the player's running game, in its language, when they are first needed. Your package carries none.
+- A text is drawn in the port's font as a whole when the game's font isn't loaded yet, lacks one of its characters, or when it has
+  Hebrew or Arabic letters. `wwhd_hud_text_width` is 0 then, so ask it every step rather than once at the start.
+- Per list up to 16 different lines of 256 bytes each can be in the game's fonts (the same line drawn several times for an
+  outline or a shadow counts once per colour); further ones are drawn in the port's font, with a message
+  in the log. `\n` starts a new line, `size` units below. A line is composed once and kept while it is in use, so a text that stays costs nothing;
+  avoid one that is different in every step.
+- Older ports ignore the field and draw the text in their own font. `wwhd_hud_game_font()` (the unsigned setting
+  `hud.game-font.version`) is 1 where the fonts work. No new host service is imported, so the mod loads on older ports too.
 
 `WWHD_HUD_API_VERSION` is 3 (v3: mirrored images and the game's layout texts, see
 [The game's layout art](#the-games-layout-art)); the 72-byte element, the guest module ABI
@@ -635,6 +708,16 @@ The helper uses the existing `wwhd_setting_get` query transport with key
 unknown key/type, so the guest keeps working with no new import or translator
 requirement. Querying a null buffer with zero capacity reports 808 on hosts that
 support the query. The guest module ABI remains unchanged.
+
+### Which actor of a mod stage an enemy is
+
+A mod that turns a game enemy into a new one (a ChuChu into a Rime ChuChu) finds the ones a mod stage placed for
+it with `wwhd_stage_actor_tag(actor, &tag)`: pass the actor's address from a hook (its execute, say). It returns
+1 and fills `wwhd_stage_actor_tag_v1` (224 bytes: the package, stage, room, manifest id, kind and variant as
+NUL-terminated names, the actor's `appears_on_switch` and `wakes_on_switch`, a Star Gyre's `leash_m`), 0 for an
+actor no mod stage's manifest places, and -1 on an older host. It uses the same query transport (key
+`mod-stage.actor-tag.v1`, structured type 8; a request carries its size and version 1). See
+[Enemy variants for guest mods](mod-stages.md#enemy-variants-for-guest-mods).
 
 ### The game's layout art
 
@@ -976,9 +1059,11 @@ if (wwhd_item_count("old-key") > 0) wwhd_item_take("old-key", 1);  /* WWHD_ITEM_
 if (wwhd_item_used("token") > 0) { /* the player used it since the last call */ }
 ```
 
-When Link gets an item, its name and description show with the game's small get jingle. If the
-bag's pages are full (4 pages of 8 by default), the item is kept and gets a place as soon as one is
-free; the caption says so.
+When Link gets an item, its name and description show with the game's small get jingle. The game goes
+on meanwhile and Link stays the player's: the caption stands at the top of the picture the game is on, and
+closes with A, B or a tap (that press isn't Link's) or by itself after 4 to 8 seconds, by the length of the
+description. While an event of the game runs (a talk, a cutscene) it waits. If the bag's pages are full (4
+pages of 8 by default), the item is kept and gets a place as soon as one is free; the caption says so.
 
 **In the bag.** In the Delivery Bag window, R (or a tap on the page dots above the window) turns to
 the extra pages and L back; B returns to the game's eight places. A on an item offers Info, Use and
@@ -992,6 +1077,33 @@ never in the game's own item data. A save file without your mod is a normal save
 game's items only, and the buttons keep the game's items. Turning your mod on again brings its items
 back. To draw an item in the game's own places and buttons, the port lends it one of the game's
 unused item numbers for that save file; the game's data never refers to these numbers.
+
+## Item modes
+
+A mod can give one of the game's items a mode of its own, as the Hero's Bow has its fire, ice and light arrows. v1: the
+Boomerang. A mode is an item of the manifest with `"mode_of"`:
+
+```json
+{"id": "rime-boomerang", "name": "Frost", "description": "The Boomerang's frost mode: ...",
+ "icon": "assets/frost_overlay.png", "mode_of": {"item": "boomerang", "tint": "#a6d8ff"}}
+```
+
+- **Unlocking.** Owning the item unlocks the mode: give it as any item (`wwhd_item_give`, a chest's `item:<id>`, a quest's
+  reward). It is never in the Delivery Bag and has no `use`, `stack` or `hold_up`. Its get caption shows its name and
+  description. A save that had the item before it became a mode keeps it: it leaves the bag (and any button), and the mode
+  is unlocked.
+  The first time a mode is unlocked in a save file (its item given, or an old save's item converted), the Boomerang
+  changes to that mode at once; from then on the player's choice stands (the save remembers the unlock). The item still
+  counts as owned (`wwhd_item_count` returns 1), so a chest or a grant that asks first doesn't give it again.
+- **Switching.** While Link aims the Boomerang (its ready pose), ZR (the game's "R" action, as for the arrows) says
+  **Switch** and switches: the Boomerang's own mode, then each unlocked mode in turn, then its own again; the ice
+  arrow's sound for a mode, the bow's click for its own. The mode lasts for the session, as the game keeps the arrow type.
+- **The icon.** While a mode is on, the Boomerang's icon on X, Y and R, in the item menu and in the item ring is the mode's:
+  the game's own icon from the player's game files, turned toward `"tint"` (its shading kept; default white: a pale
+  version), with the item's `"icon"` drawn over it (your picture: frost, sparks; transparent where the game's icon should
+  show). Nothing of the game's icon is in your package.
+- **What the mode does** is the mod's: `wwhd_item_mode_is("<id>")` returns 1 while that mode is on (0 while it is not, or
+  while it is locked), and the mod acts on the Boomerang's throws as it likes.
 
 ## The story notebook
 
@@ -1116,8 +1228,12 @@ after the game's own bytes:
   block: the game save stays intact, the story progress is lost);
 - it is written with every game save (the block follows the game's write, through a temporary file
   that replaces the save in one step), so story progress always matches the game save: progress not
-  saved is undone by loading, like the game's own. Full save states carry it; portable save states
-  don't;
+  saved is undone by loading, like the game's own. Full save states carry it, and portable save
+  states keep the loaded Quest Log's records as they are at that moment (a mod stage's live save
+  group record included) in a file beside the state, `slotN.wwstate.records`
+  ([portable-save-states.md](portable-save-states.md#mod-progress)). Loading a state puts them into
+  the Quest Log in memory only: `cking.sav` changes with the next game save, as for the game's own
+  progress;
 - without any story progress nothing is appended: a save stays byte for byte the game's;
 - the block ends with a footer (magic, length, format version, checksum). A block whose checksum
   doesn't match is not used: the log says so and the file is copied once to
@@ -1410,7 +1526,11 @@ loads. With code mods off, neither part applies.
 
 Images must be your own artwork, never game assets: PNG, at most 2048 × 2048 and 16 MiB
 each, at most 32 per package and 16 MiB of decoded pixels in total. Invalid images make the
-installation fail.
+installation fail. These HUD limits count the images in `textures/` and `assets/` that are not
+named by the package's other features, which check them with limits of their own: a mod stage's
+room pictures (`"textures"` and `"extra_materials"` of `"stages"`, [mod-stages.md](mod-stages.md)),
+`"actor_textures"` ([SDK v3](mod-sdk-v3.md)) and the Story Notebook's look. So a dungeon's room
+pictures don't use up the HUD's 32 images and 16 MiB.
 
 ## Trust
 
@@ -1494,7 +1614,7 @@ its real catalogue metadata. Supply an installed release/data directory, regiona
 normal save and extracted HD game, the ZIP, source `catalogue.json`, an explicit
 private game-source JSON and a private output folder. The JSON maps declared game
 IDs to the player's local paths (for example `gc_wind_waker` to an RVZ); use `{}`
-for a mod without a game-source step. Run separately with `--region USA`/`EU` and
+for a mod without a game-source step. Run separately with `--region USA`/`EU`/`JP` and
 `--renderer metal`/`vulkan`; `--mode` accepts `30` and `interp60`.
 
 Before launching, the driver invokes the real installer with
@@ -1581,6 +1701,11 @@ advancing a synthesis cursor), and `WWHD_AUDIO_QUOTA` (-3). Handles are checked
 against the calling mod and never reused during the process lifetime. Numeric
 handle exhaustion fails explicitly. Submission/query/close use try-locks;
 there are no waits for a device. Open can allocate a bounded owner string.
+Each stream is a lock-free single-producer/single-consumer queue: the mixer never
+takes the service lock, so a service call never makes the mixer skip a frame and
+the mixer never makes a call return busy. `WWHD_AUDIO_BUSY` only means another
+audio call was in progress on another thread at that moment, or (from open) that
+the only free slot was closed during the mix that is running and frees up within it.
 
 The AX producer mixes copied samples into the common stereo output before its
 master gain and dump path. Mixing sums streams in 32-bit precision and saturates
@@ -1603,6 +1728,29 @@ those of the existing output backend.
 
 For bounded service-call diagnostics, `WWHD_AUDIO_STREAM_TRACE=1` logs open/submit/close
 results and epochs, never sample payloads. Leave it unset for normal operation.
+
+### Streaming from your package
+
+Music or other large data does not have to fit in the module or the heap: `wwhd_asset_read(path, offset, buffer, size)`
+reads part of a file your package ships, as the game streams its music from disc. Read the next 8-16 KB every few
+frames and feed it to your decoder (and a PCM stream, above).
+
+```c
+static u8 chunk[16384];
+static u32 at;
+s32 n = wwhd_asset_read("assets/theme.rmc", at, chunk, sizeof chunk);
+if (n > 0) { at += (u32)n; /* decode chunk[0..n) */ }
+else if (n == 0) at = 0;   /* the end: loop */
+```
+
+- `path` is `"assets/<flat name>"`: a file directly in your package's `assets/` folder. The name uses letters, digits,
+  `_`, `-` and `.`; folders, `..`, absolute paths, symlinks (and a linked `assets/` folder) are refused. Only your own
+  package is read, never another mod's.
+- Readable types: `.rmc`. Other files in `assets/` are not readable through this call.
+- At most 1 MiB per call; the buffer must lie wholly in guest memory (as `wwhd_file_read`).
+- Returns the bytes read (fewer at the end of the file), `0` at the end or an offset past it, `-1` on failure.
+- The port keeps a few of your files open between calls, so streaming does not reopen the file each time; they close
+  with your mod. The package does not change while the game runs.
 
 ### Native ACTR profiles (startup only)
 

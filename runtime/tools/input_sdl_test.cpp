@@ -2,24 +2,33 @@
 #include <SDL3/SDL.h>
 #include <atomic>
 #include <cassert>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <algorithm>
+#include <map>
+#include <optional>
 #include <string>
 #include <tuple>
+#include <vector>
+#include "motion/motion.h"
 #include "input.h"
 #include "gfx/renderer.h"
 #include "input_map.h"
 #include "rumble.h"
 #include "platform/input_sdl.h"
 #include "platform/mouse_sdl.h"
+#include "platform/window_focus.h"
+#include "platform/steam_overlay.h"
 #include "mods/mods.h"
 #include "platform/android_controller.h"
 #include "overlay/binding_capture.h"
 #include "overlay/settings_shortcut.h"
 #include "overlay/toggle_guard.h"
 #include "platform/keycodes.h"
+#include "remote_pad/remote_pad.h"
 static int audioResets=0;
 namespace audio {void flush(){++audioResets;}}
 static int savedSlot=0, loadedSlot=0, saveRequests=0, loadRequests=0;
@@ -31,11 +40,13 @@ namespace gx2 { void checkpoint_vulkan_caches(){} void checkpoint_present_observ
 namespace gfxvk { bool graphics_hotkey(char key,bool activate){if(activate){++graphicsRequests;graphicsKey=key;}return true;} }
 namespace gfx { bool drc_window_wanted(){return true;} int plusPresses=0; void display_plus_pressed(){++plusPresses;} }  // display_modes.cpp: GamePad screen while paused
 static bool mouseCamera=false, wheelOption=false;
-namespace mods { double game_time(){return 0;} void filter_pad(input::PadState&){} bool mouse_camera(){return mouseCamera;} bool first_person_wheel(){return wheelOption;} void mouse_button(int,bool){} void mouse_add(float,float){} void mouse_wheel(float){} }
-namespace interp { void set_mode(int){} uint64_t logic_steps(){return 0;} }
+namespace mods { double game_time(){return 0;} void filter_pad(input::PadState&){} bool mouse_camera(){return mouseCamera;} bool mouse_wheel_owned(){return wheelOption;} void mouse_button(int,bool){} void mouse_add(float,float){} void mouse_wheel(float){} void aim_stick_filter(input::PadState&){} }
+namespace interp { void set_mode(int){} uint64_t logic_steps(){return 0;} double input_step_offset(){return 0.0;} }
 namespace timebase { uint64_t now(){return 0;} }
 namespace game_hooks { uint64_t link_steps(){return 0;} bool state_loaded(){return false;} }  // test scenario clock (input_sdl.cpp)
 namespace test_aids { void set_origin_step(uint64_t){} void tick(double,bool){} }
+namespace t60 { void test_scenario_time(double){} }
+namespace ss { void test_origin_reseed(){} uint64_t test_scenario_paused(uint64_t){return 0;} }
 static int lockOnResets=0,quickUseResets=0,quickUseFilters=0;static bool quickUsePending=false;
 static input::PadState quickUseSample{};
 namespace mods {
@@ -43,7 +54,10 @@ namespace mods {
  void quick_use_reset(){++quickUseResets;quickUsePending=false;}
  void quick_use_filter_pad(input::PadState& s){++quickUseFilters;quickUseSample=s;if(quickUsePending){s.buttons|=input::kX;quickUsePending=false;}}
  void fast_forward_reset(){} }  // mods: release required on focus loss
-void log_msg(const char*,...){}
+// the log lines, for the tests that check what the host says (--deck-gyro)
+static std::vector<std::string> logLines;static bool keepLog=false;
+void log_msg(const char* fmt,...){if(!keepLog)return;char b[1024];va_list a;va_start(a,fmt);vsnprintf(b,sizeof b,fmt,a);va_end(a);logLines.push_back(b);}
+static int logCount(const char* part){int n=0;for(auto& l:logLines)if(l.find(part)!=std::string::npos)n++;return n;}
 // settings overlay: closed (keys reach the game and its shortcuts as before); the game's text prompt
 // (overlay/text_entry.h) shows while promptShown: overlay::key takes every key then, as the real one does
 static bool promptShown=false;static int promptKeys=0;static std::string promptText;
@@ -59,13 +73,17 @@ static double shortcutClock=0;
 // press; the overlay keeps the inputs it took from the settings shortcut and reports the poll as taken
 static bool platformShortcut=false,shortcutTook=false;static int platformShortcuts=0;
 namespace screenshot { bool key_down(int); }
-namespace overlay { void offer_controller_setup(const std::string&,const std::string&){} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
+static std::vector<std::string> setupOffers;
+namespace overlay { void test_pad_values(float*){} void offer_controller_setup(const std::string&,const std::string& name){setupOffers.push_back(name);} bool pointer_shortcut(int,bool){return false;} void set_open(bool open,OpenReason,KeyOrigin){overlayOpen=open;} void focus_lost(){}
  void poll_controller_shortcuts(const float* v){static SettingsShortcut sc;static bool latched=false;
   using namespace input_map;bool select=v[kPadOptions]>0.5f;
   if(platformShortcut&&v[kPadLB]>0.5f&&v[kPadRB]>0.5f&&select){if(!latched){latched=true;shortcutTook=true;++platformShortcuts;}}
   if(!select)latched=false;if(latched)select=false;
   const auto a=sc.poll(shortcutClock,select,v[input_map::kPadHome]>0.5f,overlayOpen);if(a!=SettingsShortcut::None)overlayOpen=a==SettingsShortcut::Open;}
  bool shortcut_took_input(){const bool took=shortcutTook;shortcutTook=false;return took;}
+ // the real filter (settings_shortcut.h) on the test's clock: Select stays from the game while a hold could open Settings
+ void hold_select_for_settings(uint64_t device,float* game){static std::map<uint64_t,SelectForGame> s;
+  game[input_map::kPadOptions]=s[device].filter(shortcutClock,game[input_map::kPadOptions],!overlayOpen);}
  bool key(int code,bool down,bool repeat,int mods,KeyOrigin){
   if(code==kVK_Escape)++escapeKeys;
   if(promptShown){++promptKeys;return true;}
@@ -161,9 +179,10 @@ static int menu_matrix(){
  key(drc,true,1,SDL_KMOD_SHIFT);key(drc,true,2);assert(saveRequests==saved&&loadRequests==loaded);promptShown=false;
  SDL_DestroyWindow(drc);SDL_DestroyWindow(tv);SDL_Quit();return 0;
 }
-// Issue #267: "Controller input when the game isn't focused". A hidden dummy-driver window never gets the
-// keyboard focus, so SDL's own focus filter is live here: a background controller press reaches the game
-// only with the option on. Keyboard and mouse are released on focus loss either way.
+// Issue #267: "Controller input in the background". A hidden dummy-driver window never gets the keyboard
+// focus, so the game is in the background here: a controller press reaches the game only with the option
+// on. Keyboard and mouse are released on focus loss either way. Since #406 SDL reads the controllers always
+// on desktop (the hint stays on) and the host applies the focus rule itself (platform/window_focus.h).
 static int background_controllers(){
  // a scratch user folder: input::init() reads controls.json from it, never the player's
  const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-267";
@@ -175,7 +194,7 @@ static int background_controllers(){
  assert(SDL_GetKeyboardFocus()==nullptr);  // the game is in the background
  input::update();
  auto hint=[]{return std::string(SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS)?SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS):"(unset)");};
- assert(!input::background_controllers()&&hint()=="0");
+ assert(!input::background_controllers()&&hint()=="1");
  static std::atomic<Uint16> motor{0};
  SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
  d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="background #267 pad";
@@ -199,11 +218,11 @@ static int background_controllers(){
   key(false);
  };
  keyboardAndMouseReleased();
- // option off: SDL drops the background press, and no rumble there
+ // option off: the host drops the background press, and no rumble there
  assert(!pressed());south(true);assert(!pressed()&&poll().buttons==0);south(false);
  const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
  rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);input::update();assert(motor==0);
- // option on (saved with the controls): the hint follows at once, at run time
+ // option on (saved with the controls): applies at once, at run time
  auto m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
  assert(input::background_controllers());
  input::update();assert(hint()=="1");
@@ -216,13 +235,115 @@ static int background_controllers(){
  // Settings never opens from a background controller press with the option on (overlay.cpp)
  assert(!overlay::controller_may_open_settings(false,true));
  assert(overlay::controller_may_open_settings(false,false)&&overlay::controller_may_open_settings(true,true));
- // off again: the hint and the drop come back
- input_map::set_current(input_map::Mapping::defaults(),false);input::update();assert(hint()=="0");
+ // off again: the drop comes back (SDL keeps reading; the host gate decides)
+ input_map::set_current(input_map::Mapping::defaults(),false);input::update();assert(hint()=="1");
  south(true);assert(!pressed());south(false);
  input::update();assert(motor==0);
  mouseCamera=false;rumble::gamepad_stop(0);
  SDL_CloseJoystick(pad);SDL_DetachVirtualJoystick(id);input::set_prompt_window(nullptr);SDL_DestroyWindow(tv);
- SDL_Quit();puts("input_sdl_test --background: hint follows the option (default off), background controller presses and rumble only with it on, keyboard and mouse released on focus loss either way: passed");
+ SDL_Quit();puts("input_sdl_test --background: option default off, background controller presses and rumble only with it on, keyboard and mouse released on focus loss either way: passed");
+ return 0;
+}
+// Issue #406: controllers keep driving the game while the GamePad window (not only the TV window) has the
+// focus; another window that is not the game's counts as the background. The dummy driver gives a window
+// the keyboard focus when it is shown (SDL_ShowWindow without a driver ShowWindow), so the focus really
+// moves between the windows here, with SDL's own focus-lost / focus-gained events.
+static int focus_rule(){
+ using window_focus::Front;
+ // the rule itself (window_focus.h): which windows count, the option, keyboard and mouse
+ static_assert(window_focus::controllers(Front::TV,false)&&window_focus::controllers(Front::GamePad,false));
+ static_assert(!window_focus::controllers(Front::None,false)&&window_focus::controllers(Front::None,true));
+ static_assert(window_focus::controllers(Front::NoWindows,false));
+ static_assert(window_focus::keyboard_and_mouse(Front::TV)&&window_focus::keyboard_and_mouse(Front::GamePad));
+ static_assert(!window_focus::keyboard_and_mouse(Front::None)&&!window_focus::keyboard_and_mouse(Front::NoWindows));
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-406";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ assert(window_focus::front(nullptr,nullptr)==Front::NoWindows);
+ auto* tv=SDL_CreateWindow("TV",32,32,SDL_WINDOW_HIDDEN);
+ auto* drc=SDL_CreateWindow("GamePad",32,32,SDL_WINDOW_HIDDEN);
+ auto* other=SDL_CreateWindow("not the game's",32,32,SDL_WINDOW_HIDDEN);  // stands for another app in front
+ assert(tv&&drc&&other);input::set_prompt_window(tv);input::set_gamepad_window(drc);
+ static std::atomic<Uint16> motor{0};
+ SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+ d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="focus #406 pad";
+ d.Rumble=[](void*,Uint16 low,Uint16){motor=low;return true;};
+ const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);
+ auto pump=[&]{SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();};
+ pump();
+ auto* pad=SDL_OpenJoystick(id);assert(pad);
+ auto front=[&]{return window_focus::front(tv,drc);};
+ auto pressA=[&](){  // the south face button
+  assert(SDL_SetJoystickVirtualButton(pad,SDL_GAMEPAD_BUTTON_SOUTH,true));pump();
+  const bool down=input::read().buttons!=0;  // (the south face button: Wii U B or A by the face layout)
+  float v[input_map::kPadCount];input::controller_values(v);assert((v[input_map::kPadA]>0.5f)==down);  // Settings sees the same
+  assert(SDL_SetJoystickVirtualButton(pad,SDL_GAMEPAD_BUTTON_SOUTH,false));pump();assert(input::read().buttons==0);
+  return down;
+ };
+ auto stick=[&](){SDL_SetJoystickVirtualAxis(pad,SDL_GAMEPAD_AXIS_LEFTX,32767);pump();const float lx=input::read().lx;
+  SDL_SetJoystickVirtualAxis(pad,SDL_GAMEPAD_AXIS_LEFTX,0);pump();return lx>0.9f;};
+ auto key=[&](SDL_Window* w,bool down){SDL_Event e{};e.type=down?SDL_EVENT_KEY_DOWN:SDL_EVENT_KEY_UP;e.key.windowID=SDL_GetWindowID(w);e.key.scancode=SDL_SCANCODE_K;input::handle_event(e);};
+ auto keyHeld=[&]{bool held[256];input::held_keys(held);return held[input_map::key_from_id("K")];};
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);
+ auto report=[&](const char* what,bool a){printf("#406 %-46s front=%-8s press %s, window_focused=%d, motor=%s\n",what,
+  front()==Front::TV?"TV":front()==Front::GamePad?"GamePad":front()==Front::None?"none":"no-wins",a?"reaches the game":"dropped",
+  (int)input::window_focused(),motor?"on":"off");};
+ // nothing shown: the game is in the background, option off
+ assert(front()==Front::None);bool a=pressA();input::update();report("no game window focused, option off:",a);
+ assert(!a&&!stick()&&!input::window_focused()&&motor==0);
+ // the TV window takes the focus
+ SDL_ShowWindow(tv);pump();assert(front()==Front::TV);
+ a=pressA();input::update();report("TV window focused, option off:",a);assert(a&&stick()&&input::window_focused()&&motor==0xFFFF);
+ key(tv,true);assert(keyHeld()&&(input::read().buttons&input::kA));
+ // a click on the GamePad window: the focus moves to it (TV focus lost, GamePad focus gained)
+ SDL_ShowWindow(drc);pump();assert(SDL_GetKeyboardFocus()==drc&&front()==Front::GamePad);
+ assert(!keyHeld()&&!(input::read().buttons&input::kA));  // keyboard: released by the TV's focus loss, as before
+ a=pressA();input::update();report("GamePad window focused, option off:",a);
+ assert(a&&stick()&&input::window_focused()&&motor==0xFFFF);  // the controller (and rumble) keep working
+ key(drc,true);assert(keyHeld());key(drc,false);  // keys typed into the GamePad window still play, as before
+ // another window that is not the game's takes the focus: background, option off
+ SDL_ShowWindow(other);pump();assert(SDL_GetKeyboardFocus()==other&&front()==Front::None);
+ assert(!keyHeld());
+ a=pressA();input::update();report("another window focused, option off:",a);assert(!a&&!stick()&&!input::window_focused()&&motor==0);
+ // option on: controllers (and rumble) play in the background; keyboard and mouse still do not count as focused
+ auto m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
+ a=pressA();input::update();report("another window focused, option on:",a);assert(a&&stick()&&!input::window_focused()&&motor==0xFFFF);
+ assert(!input::gameplay_focused());
+ // Windows (issue #406): after the click, the window system has the GamePad window in front while SDL's
+ // keyboard focus stayed empty. The controller follows the window system (SDL's own filter dropped it here).
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ SDL_HideWindow(other);SDL_HideWindow(drc);SDL_HideWindow(tv);pump();assert(SDL_GetKeyboardFocus()==nullptr&&front()==Front::None);
+ window_focus::test_set_os_foreground(drc);pump();assert(SDL_GetKeyboardFocus()==nullptr&&front()==Front::GamePad);
+ a=pressA();input::update();report("OS: GamePad in front, SDL focus empty, off:",a);assert(a&&stick()&&input::window_focused()&&motor==0xFFFF);
+ window_focus::test_set_os_foreground(other);pump();assert(front()==Front::None);  // another program's window
+ a=pressA();input::update();report("OS: another window in front, option off:",a);assert(!a&&!input::window_focused()&&motor==0);
+ window_focus::test_set_os_foreground(nullptr);
+ // back to the GamePad window with the option on, then off again
+ input_map::set_current(m,false);pump();assert(front()==Front::None);
+ SDL_ShowWindow(drc);pump();assert(front()==Front::GamePad);
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ a=pressA();input::update();report("GamePad window focused again, option off:",a);assert(a&&motor==0xFFFF);
+ // Select (Back) and Settings: the game gets Minus for a tap, on release; a hold opens Settings without it; and
+ // the tap that closes Settings doesn't reach the game either (input_sdl.cpp, overlay::hold_select_for_settings)
+ auto back=[&](bool down){assert(SDL_SetJoystickVirtualButton(pad,SDL_GAMEPAD_BUTTON_BACK,down));pump();
+  return (input::read().buttons&input::kMinus)!=0;};
+ auto later=[&](double s){shortcutClock+=s;pump();return (input::read().buttons&input::kMinus)!=0;};
+ overlayOpen=false;
+ assert(!back(true)&&!later(0.2));       // a tap: nothing while held
+ assert(back(false));                     // ... Minus on release
+ assert(!later(0.2));                     // ... for a moment only
+ assert(!back(true)&&!later(0.3)&&!later(0.3)&&overlayOpen);  // a hold: Settings opens, the game never sees Minus
+ assert(!back(false)&&!later(0.2));
+ assert(!back(true)&&!overlayOpen);       // the closing tap (Settings closes on the press) ...
+ assert(!later(0.05)&&!back(false)&&!later(0.05)&&!later(0.2));  // ... gives the game no Minus
+ printf("#527 Select: tap -> Minus on release; hold -> Settings, no Minus; closing tap -> no Minus: passed\n");
+ rumble::gamepad_stop(0);input::update();assert(motor==0);rumble::reset();
+ SDL_CloseJoystick(pad);SDL_DetachVirtualJoystick(id);input::set_gamepad_window(nullptr);input::set_prompt_window(nullptr);
+ SDL_DestroyWindow(other);SDL_DestroyWindow(drc);SDL_DestroyWindow(tv);SDL_Quit();
+ puts("input_sdl_test --focus: controllers work while the TV or the GamePad window is focused, not while another window is "
+      "(only with Controller input in the background on); keyboard follows the focus as before: passed");
  return 0;
 }
 static int gamecube_preset() {
@@ -309,6 +430,333 @@ static int gamecube_auto_prompts() {
  return 0;
 }
 
+// Issue #566: the Steam Deck under Steam Input. Steam hides the Deck's built-in controller (28DE:1205) from
+// games and gives them its virtual pad (28DE:11FF), which has no gyro. The host takes the Deck off Steam's
+// ignore list (the other entries stay) and opens it next to the virtual pad for its gyro only: its buttons
+// never reach the game (no double presses), it never rumbles, it is not listed as a controller; without the
+// virtual pad it is the normal controller; WWHD_DECK_GYRO=0 is the behaviour before. SDL virtual joysticks
+// with the Deck's and Steam's IDs stand in for the two devices (the real Deck path is Linux).
+static int deck_gyro(){
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-566";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ keepLog=true;
+ // before SDL_Init: Steam's ignore list loses the Deck only; SDL's HIDAPI Steam Deck driver on
+ const char* steamList="0x28de/0x1205,0x28de/0x1142,0x054c/0x0ce6";
+ auto sdlValue=[](const char* name){const char* h=SDL_GetHint(name);return std::string(h?h:"(unset)");};
+ set_env("WWHD_DECK_GYRO",nullptr);
+ set_env("SDL_GAMECONTROLLER_IGNORE_DEVICES",steamList);SDL_setenv_unsafe("SDL_GAMECONTROLLER_IGNORE_DEVICES",steamList,1);  // as Steam starts the game
+ input::prepare_deck_gyro(false);  // not a Deck: nothing changes
+ assert(sdlValue("SDL_GAMECONTROLLER_IGNORE_DEVICES")==steamList&&sdlValue(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK)=="(unset)");
+ set_env("WWHD_DECK_GYRO","0");input::prepare_deck_gyro(true);  // WWHD_DECK_GYRO=0: nothing changes
+ assert(sdlValue("SDL_GAMECONTROLLER_IGNORE_DEVICES")==steamList&&sdlValue(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK)=="(unset)");
+ set_env("WWHD_DECK_GYRO",nullptr);input::prepare_deck_gyro(true);
+ assert(sdlValue("SDL_GAMECONTROLLER_IGNORE_DEVICES")=="0x28de/0x1142,0x054c/0x0ce6");
+ assert(std::string(SDL_getenv_unsafe("SDL_GAMECONTROLLER_IGNORE_DEVICES"))=="0x28de/0x1142,0x054c/0x0ce6");  // SDL reads it there too
+ assert(sdlValue(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK)=="1");
+ assert(logCount("taken off Steam's controller ignore list")==1);
+ SDL_SetHintWithPriority(SDL_HINT_JOYSTICK_HIDAPI_STEAMDECK,"0",SDL_HINT_OVERRIDE);  // no real Deck in this test
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();
+ auto m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);  // a hidden window has no focus
+ auto* tv=SDL_CreateWindow("TV",32,32,SDL_WINDOW_HIDDEN);assert(tv);input::set_prompt_window(tv);
+ motion::Settings gyro;gyro.source=motion::kController;motion::set_settings(gyro);
+ // the two devices
+ static std::atomic<int> deckSensors{-1};static std::atomic<Uint16> deckMotor{0},steamMotor{0};
+ SDL_VirtualJoystickSensorDesc sensors[2]={{SDL_SENSOR_GYRO,250.f},{SDL_SENSOR_ACCEL,250.f}};
+ auto attachDeck=[&]{
+  SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+  d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="Steam Deck";
+  d.vendor_id=0x28DE;d.product_id=0x1205;d.nsensors=2;d.sensors=sensors;
+  d.SetSensorsEnabled=[](void*,bool on){deckSensors=on;return true;};
+  d.Rumble=[](void*,Uint16 low,Uint16){deckMotor=low;return true;};
+  const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);return id;};
+ auto attachSteam=[&]{
+  SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+  d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="Steam Virtual Gamepad";
+  d.vendor_id=0x28DE;d.product_id=0x11FF;
+  d.Rumble=[](void*,Uint16 low,Uint16){steamMotor=low;return true;};
+  const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);return id;};
+ auto poll=[&]{SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();return input::read();};
+ auto listed=[&](SDL_JoystickID id){for(auto& c:input::controllers())if(c.id==id)return true;return false;};
+ auto pressedA=[&]{float v[input_map::kPadCount];input::controller_values(v);return v[input_map::kPadA]>0.5f;};
+ // the Deck first (as at boot), then Steam's virtual pad: the Deck turns sensor-only
+ const SDL_JoystickID deckId=attachDeck();poll();
+ auto* deck=SDL_OpenJoystick(deckId);assert(deck);
+ assert(listed(deckId)&&deckSensors==1);  // alone it is the normal controller, its sensors on
+ SDL_JoystickID steamId=attachSteam();poll();poll();
+ auto* steam=SDL_OpenJoystick(steamId);assert(steam);
+ assert(listed(steamId)&&!listed(deckId)&&input::controllers().size()==1);
+ assert(logCount("becomes a sensor-only device")==1&&logCount("built-in controller opened for its gyro only")==1);
+ assert(deckSensors==1);  // opened again as a sensor-only device: its sensors on
+ // buttons: the Deck's never reach the game (Steam's virtual pad already has them)
+ auto press=[&](SDL_Joystick* j,SDL_GamepadButton b,bool down){assert(SDL_SetJoystickVirtualButton(j,b,down));return poll();};
+ auto p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(!pressedA()&&p.buttons==0);
+ assert(SDL_SetJoystickVirtualAxis(deck,SDL_GAMEPAD_AXIS_LEFTX,32767)&&SDL_SetJoystickVirtualAxis(deck,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,32767));
+ p=poll();assert(p.lx==0&&p.buttons==0);
+ assert(SDL_SetJoystickVirtualAxis(deck,SDL_GAMEPAD_AXIS_LEFTX,0)&&SDL_SetJoystickVirtualAxis(deck,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,0));
+ press(deck,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ p=press(steam,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressedA()&&p.buttons!=0);
+ // the same physical press arrives on both (Steam passes it on): one press, not two
+ p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressedA()&&p.buttons!=0);
+ press(steam,SDL_GAMEPAD_BUTTON_SOUTH,false);p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,false);assert(!pressedA()&&p.buttons==0);
+ // rumble: Steam's virtual pad only
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);poll();
+ assert(steamMotor==0xFFFF&&deckMotor==0);
+ rumble::gamepad_stop(0);poll();assert(steamMotor==0);
+ // the gyro: the Deck's samples drive Controller gyro (Steam's virtual pad has none); one line says so
+ const float rest[3]={0,0,0},turn[3]={0,1.f,0},g[3]={0,9.81f,0};
+ Uint64 t=1000000;
+ for(int i=0;i<200;i++){
+  SDL_SendJoystickVirtualSensorData(deck,SDL_SENSOR_ACCEL,t,g,3);
+  SDL_SendJoystickVirtualSensorData(deck,SDL_SENSOR_GYRO,t,i<150?rest:turn,3);t+=4000000;
+  poll();
+ }
+ printf("#566 gyro status: %s\n",motion::status().c_str());
+ assert(motion::status().rfind("Receiving motion",0)==0);
+ assert(logCount("Controller gyro reads the built-in controller")==1);
+ assert(motion::gyro_controllers()==1);
+ // Steam Input goes away (Steam closed): the Deck is the normal controller again, its buttons count
+ SDL_CloseJoystick(steam);SDL_DetachVirtualJoystick(steamId);poll();poll();
+ assert(listed(deckId)&&input::controllers().size()==1&&logCount("becomes the normal controller")==1);
+ p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressedA()&&p.buttons!=0);press(deck,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ // and back
+ steamId=attachSteam();poll();poll();steam=SDL_OpenJoystick(steamId);assert(steam);
+ assert(listed(steamId)&&!listed(deckId)&&logCount("becomes a sensor-only device")==2);
+ p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(!pressedA()&&p.buttons==0);press(deck,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ // no fallback line: the Deck showed up
+ assert(logCount("did not show up")==0);
+ // WWHD_DECK_GYRO=0 (the behaviour before #566): a Deck that SDL sees is a controller like any other
+ set_env("WWHD_DECK_GYRO","0");input::prepare_deck_gyro(true);
+ SDL_CloseJoystick(deck);SDL_DetachVirtualJoystick(deckId);poll();
+ const SDL_JoystickID deck2=attachDeck();poll();poll();deck=SDL_OpenJoystick(deck2);assert(deck);
+ assert(listed(deck2)&&listed(steamId)&&input::controllers().size()==2);
+ p=press(deck,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressedA());press(deck,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ set_env("WWHD_DECK_GYRO",nullptr);
+ SDL_CloseJoystick(deck);SDL_DetachVirtualJoystick(deck2);SDL_CloseJoystick(steam);SDL_DetachVirtualJoystick(steamId);poll();
+ motion::set_settings(motion::Settings{});input::set_prompt_window(nullptr);SDL_DestroyWindow(tv);
+ SDL_Quit();keepLog=false;
+ puts("input_sdl_test --deck-gyro: Steam's ignore list without the Deck (others kept), the Deck sensor-only next to Steam Input's virtual pad "
+      "(no buttons, sticks, triggers or rumble from it, not listed), its gyro drives Controller gyro, normal controller without Steam Input, WWHD_DECK_GYRO=0 as before: passed");
+ return 0;
+}
+// Issue #757: Steam's menus over the game in Gaming Mode (Steam Deck). gamescope keeps the game window
+// focused while the Steam menu, the Quick Access menu or the overlay has the input; it says so on its root
+// window (GAMESCOPE_FOCUSED_APP / GAMESCOPE_FOCUSED_APP_GFX, platform/steam_overlay.h). The controllers
+// pause then like in the background (with Controller input in the background off), held inputs are let go,
+// and the press still held when the menu closes stays Steam's until released.
+// Issue #757 follow-up: in Steam's Gaming Mode the Home / Guide button is Steam's (Steam on a Steam Deck) and
+// Steam lets it through to the game, where it opened Settings over Steam's menu. Controls > "Home / Guide
+// button" (Automatic) sets it aside there; Gaming Mode is the environment gaming_mode.h reads (simulated).
+// the phone GamePad (remote_pad.h), stubbed: what input_sdl.cpp asks of it
+namespace remote_pad {
+Pad g_stub;bool g_host_stub=false;float g_rumble_stub=-1;
+void set_host_supported(){g_host_stub=true;}
+void start_from_env(){}
+Pad pad(){return g_stub;}
+void pad_values(const Input& in,float* v){std::fill(v,v+input_map::kPadCount,0.f);if(in.buttons&kA)v[input_map::kPadA]=1;}
+void rumble(float level){g_rumble_stub=level;}
+}
+static int phone_test(){
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+#ifdef _WIN32
+ assert(!remote_pad::g_host_stub);  // the Windows server is a stub, so the option stays off there
+#else
+ assert(remote_pad::g_host_stub);
+#endif
+ auto pump=[]{input::update();return input::read();};
+ auto phone=[]{for(auto& c:input::controllers())if(c.id==remote_pad::kDeviceId)return std::optional<input::ControllerInfo>(c);return std::optional<input::ControllerInfo>();};
+ auto s=pump();assert(!phone()&&!s.touch&&s.buttons==0);
+ assert(remote_pad::g_rumble_stub==0.f);  // driven every update (still: the game asked for nothing)
+ auto& p=remote_pad::g_stub;
+ p.connected=true;p.input.controller=true;p.input.buttons=remote_pad::kA;
+ p.input.touch=true;p.input.tx=.25f;p.input.ty=.75f;
+ p.info.name="Test Pad";p.info.faces={"Button A","Button B","Button X","Button Y"};
+ s=pump();
+ const auto c=phone();
+ assert(c&&c->name==remote_pad::kControllerName&&c->values.size()==size_t(input_map::kPadCount)&&c->values[input_map::kPadA]==1.f);
+ assert(s.buttons==input::kB);  // the bottom face button, by position (the shared bindings)
+ assert(s.touch&&s.tx==.25f&&s.ty==.75f);
+ // the setup offer: on the first press after it connects, once per connection, while it is due
+ assert((setupOffers==std::vector<std::string>{remote_pad::kControllerName}));
+ p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==1);
+ auto reconnect=[&]{const auto kept=p;p=remote_pad::Pad{};s=pump();assert(!phone()&&!s.touch&&s.buttons==0);p=kept;};
+ reconnect();p.input.buttons=0;pump();assert(setupOffers.size()==1);p.input.buttons=remote_pad::kA;pump();assert(setupOffers.size()==2);
+ auto m=input_map::Mapping::defaults();m.setup_declined={input_map::controller_key("",remote_pad::kControllerName)};input_map::set_current(m,false);
+ reconnect();s=pump();assert(setupOffers.size()==2&&s.buttons==input::kB);
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ // Steam's menu has the input (Gaming Mode), background option off: the phone's buttons, touch, rumble and
+ // gyro let go (its samples come from the server thread: fed here as remote_pad.cpp does)
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);
+ motion::Settings gyro;gyro.source=motion::kDevice;motion::set_settings(gyro);
+ auto turned=[t=uint64_t(0)]()mutable{motion::vpad(false);
+  for(int i=0;i<10;i++){const float g[3]={0,3,0},a[3]={0,9.81f,0};motion::remote_sample(t+=10000000,g,a,0);}
+  const auto v=motion::vpad(false);return v.gyro.x!=0||v.gyro.y!=0||v.gyro.z!=0;};
+ pump();assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();
+ assert(phone()&&phone()->values[input_map::kPadA]==0.f&&s.buttons==0&&!s.touch);
+ assert(!turned());assert(remote_pad::g_rumble_stub==0.f);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});p.input.buttons=0;pump();p.input.buttons=remote_pad::kA;s=pump();
+ assert(phone()->values[input_map::kPadA]==1.f&&s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
+ steam_overlay::test_set_focus(steam_overlay::Focus{true,769,769});s=pump();assert(s.buttons==input::kB&&s.touch);
+ assert(turned()&&remote_pad::g_rumble_stub>0);
+ steam_overlay::test_set_focus(steam_overlay::Focus{});input_map::set_current(input_map::Mapping::defaults(),false);
+ rumble::gamepad_stop(0);pump();rumble::reset();motion::set_settings(motion::Settings{});
+ p=remote_pad::Pad{};s=pump();
+ assert(!phone()&&!s.touch&&s.buttons==0);
+ puts("phone GamePad: listed, buttons, touch, rumble, the setup offer once per connection, paused under Steam's menu (gyro and rumble too)");
+ return 0;
+}
+static int home_button_test(){
+ for(const char* v:{"XDG_CURRENT_DESKTOP","WAYLAND_DISPLAY","GAMESCOPE_WAYLAND_DISPLAY","WINE_HOST_XDG_CURRENT_DESKTOP"})set_env(v,nullptr);
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-757-home";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ keepLog=true;logLines.clear();
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+ d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="Steam Virtual Gamepad";
+ d.vendor_id=0x28DE;d.product_id=0x11FF;
+ const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);
+ auto pump=[&]{SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();return input::read();};
+ pump();auto* pad=SDL_OpenJoystick(id);assert(pad);pump();
+ auto button=[&](SDL_GamepadButton b,bool down){assert(SDL_SetJoystickVirtualButton(pad,b,down));return pump();};
+ auto home=[&]{float v[input_map::kPadCount];input::host_controller_values(v);return v[input_map::kPadHome];};
+ // a Home press (down, then up): whether it changed the menu
+ auto press=[&]{const bool before=overlayOpen;button(SDL_GAMEPAD_BUTTON_GUIDE,true);const bool held=home()>0.5f;
+  button(SDL_GAMEPAD_BUTTON_GUIDE,false);return std::make_pair(overlayOpen!=before,held);};
+ using H=input_map::Mapping::HomeButton;
+ auto choose=[](H h){auto m=input_map::Mapping::defaults();m.home_button=h;input_map::set_current(m,false);};
+ // a desktop (Automatic): Home opens and closes Settings, as before
+ overlayOpen=false;
+ auto r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ assert(logCount("Home / Guide button")==0);  // nothing to say on a desktop
+ // Steam's Gaming Mode (Automatic): the button is set aside, the menu stays closed, the game doesn't see it
+ set_env("XDG_CURRENT_DESKTOP","gamescope");
+ r=press();assert(!r.first&&!r.second&&!overlayOpen);
+ assert(logCount("Home / Guide button ignored")==1&&logCount("Steam's Gaming Mode")==1);
+ r=press();assert(!r.first&&logCount("Home / Guide button ignored")==1);  // logged once
+ // Settings is still there: held Select (View) opens it, a press closes it
+ button(SDL_GAMEPAD_BUTTON_BACK,true);shortcutClock+=0.6;pump();assert(overlayOpen);
+ button(SDL_GAMEPAD_BUTTON_BACK,false);button(SDL_GAMEPAD_BUTTON_BACK,true);assert(!overlayOpen);
+ button(SDL_GAMEPAD_BUTTON_BACK,false);shortcutClock+=0.2;pump();
+ // Proton in Gaming Mode: Wine's prefixed desktop name or gamescope's Wayland display alone count too
+ set_env("XDG_CURRENT_DESKTOP",nullptr);set_env("GAMESCOPE_WAYLAND_DISPLAY","gamescope-0");
+ r=press();assert(!r.first&&!r.second);
+ // On: read in Gaming Mode too
+ choose(H::kOn);
+ r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ assert(logCount("Home / Guide button read (On)")==1);
+ // Off: never read, on a desktop either
+ set_env("GAMESCOPE_WAYLAND_DISPLAY",nullptr);choose(H::kOff);
+ r=press();assert(!r.first&&!r.second&&!overlayOpen);
+ // Automatic on the desktop again: read
+ choose(H::kAuto);
+ r=press();assert(r.first&&r.second&&overlayOpen);r=press();assert(r.first&&!overlayOpen);
+ SDL_CloseJoystick(pad);assert(SDL_DetachVirtualJoystick(id));pump();
+ input_map::set_current(input_map::Mapping::defaults(),false);
+ std::error_code ec;std::filesystem::remove_all(userDir,ec);
+ puts("Home / Guide button: read on a desktop, set aside in Steam's Gaming Mode (Automatic), On / Off, held Select still opens Settings: passed");
+ return 0;
+}
+static int steam_overlay_test(){
+ using steam_overlay::Focus;using steam_overlay::steam_has_input;
+ // the decision (steam_overlay.h)
+ constexpr uint32_t game=3127458921u;  // a non-Steam shortcut's app id
+ static_assert(!steam_has_input(Focus{}));                                      // not gamescope
+ static_assert(!steam_has_input(Focus{true,0,0}));                              // gamescope, nothing focused yet / nested without Steam
+ static_assert(!steam_has_input(Focus{true,game,game}));                        // the game has the input
+ static_assert(steam_has_input(Focus{true,769,769}));                           // the Steam menu / Home: Steam's window in front
+ static_assert(steam_has_input(Focus{true,769,game}));                          // Quick Access menu / overlay over the game
+ static_assert(steam_has_input(Focus{true,0,game}));                            // an overlay window without an app id has the input
+ static_assert(!steam_has_input(Focus{false,769,game}));                        // not a gamescope root: ignored
+ // the rule (window_focus.h): Steam's menu counts as the background
+ using window_focus::Front;
+ static_assert(window_focus::controllers(Front::TV,false,false)&&!window_focus::controllers(Front::TV,false,true));
+ static_assert(!window_focus::controllers(Front::GamePad,false,true)&&!window_focus::controllers(Front::NoWindows,false,true));
+ static_assert(window_focus::controllers(Front::TV,true,true)&&window_focus::controllers(Front::None,true,true));  // option on: keeps playing
+ static_assert(window_focus::controllers(Front::TV,false));  // the two-argument form as before (#406)
+ // gamescope's root window as properties (a mocked X server): missing, empty and set
+ std::map<std::string,std::vector<uint32_t>> root;
+ auto reader=[&](const char* name)->std::optional<std::vector<uint32_t>>{auto i=root.find(name);if(i==root.end())return std::nullopt;return i->second;};
+ assert(!steam_overlay::read_focus(reader).gamescope);  // a desktop X server: no gamescope root
+ root["GAMESCOPE_FOCUSED_APP"]={769};  // without GAMESCOPE_FOCUSABLE_APPS it is not gamescope's root (the game's own Xwayland)
+ assert(!steam_has_input(steam_overlay::read_focus(reader)));
+ root["GAMESCOPE_FOCUSABLE_APPS"]={769,game};root["GAMESCOPE_FOCUSED_APP"]={game};root["GAMESCOPE_FOCUSED_APP_GFX"]={game};
+ Focus f=steam_overlay::read_focus(reader);assert(f.gamescope&&f.app==game&&f.app_gfx==game&&!steam_has_input(f));
+ root["GAMESCOPE_FOCUSED_APP"]={769};assert(steam_has_input(steam_overlay::read_focus(reader)));         // Quick Access menu
+ root["GAMESCOPE_FOCUSED_APP"]={};assert(steam_has_input(steam_overlay::read_focus(reader)));            // empty: gamescope wrote 0 items
+ root["GAMESCOPE_FOCUSED_APP"]={769};root["GAMESCOPE_FOCUSED_APP_GFX"]={769};assert(steam_has_input(steam_overlay::read_focus(reader)));  // Steam menu
+ root.erase("GAMESCOPE_FOCUSED_APP");root.erase("GAMESCOPE_FOCUSED_APP_GFX");assert(!steam_has_input(steam_overlay::read_focus(reader)));  // gamescope without Steam (nested)
+ // where to look, and when
+ assert((steam_overlay::candidate_displays(nullptr,":1")==std::vector<std::string>{":1",":0",":2"}));
+ assert((steam_overlay::candidate_displays(":5",":0")==std::vector<std::string>{":5",":0",":1",":2"}));
+ assert((steam_overlay::candidate_displays("",nullptr)==std::vector<std::string>{":0",":1",":2"}));
+ assert(steam_overlay::wanted(true,nullptr)&&steam_overlay::wanted(true,"1")&&!steam_overlay::wanted(true,"0")&&!steam_overlay::wanted(true,"off"));
+ assert(!steam_overlay::wanted(false,nullptr));
+ // the host: a focused TV window and a controller, while gamescope's answer changes
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-757";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ keepLog=true;logLines.clear();
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ auto* tv=SDL_CreateWindow("TV",32,32,SDL_WINDOW_HIDDEN);assert(tv);input::set_prompt_window(tv);
+ static std::atomic<Uint16> motor{0};
+ SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+ d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="Steam Virtual Gamepad";
+ d.vendor_id=0x28DE;d.product_id=0x11FF;
+ d.Rumble=[](void*,Uint16 low,Uint16){motor=low;return true;};
+ const SDL_JoystickID id=SDL_AttachVirtualJoystick(&d);assert(id);
+ auto pump=[&]{SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();return input::read();};
+ pump();auto* pad=SDL_OpenJoystick(id);assert(pad);
+ SDL_ShowWindow(tv);pump();assert(window_focus::front(tv,nullptr)==Front::TV);
+ auto aValue=[&]{float v[input_map::kPadCount];input::controller_values(v);return v[input_map::kPadA];};
+ auto button=[&](SDL_GamepadButton b,bool down){assert(SDL_SetJoystickVirtualButton(pad,b,down));return pump();};
+ const Focus playing{true,game,game},qam{true,769,game},steamMenu{true,769,769};
+ steam_overlay::test_set_focus(playing);
+ // the game has the input: presses, sticks and rumble reach it
+ auto p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);assert(p.buttons!=0&&aValue()>0.5f);
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);pump();assert(motor==0xFFFF);
+ // the Quick Access menu opens while A is held: A lets go at once, the stick and the motor stop, one log line
+ steam_overlay::test_set_focus(qam);p=pump();
+ assert(p.buttons==0&&aValue()==0&&motor==0&&input::window_focused());  // the window keeps its focus (keyboard as before)
+ assert(logCount("[input] Steam overlay open: controller input paused")==1);
+ assert(SDL_SetJoystickVirtualAxis(pad,SDL_GAMEPAD_AXIS_LEFTX,32767));p=pump();assert(p.lx==0);
+ assert(SDL_SetJoystickVirtualAxis(pad,SDL_GAMEPAD_AXIS_LEFTX,0));
+ button(SDL_GAMEPAD_BUTTON_SOUTH,false);p=button(SDL_GAMEPAD_BUTTON_EAST,true);assert(p.buttons==0);  // navigating Steam's menu
+ // ... and closes with B still held: B stays Steam's until it is released, then presses reach the game again
+ steam_overlay::test_set_focus(playing);p=pump();
+ assert(logCount("[input] Steam overlay closed: controller input resumed")==1);
+ assert(p.buttons==0);p=pump();assert(p.buttons==0);
+ p=button(SDL_GAMEPAD_BUTTON_EAST,false);assert(p.buttons==0);
+ p=button(SDL_GAMEPAD_BUTTON_EAST,true);assert(p.buttons!=0);button(SDL_GAMEPAD_BUTTON_EAST,false);
+ pump();assert(motor==0xFFFF);  // the game's rumble is back
+ p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);assert(p.buttons!=0&&aValue()>0.5f);button(SDL_GAMEPAD_BUTTON_SOUTH,false);
+ // the Steam menu (Home button): the same
+ steam_overlay::test_set_focus(steamMenu);p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);assert(p.buttons==0&&aValue()==0);
+ assert(logCount("Steam overlay open: controller input paused")==2);
+ button(SDL_GAMEPAD_BUTTON_SOUTH,false);steam_overlay::test_set_focus(playing);pump();p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);
+ assert(p.buttons!=0&&logCount("Steam overlay closed: controller input resumed")==2);button(SDL_GAMEPAD_BUTTON_SOUTH,false);
+ // Controller input in the background on: the controller keeps playing under Steam's menus (the option says so)
+ auto m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);pump();
+ steam_overlay::test_set_focus(qam);p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);assert(p.buttons!=0);
+ assert(logCount("Steam overlay open: controller input continues (Controller input in the background is on)")==1);
+ button(SDL_GAMEPAD_BUTTON_SOUTH,false);steam_overlay::test_set_focus(playing);pump();
+ input_map::set_current(input_map::Mapping::defaults(),false);pump();
+ // no gamescope at all (desktop): nothing changes
+ steam_overlay::test_set_focus(Focus{});p=button(SDL_GAMEPAD_BUTTON_SOUTH,true);assert(p.buttons!=0);button(SDL_GAMEPAD_BUTTON_SOUTH,false);
+ printf("#757 log:\n");for(auto& l:logLines)if(l.find("Steam overlay")!=std::string::npos)printf("  %s\n",l.c_str());
+ rumble::gamepad_stop(0);pump();rumble::reset();
+ SDL_CloseJoystick(pad);SDL_DetachVirtualJoystick(id);input::set_prompt_window(nullptr);SDL_DestroyWindow(tv);SDL_Quit();keepLog=false;
+ puts("input_sdl_test --steam-overlay: gamescope's focus properties decide; Steam's menu / Quick Access menu pause the controllers "
+      "(held inputs let go, rumble stops, the press that closed it stays Steam's), resume after; background option and desktops as before: passed");
+ return 0;
+}
 int main(int argc,char** argv){
  // Physical controllers stay out (a plugged-in WUP-028 reaches SDL through libusb): only the virtual pads count.
  for(const char* backend:{SDL_HINT_JOYSTICK_HIDAPI,SDL_HINT_JOYSTICK_RAWINPUT,SDL_HINT_XINPUT_ENABLED,SDL_HINT_JOYSTICK_WGI,
@@ -317,6 +765,11 @@ int main(int argc,char** argv){
  if(argc>1&&std::string(argv[1])=="--gamecube-auto")return gamecube_auto_prompts();
  if(argc>1&&std::string(argv[1])=="--menu-matrix")return menu_matrix();
  if(argc>1&&std::string(argv[1])=="--background")return background_controllers();
+ if(argc>1&&std::string(argv[1])=="--focus")return focus_rule();
+ if(argc>1&&std::string(argv[1])=="--deck-gyro")return deck_gyro();
+ if(argc>1&&std::string(argv[1])=="--steam-overlay")return steam_overlay_test();
+ if(argc>1&&std::string(argv[1])=="--home-button")return home_button_test();
+ if(argc>1&&std::string(argv[1])=="--phone")return phone_test();
  SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");
  assert(SDL_Init(SDL_INIT_EVENTS|SDL_INIT_VIDEO));
  SDL_Event device{};device.type=SDL_EVENT_AUDIO_DEVICE_REMOVED;device.adevice.recording=false;
@@ -330,6 +783,18 @@ int main(int argc,char** argv){
  key(SDL_SCANCODE_W,true);assert(input::read().ly==1);
  key(SDL_SCANCODE_D,true);assert(input::read().lx>0.7f&&input::read().lx<0.71f);
  key(SDL_SCANCODE_LSHIFT,true);assert(input::read().buttons&input::kZL);
+ assert(input::read().lx>0.7f&&input::read().lx<0.71f);  // issue #626: Left Shift is ZL, not the slow walk (unbound)
+ {
+  // issue #626: the slow walk held on its key: the full-tilt keyboard diagonal walks at the share (30 %)
+  auto slow=input_map::Mapping::defaults();slow.keys[input_map::kSlowWalk]={input_map::key_from_id("G"),input_map::kNoKey};
+  input_map::set_current(slow,false);assert(input_map::slow_walk_share()==0.3f);
+  key(SDL_SCANCODE_G,true);auto p=input::read();
+  assert(std::abs(std::sqrt(p.lx*p.lx+p.ly*p.ly)-0.3f)<1e-4f&&std::abs(p.lx-p.ly)<1e-6f&&(p.virt&input::kVirtSlowWalk));
+  slow.slow_walk_share=0.6f;input_map::set_current(slow,false);p=input::read();
+  assert(std::abs(std::sqrt(p.lx*p.lx+p.ly*p.ly)-0.6f)<1e-4f);
+  key(SDL_SCANCODE_G,false);p=input::read();assert(std::abs(std::sqrt(p.lx*p.lx+p.ly*p.ly)-1.0f)<1e-4f);
+  input_map::set_current(input_map::Mapping::defaults(),false);
+ }
  const int resetsBeforeFocus=lockOnResets;
  quickUsePending=true;const int focusResets=quickUseResets;
  SDL_Event focus{};focus.type=SDL_EVENT_WINDOW_FOCUS_LOST;input::handle_event(focus);assert(input::read().buttons==0&&input::read().lx==0);
@@ -539,6 +1004,14 @@ int main(int argc,char** argv){
   assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_DPAD_DOWN,true));
   auto reboundState=poll();assert(reboundState.buttons==0&&reboundState.ly==-1);
   assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_DPAD_DOWN,false));poll();
+  // issue #626: the slow walk on a controller input: the stick at full tilt (after dead zone and range) walks at the share
+  auto slow=input_map::Mapping::defaults();slow.pad[input_map::kSlowWalk]=input_map::kPadRightPaddle1;slow.left_range=1.5f;
+  input_map::set_current(slow,false);
+  assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,32767));assert(std::abs(poll().lx-1.0f)<0.001f);
+  assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,true));
+  auto slowState=poll();assert(std::abs(slowState.lx-0.3f)<0.001f&&slowState.ly==0&&slowState.buttons==0);
+  assert(SDL_SetJoystickVirtualButton(joystick,SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1,false));assert(std::abs(poll().lx-1.0f)<0.001f);
+  assert(SDL_SetJoystickVirtualAxis(joystick,SDL_GAMEPAD_AXIS_LEFTX,0));poll();
   input_map::set_current(input_map::Mapping::defaults(),false);
   SDL_CloseJoystick(joystick);assert(SDL_DetachVirtualJoystick(id));poll();
  }
@@ -617,8 +1090,11 @@ int main(int argc,char** argv){
   btn(pad2,SDL_GAMEPAD_BUTTON_BACK,true);shortcutClock+=0.6;poll();assert(overlayOpen);
   btn(pad2,SDL_GAMEPAD_BUTTON_BACK,false);assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,true).buttons==0&&!overlayOpen);
   assert(btn(pad1,SDL_GAMEPAD_BUTTON_START,true).buttons==input::kPlus);btn(pad1,SDL_GAMEPAD_BUTTON_START,false);
-  assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,false).buttons==0);assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,true).buttons==input::kMinus);
-  btn(pad2,SDL_GAMEPAD_BUTTON_BACK,false);
+  assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,false).buttons==0);
+  // a new tap: the game's Minus comes on its release (a hold could still have opened Settings)
+  assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,true).buttons==0);
+  assert(btn(pad2,SDL_GAMEPAD_BUTTON_BACK,false).buttons==input::kMinus);
+  shortcutClock+=0.2;assert(poll().buttons==0);
   // a port's shortcut (overlay/extensions.h, issue #173) took LB + RB + Select: like the overlay's input, the
   // three stay from the game until each is released (and Select held does not open the menu)
   platformShortcut=true;
@@ -630,7 +1106,9 @@ int main(int argc,char** argv){
   assert(btn(pad1,SDL_GAMEPAD_BUTTON_BACK,false).buttons==0);  // L and R still held: still kept
   btn(pad1,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,false);assert(btn(pad1,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,true).buttons==input::kL);
   btn(pad1,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,false);btn(pad1,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,false);
-  assert(btn(pad1,SDL_GAMEPAD_BUTTON_BACK,true).buttons==input::kMinus);btn(pad1,SDL_GAMEPAD_BUTTON_BACK,false);
+  assert(btn(pad1,SDL_GAMEPAD_BUTTON_BACK,true).buttons==0);  // Select alone again: Minus on release
+  assert(btn(pad1,SDL_GAMEPAD_BUTTON_BACK,false).buttons==input::kMinus);
+  shortcutClock+=0.2;assert(poll().buttons==0);
   platformShortcut=false;
   // the name prompt: A / Start confirms (the prompt closes while it is held), with either pad
   for(auto [j,b,bit]:{std::make_tuple(pad1,SDL_GAMEPAD_BUTTON_SOUTH,S),std::make_tuple(pad2,SDL_GAMEPAD_BUTTON_START,uint32_t(input::kPlus))}){

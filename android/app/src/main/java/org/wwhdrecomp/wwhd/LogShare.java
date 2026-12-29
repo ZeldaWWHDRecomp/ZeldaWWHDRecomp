@@ -11,11 +11,11 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 
-/** Share the two diagnostic logs, already filtered by the native crash redactor; with `saves` (the player ticked
+/** Share the diagnostic logs (the game's two are already filtered by the native crash redactor); with `saves` (the player ticked
  * "Include my save files", off by default) also a zip of the save files: user/cking.sav with every name made "Link"
  * and its checks made again (SaveScrub; left out when it is not a valid cking.sav) and the Picto Box photos and
  * orders (user/cking_pic*.sav). Nothing else of the save folder, and never the game, the save folder itself or
- * the captures directory. Idea from GreenNaugahyde/ZeldaWWHDRecompAndroid db65d60 (MPL-2.0), CrashLogs.shareGameLog. */
+ * the captures directory. Setup's own log (setup.log, setup-previous.log) goes too. Idea from GreenNaugahyde/ZeldaWWHDRecompAndroid db65d60 (MPL-2.0), CrashLogs.shareGameLog. */
 final class LogShare {
     private static final long LIMIT = (64L << 20) + 65536;
     static void share(Activity activity) { share(activity, false); }
@@ -26,7 +26,7 @@ final class LogShare {
                 Intent share = prepare(activity, saves);
                 activity.runOnUiThread(() -> {
                     if (share == null) {
-                        Toast.makeText(activity, "No game log yet. Start the game once, then share its log.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(activity, "No log yet. Start setup or the game once, then share the log.", Toast.LENGTH_LONG).show();
                         return;
                     }
                     try { activity.startActivity(Intent.createChooser(share, "Share log")); }
@@ -45,7 +45,8 @@ final class LogShare {
         File folder = new File(activity.getCacheDir(), "crash-share");
         if (!folder.isDirectory() && !folder.mkdirs()) throw new java.io.IOException("Cannot create share folder");
         ArrayList<Uri> logs = new ArrayList<>();
-        for (String name : new String[] {"wwhd.log", "wwhd-previous.log"}) {
+        // the game's logs and setup's own (SetupLog, #999: what setup did, and the runs Android ended)
+        for (String name : new String[] {"wwhd.log", "wwhd-previous.log", SetupLog.NAME, SetupLog.PREVIOUS}) {
             File source = new File(new File(root, "captures"), name);
             if (!source.isFile() || source.length() == 0) continue;
             File copy = new File(folder, name);

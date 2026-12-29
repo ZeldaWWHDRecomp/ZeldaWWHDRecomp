@@ -75,6 +75,28 @@ import crlive
 import leaflocal
 import rawstore
 
+# the generated symbols a code file can refer to (funcs.h declares them): its functions, hooked originals, runtime hooks,
+# instruction hooks and imports
+SYMBOL_RE = re.compile(r"\b(?:f_[0-9A-F]{8}(?:_orig(?:_rc)?)?|hook_[0-9A-F]{8}|hookorig_[0-9A-F]{8}|site_[0-9A-F]{8}|imp_\w+)\b")
+
+
+
+def declaration_index(decls):
+    """{symbol: position in decls} of header_parts' declarations (the first, where funcs.h declares one twice)"""
+    index = {}
+    for i, (name, _) in enumerate(decls):
+        if name:
+            index.setdefault(name, i)
+    return index
+
+
+def declarations_for(text, decls, index=None):
+    """the declarations a code file's text refers to: funcs.h's lines for them, in funcs.h's order (nothing else, so
+    a declaration the file does not use can change without changing the file)"""
+    index = declaration_index(decls) if index is None else index
+    used = sorted({index[m] for m in SYMBOL_RE.findall(text) if m in index})
+    return "".join(decls[j][1] for j in used)
+
 
 class _Output(io.StringIO):
     """An output file that is written only when its text changed: a run on the same game and tools leaves
@@ -88,12 +110,12 @@ class _Output(io.StringIO):
         if exc[0] is None:
             text = self.getvalue()
             try:
-                with open(self.path, encoding="utf-8") as old:
+                with open(self.path, encoding="utf-8", newline="") as old:
                     same = old.read() == text
             except (OSError, UnicodeDecodeError):
                 same = False
             if not same:
-                with open(self.path, "w", encoding="utf-8") as f:
+                with open(self.path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(text)
         return super().__exit__(*exc)
 
@@ -143,7 +165,7 @@ class Recompiler:
     raw_stores = 0     # rawstore.py statistics (report.txt)
     single_stores = 0
 
-    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False):
+    def __init__(self, path, build=None, mod_hooks=False, decomp_hooks=None, preserve_registers=False, online_hooks=False):
         """`build` is which build of the game `path` is (tools/recomp/builds.py); by default it is
         identified by its SHA-256, and an rpx that is none of them is refused."""
         self.build = build or game_builds.identify(path)
@@ -178,9 +200,19 @@ class Recompiler:
         # guest runtime's host replacements in decomp_hostrt_hooks.txt, runtime/src/hostrt); the normal
         # build keeps the game's code there and never reads these lists
         hook_list = game_builds.hook_files()
+        # online play (CMake WWHD_ONLINE=ON, docs/online-server.md): the functions the online code hooks. Not named
+        # hooks_*.txt, so that the normal build's code (and the randomizer profiles) do not change
+        self.online_hooks_file = None
+        if online_hooks:
+            self.online_hooks_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "online_hooks.txt")
+            if not os.path.isfile(self.online_hooks_file):
+                sys.exit("recomp.py --online-hooks: %s is missing" % self.online_hooks_file)
+            hook_list.append(self.online_hooks_file)
         if decomp_hooks:
-            hook_list += game_builds.decomp_only_hook_files() + [
-                os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")]
+            hostrt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")
+            if not os.path.isfile(hostrt):  # (read_hooks skips missing files: a release without it linked nothing)
+                sys.exit("recomp.py --decomp-hooks: %s is missing" % hostrt)
+            hook_list += game_builds.decomp_only_hook_files() + [hostrt]
         hook_entries, self.skipped_hooks = game_builds.read_hooks(hook_list, self.build)
         self.canon_of = {}              # this build's address -> canonical address (for symbol names)
         self.hooks, self.sites = set(), set()
@@ -189,8 +221,10 @@ class Recompiler:
             (self.sites if site else self.hooks).add(addr)
         self._fixpoint()
         self._check_hooks(hook_entries)
+        self._check_names()
         self.decomp_hooks_file = decomp_hooks
         self.decomp, self.decomp_kept = set(), []
+        self.hooked_rc = set()  # decomp build, `# hooked-body ADDR`: runtime-hooked functions whose original is decompiled
         if decomp_hooks:
             self._decomp_hooks(decomp_hooks)
 
@@ -204,7 +238,14 @@ class Recompiler:
         if not entries:
             raise SystemExit("--decomp-hooks: %s lists no functions" % path)
         self._bounds()
-        sites = sorted(self.sites)
+        # `# moved-site ADDR` (fast mode, tools/decomp_build/fast_hooks.py; game build, tools/decomp_build/port_sites.py):
+        # the decompiled function calls that port hook itself, so the site does not keep its function recompiled (the recompiled original still has it)
+        moved = {int(m.group(1), 16) for m in (re.match(r"#\s*moved-site\s+([0-9A-Fa-f]{8})\b", l)
+                                               for l in open(path, encoding="utf-8")) if m}
+        if moved - self.sites:
+            raise SystemExit("%s: moved-site %s is not an instruction hook" % (
+                path, " ".join("%08X" % x for x in sorted(moved - self.sites))))
+        sites = sorted(self.sites - moved)
         for site, canon, addr, where in entries:
             if site:
                 raise SystemExit("%s: instruction-level entries are not allowed in a decomp hook list" % where)
@@ -219,6 +260,21 @@ class Recompiler:
                 self.decomp_kept.append((addr, "contains instruction hook @%08X" % sites[i]))
                 continue
             self.decomp.add(addr)
+        # `# hooked-body ADDR` (gen.py --hooked-bodies, the decomp build's fast mode): a function the runtime hooks keeps
+        # hook_X; its f_X_orig enters the decompiled body (hookorig_X, the runtime's slot), the recompiled code becomes
+        # f_X_orig_rc (the slot's original). One with an instruction hook inside stays as it is (kept).
+        for line in open(path, encoding="utf-8"):
+            m = re.match(r"#\s*hooked-body\s+([0-9A-Fa-f]{8})\b", line)
+            if not m:
+                continue
+            addr = int(m.group(1), 16)
+            if addr not in self.hooks:
+                raise SystemExit("%s: hooked-body %08X is not a runtime hook" % (path, addr))
+            i = bisect.bisect_left(sites, addr)
+            if i < len(sites) and sites[i] < self.func_end(addr):
+                self.decomp_kept.append((addr, "hooked body contains instruction hook @%08X" % sites[i]))
+                continue
+            self.hooked_rc.add(addr)
         self.hooks |= self.decomp
 
     def _check_hooks(self, hook_entries):
@@ -336,8 +392,38 @@ class Recompiler:
     def sym(self, addr):
         """The canonical (USA) address `addr` is named by: the same number for the USA build, the
         function's canonical address for any other. Generated symbols use it so that the runtime's
-        f_XXXXXXXX, hook_XXXXXXXX and site_XXXXXXXX never change with the build."""
-        return self.canon_of.get(addr) or self.build.canon_code(addr)
+        f_XXXXXXXX, hook_XXXXXXXX and site_XXXXXXXX never change with the build.
+
+        Code without a canonical counterpart -- a function only this build has, or an entry the
+        fixpoint found inside a function this build compiled differently -- is named
+        f_8XXXXXXX (builds.BUILD_ONLY | its own address), so it never takes a canonical name."""
+        canon = self.canon_of.get(addr)
+        if canon is not None:
+            return canon
+        if self._differs_inside(addr):
+            return game_builds.BUILD_ONLY | addr
+        return self.build.canon_code(addr)
+
+    def _differs_inside(self, addr):
+        """Is `addr` past the entry of a function this build compiled differently (its address)?"""
+        b = self.build
+        if not getattr(b, "differing", None):
+            return False
+        if not hasattr(self, "_other_differ"):
+            self._other_differ = sorted((o, o + s) for _, _, o, s in b.differing)
+            self._other_differ_starts = [o for o, _ in self._other_differ]
+        i = bisect.bisect_right(self._other_differ_starts, addr) - 1
+        return i >= 0 and self._other_differ[i][0] < addr < self._other_differ[i][1]
+
+    def _check_names(self):
+        """Two different addresses of this build must never get the same generated name."""
+        seen = {}
+        for a in sorted(self.entries | self.hooks | self.sites):
+            n = self.sym(a)
+            if n in seen and seen[n] != a:
+                raise SystemExit("%s build: %08X and %08X would both be named %08X" % (
+                    self.build.name, seen[n], a, n))
+            seen[n] = a
 
     def imp_name(self, slot):
         lib, name, kind = self.imports[slot]
@@ -381,11 +467,14 @@ class Recompiler:
         # restrict: guest memory never aliases the register file, so the compiler may keep
         # registers in host registers across guest loads/stores
         name = self.sym(start)
-        fname = "f_%08X_orig" % name if hooked else "f_%08X" % name
+        fname = ("f_%08X_orig_rc" if start in self.hooked_rc else "f_%08X_orig") % name if hooked else "f_%08X" % name
         out = []
         if hooked:
             # runtime hook: callers reach hook_X, which may call the original code (f_X_orig)
             out.append("void f_%08X(Cpu* __restrict c) { ppc_host_call(c, hook_%08X); }\n" % (name, name))
+        if start in self.hooked_rc:
+            # decomp build (hooked-body): the hook's original is the decompiled body (or this code, the slot's original)
+            out.append("void f_%08X_orig(Cpu* __restrict c) { hookorig_%08X(c); }\n" % (name, name))
         out += ["void %s(Cpu* __restrict c) {" % fname, "    PPC_ENTER(0x%08Xu);" % start]
         if self.mod_hooks:
             # guest mods: the check sits in the game's code (f_X, or f_X_orig behind a port hook), so the
@@ -425,6 +514,12 @@ class Recompiler:
 
     def run(self, outdir, per_file):
         os.makedirs(outdir, exist_ok=True)
+        # (CMakeLists.txt checks that this marker matches WWHD_ONLINE)
+        marker = os.path.join(outdir, "online_hooks.txt")
+        if self.online_hooks_file:
+            shutil.copyfile(self.online_hooks_file, marker)
+        elif os.path.exists(marker):
+            os.remove(marker)
         self.unhandled = collections.Counter()
         self.cr_stats = [0, 0]  # CR writers, writers with no live bit
         self.leaf_count = 0
@@ -442,12 +537,17 @@ class Recompiler:
                 cur, n = [], 0
         if cur:
             files.append(cur)
+        # Each code file declares only what it refers to (issue #1028), not the whole funcs.h: an installed game's
+        # compiled-object cache is keyed by a source's preprocessed text, so with funcs.h included every object missed
+        # whenever any function's declaration came or went (one new hook: all of them). The prelude and the
+        # declarations are funcs.h's own lines, in funcs.h's order; funcs.h stays for every other user.
+        prelude, decls = self.header_parts()
+        index = declaration_index(decls)
         for i, funcs in enumerate(files):
+            text = "\n\n".join(funcs)
             with _Output(os.path.join(outdir, "code_%03d.c" % i)) as f:
-                f.write('#include "funcs.h"\n\n')
-                f.write("\n\n".join(funcs))
-                f.write("\n")
-        self.write_headers(outdir)
+                f.write(prelude + declarations_for(text, decls, index) + "\n" + text + "\n")
+        self.write_headers(outdir, prelude, decls)
         if ppc2c.NAN_PROPAGATION:  # the helpers, next to funcs.h (the decomp's verify build has its own runtime)
             with _Output(os.path.join(outdir, "ppc_nan.h")) as f:
                 f.write(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ppc_nan.h"), encoding="utf-8").read())
@@ -472,32 +572,60 @@ class Recompiler:
                     written.add((spr - 912) if spr >= 912 else (spr - 896))
         return sum(1 << n for n in (0, 1) if n not in written)
 
-    def write_headers(self, outdir):
+    def header_parts(self):
+        """funcs.h's parts: its prelude (the definitions and includes before the declarations) and its declarations
+        as [(symbol, line)] in its order; a section heading comes with the first declaration after it"""
+        # GQRs no instruction of the game writes keep their initial value (0: plain floats), so paired-
+        # single loads and stores through them need no check of the GQR (ppc.h psq_load_l)
+        # (not with guest mod hooks: a mod's code may write any GQR)
+        gqr = ("#define PPC_GQR_STATIC_FLOAT 0x%02X\n" % self.static_float_gqrs()
+               if GQR_STATIC and not self.mod_hooks else "")
+        prelude = '%s%s#include "ppc.h"\n\n' % ("#define PPC_CR_CHECK 1\n" if CR_CHECK else "", gqr)
+        if ppc2c.NAN_PROPAGATION:  # --ppc-nan-propagation: the helpers the float instructions call
+            prelude += '#include "ppc_nan.h"\n\n'
+        decls = []
+        for e in self.sorted_entries:
+            decls.append(("f_%08X" % self.sym(e), "void f_%08X(Cpu* __restrict c);\n" % self.sym(e)))
+        heading = "\n/* hooked functions: hook_X is implemented in the runtime, f_X_orig is the game's code */\n"
+        if not self.hooks:
+            decls.append((None, heading))  # (funcs.h has the heading whatever follows)
+        for e in sorted(self.sym(a) for a in self.hooks):
+            decls.append(("f_%08X_orig" % e, heading + "void f_%08X_orig(Cpu* __restrict c);\n" % e))
+            decls.append(("hook_%08X" % e, "void hook_%08X(Cpu* c);\n" % e))
+            heading = ""
+        if self.hooked_rc:
+            heading = "\n/* decomp build: hooked functions whose original is decompiled (hookorig_X: runtime) */\n"
+            for e in sorted(self.sym(a) for a in self.hooked_rc):
+                decls.append(("f_%08X_orig_rc" % e, heading + "void f_%08X_orig_rc(Cpu* __restrict c);\n" % e))
+                decls.append(("hookorig_%08X" % e, "void hookorig_%08X(Cpu* c);\n" % e))
+                heading = ""
+        if self.decomp_kept:
+            heading = "\n/* decomp build: listed functions kept as they are (table.c g_recomp_decomp_kept) */\n"
+            for a, _ in self.decomp_kept:
+                # (a kept hooked function is declared above already: the same line twice, as funcs.h always had)
+                decls.append(("f_%08X_orig" % self.sym(a), heading + "void f_%08X_orig(Cpu* __restrict c);\n" % self.sym(a)))
+                heading = ""
+        heading = "\n/* instruction-level hooks (\"@ADDR\" in hooks.txt), run before the instruction at ADDR */\n"
+        if not self.sites:
+            decls.append((None, heading))
+        for e in sorted(self.sym(a) for a in self.sites):
+            decls.append(("site_%08X" % e, heading + "void site_%08X(Cpu* c);\n" % e))
+            heading = ""
+        heading = "\n/* imported functions */\n"
+        if not any(kind == "f" for _, _, kind in self.imports.values()):
+            decls.append((None, heading))
+        for s in sorted(s for s, (lib, name, kind) in self.imports.items() if kind == "f"):
+            decls.append((self.imp_name(s), heading + "void %s(Cpu* c);\n" % self.imp_name(s)))
+            heading = ""
+        return prelude, decls
+
+    def write_headers(self, outdir, prelude=None, decls=None):
         func_slots = sorted(s for s, (lib, name, kind) in self.imports.items() if kind == "f")
+        if prelude is None:
+            prelude, decls = self.header_parts()
         with _Output(os.path.join(outdir, "funcs.h")) as f:
-            # GQRs no instruction of the game writes keep their initial value (0: plain floats), so paired-
-            # single loads and stores through them need no check of the GQR (ppc.h psq_load_l)
-            # (not with guest mod hooks: a mod's code may write any GQR)
-            gqr = ("#define PPC_GQR_STATIC_FLOAT 0x%02X\n" % self.static_float_gqrs()
-                   if GQR_STATIC and not self.mod_hooks else "")
-            f.write('#pragma once\n%s%s#include "ppc.h"\n\n' % ("#define PPC_CR_CHECK 1\n" if CR_CHECK else "", gqr))
-            if ppc2c.NAN_PROPAGATION:  # --ppc-nan-propagation: the helpers the float instructions call
-                f.write('#include "ppc_nan.h"\n\n')
-            for e in self.sorted_entries:
-                f.write("void f_%08X(Cpu* __restrict c);\n" % self.sym(e))
-            f.write("\n/* hooked functions: hook_X is implemented in the runtime, f_X_orig is the game's code */\n")
-            for e in sorted(self.sym(a) for a in self.hooks):
-                f.write("void f_%08X_orig(Cpu* __restrict c);\nvoid hook_%08X(Cpu* c);\n" % (e, e))
-            if self.decomp_kept:
-                f.write("\n/* decomp build: listed functions kept as they are (table.c g_recomp_decomp_kept) */\n")
-                for a, _ in self.decomp_kept:
-                    f.write("void f_%08X_orig(Cpu* __restrict c);\n" % self.sym(a))
-            f.write("\n/* instruction-level hooks (\"@ADDR\" in hooks.txt), run before the instruction at ADDR */\n")
-            for e in sorted(self.sym(a) for a in self.sites):
-                f.write("void site_%08X(Cpu* c);\n" % e)
-            f.write("\n/* imported functions */\n")
-            for s in func_slots:
-                f.write("void %s(Cpu* c);\n" % self.imp_name(s))
+            f.write("#pragma once\n" + prelude)
+            f.write("".join(line for _, line in decls))
         with _Output(os.path.join(outdir, "table.c")) as f:
             f.write('#include "funcs.h"\n#include "recomp_table.h"\n#include "guest_addr.h"\n\n')
             f.write("const RecompEntry g_recomp_funcs[] = {\n")
@@ -529,7 +657,11 @@ class Recompiler:
                 f.write("__attribute__((constructor)) static void register_mod_hooks(void) {\n")
                 f.write("    ppc_mod_register(%d, mod_hook_flags, mod_bodies);\n}\n" % n)
         with _Output(os.path.join(outdir, "imports.c")) as f:
-            f.write('#include "funcs.h"\n\nvoid hle_unimplemented(Cpu* c, const char* lib, const char* name);\n\n')
+            # (its own declarations only, as a code file: a new hook elsewhere leaves its compiled object as it was)
+            names = {self.imp_name(s) for s in func_slots}
+            f.write(prelude + "".join(line.lstrip("\n").replace("/* imported functions */\n", "") for name, line in decls
+                                      if name in names))
+            f.write("\nvoid hle_unimplemented(Cpu* c, const char* lib, const char* name);\n\n")
             for s in func_slots:
                 lib, name, _ = self.imports[s]
                 f.write('__attribute__((weak)) void %s(Cpu* c) { hle_unimplemented(c, "%s", "%s"); }\n' % (
@@ -544,7 +676,9 @@ class Recompiler:
         f.write("\n/* decomp build (--decomp-hooks): %d functions decompiled, %d kept */\n" % (
             len(self.decomp), len(self.decomp_kept)))
         for a, why in self.decomp_kept:
-            if a in self.entries:
+            if a in self.hooks and a not in self.decomp:  # a hooked body kept: the slot's original is f_X_orig itself
+                f.write("void f_%08X_orig_rc(Cpu* __restrict c) { f_%08X_orig(c); }  /* %s */\n" % (self.sym(a), self.sym(a), why))
+            elif a in self.entries:
                 f.write("void f_%08X_orig(Cpu* __restrict c) { f_%08X(c); }  /* %s */\n" % (self.sym(a), self.sym(a), why))
             else:
                 f.write("void f_%08X_orig(Cpu* __restrict c) { ppc_unimplemented(c, 0x%08Xu, 0); }  /* %s */\n" % (
@@ -579,6 +713,10 @@ class Recompiler:
         changed = ", ".join("{0x%08Xu, 0x%08Xu}" % (a, a + size) for a, size, _, _ in b.differing)
         f.write("const GuestChanged g_guest_changed_code[] = {%s};\n" % (changed or "{0u, 0u}"))
         f.write("const unsigned g_guest_changed_code_count = %d;\n" % len(b.differing))
+        # canonical functions the build does not have (the Japanese build): guest_code_valid() refuses them
+        removed = ", ".join("{0x%08Xu, 0x%08Xu}" % (a, a + size) for a, size in b.removed)
+        f.write("const GuestChanged g_guest_removed_code[] = {%s};\n" % (removed or "{0u, 0u}"))
+        f.write("const unsigned g_guest_removed_code_count = %d;\n" % len(b.removed))
 
     def write_report(self, outdir, nfiles):
         with _Output(os.path.join(outdir, "report.txt")) as f:
@@ -625,10 +763,12 @@ if __name__ == "__main__":
     ap.add_argument("--build", help="which build the rpx is, when it should not be identified by "
                                     "its SHA-256 (%s)" % ", ".join(b.name for b in game_builds.all_builds()))
     ap.add_argument("--mod-hooks", action="store_true", default=os.environ.get("WWHD_RECOMP_MOD_HOOKS") == "1")
-    ap.add_argument("--randomizer", action="store_true", help="validate and translate a compatible randomized RPX (USA or EU)")
+    ap.add_argument("--randomizer", action="store_true", help="validate and translate a compatible randomized RPX (USA, EU or JP)")
     ap.add_argument("--expected-rpx-sha256", help="randomizer: require the exact RPX checked by setup")
     ap.add_argument("--preserve-registers", action="store_true",
                     help="experimental patched RPX: preserve scratch GPR/FPR/CR writes across guest calls")
+    ap.add_argument("--online-hooks", action="store_true", default=os.environ.get("WWHD_RECOMP_ONLINE_HOOKS") == "1",
+                    help="the code for an online play build (CMake WWHD_ONLINE=ON)")
     ap.add_argument("--decomp-hooks", help="the decomp build's function list (tools/decomp_build/gen.py)")
     ap.add_argument("--ppc-nan-propagation", action="store_true", default=os.environ.get("WWHD_RECOMP_PPC_NAN") == "1",
                     help="verification builds: float instructions return the NaN operand the PowerPC would (ppc_nan.h)")
@@ -652,4 +792,4 @@ if __name__ == "__main__":
         if build is None:
             sys.exit("unknown build %r; known: %s" % (a.build, ", ".join(b.name for b in game_builds.all_builds())))
     Recompiler(a.rpx, build, mod_hooks=a.mod_hooks, decomp_hooks=a.decomp_hooks,
-               preserve_registers=a.preserve_registers).run(a.outdir, a.insns_per_file)
+               preserve_registers=a.preserve_registers, online_hooks=a.online_hooks).run(a.outdir, a.insns_per_file)

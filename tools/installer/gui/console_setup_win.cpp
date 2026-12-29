@@ -116,7 +116,8 @@ int console_setup(const std::string& pkg, const std::vector<std::string>& args) 
     }
 
     SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
-    std::wstring cmd = quote_arg(wide(python)) + L" " + quote_arg(wide(pkg + "tools\\installer\\setup.py"));
+    // -X utf8: its files, pipes and children's output in UTF-8, not the ANSI code page (issue #969)
+    std::wstring cmd = quote_arg(wide(python)) + L" -X utf8 " + quote_arg(wide(pkg + "tools\\installer\\setup.py"));
     for (auto& a : args) cmd += L" " + quote_arg(wide(a));
     STARTUPINFOW si = {};
     si.cb = sizeof si;

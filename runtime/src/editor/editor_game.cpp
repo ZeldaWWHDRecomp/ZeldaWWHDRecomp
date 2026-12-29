@@ -25,19 +25,23 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#include "strike_reach.h"
 #include "editor_game.h"
+#include "marks.h"
 #include "ray_ground.h"
 
 
 #include "../gfx/renderer.h"
 #include "../hle/save_root.h"
 #include "../input.h"
+#include "../mods/game_archive_copies.h"
 #include "../mods/guest_mods.h"
 #include "../mods/code_mods.h"
 #include "../mods/mod_actor.h"
 #include "../mods/actor_model_cache.h"
 #include "../mods/packages.h"
 #include "../mods/story_actors.h"
+#include "../mods/mod_searchlight.h"
 #include "../mods/story_game_pieces.h"
 #include "../mods/story_kit_models.h"
 #include "../mods/story_npc_catalogue.h"
@@ -56,13 +60,30 @@
 #include "../mods/story_treasure.h"
 #include "../mods/story_scenes.h"
 #include "../mods/story_store.h"
+#include "../build_info.h"
+#include "../screenshot.h"
+#include "../mods/guest_png.h"
+#include "../platform/host.h"
+#include "../platform/process.h"
+#include "../gx2/gx2.h"
+#include "mcp_game.h"
+#include "bg_game.h"
+#include <random>
+#include <cwchar>
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+#include <span>
+#include "../overlay/text_entry.h"
 #include "../overlay/hostui.h"
 #include "../overlay/overlay.h"
 #include "../runtime.h"
+#include "../guest_pointer.h"
 #include "../savestate.h"
 #include "guest_addr.h"
 #include "../mods/mod_stages.h"
 #include "stage_files.h"
+#include "../test_input.h"
 
 namespace editor {
 namespace {
@@ -158,11 +179,12 @@ bool on_game(const std::function<void(Cpu*)>& f, std::string& why, int ms = 1500
 
 // ---------------------------------------------------------------- game addresses (as story_scenes.cpp uses them)
 const uint32_t kPlayFn = GC(0x025200D4), kCameraFn = GC(0x024F8044), kStopCamera = GC(0x02514F2C), kStartCamera = GC(0x02514F38),
-               kSetCamera = GC(0x02514F50), kResetCamera = GC(0x02515048), kOrder = GC(0x0253EC0C), kCheckStart = GC(0x0253FD1C),
+               kSetCamera = GC(0x02514F50), kSetCameraFovy = GC(0x02514F88), kResetCamera = GC(0x02515048), kOrder = GC(0x0253EC0C), kCheckStart = GC(0x0253FD1C),
                kEnd = GC(0x0253EFA8), kHideHud = GC(0x025916C4), kShowHud = GC(0x0259169C);
 const uint32_t kSearchName = GC(0x025C109C);      // dStage_searchName: the object name table entry of a stage actor name
 const uint32_t kSeStartSystem = GC(0x025E1988);   // mDoAud_seStartSystem(id): a sound effect without a place
-constexpr uint32_t kControl = 0x51D0, kMode = 0x5292, kOrderCount = 0x5290, kStage = 0x5134, kPlayer = 0x5B34, kHudShown = 0x5C22;
+constexpr uint32_t kControl = 0x51D0, kMode = 0x5292, kOrderCount = 0x5290, kStage = 0x5134;
+const uint32_t kPlayer = GI(0x5B34), kHudShown = GI(0x5C22);  // moved in the Japanese build (guest_addr.h GI)
 constexpr uint32_t kCenter = 0x10, kEye = 0x1C, kActive = 0x4;  // dCamera_c (d_camera.h)
 constexpr uint32_t kPos = 0x314, kRoom = 0x326, kAngleY = 0x32A;  // fopAc_ac_c
 
@@ -204,6 +226,9 @@ struct Fly {
     float speed = 1000;                     // units per second
     uint32_t held = ~0u;                    // controller buttons held at the last step
 } g_fly;
+// view_mark: the fly camera's field of view in degrees (dCamera_c::Set(center, eye, fovy, bank), 02514F88); 0 keeps the
+// camera's own (dCamera_c::Set(center, eye)). Ends with the fly camera.
+std::atomic<float> g_fly_fovy{0};
 // A view the fly camera takes when it starts next (Stop, a resumed editor view) and a point to look at.
 struct ResumeView {
     bool set = false;
@@ -211,8 +236,127 @@ struct ResumeView {
     float speed = 1000;
 };
 ResumeView g_resume;                       // game thread
+ResumeView g_after_play;  // game thread: focus asked in Play (editor MCP gap 7): the view once the editor's view is back
 std::mutex g_focus_mu;
 bool g_focus_set = false;                  // under g_focus_mu
+struct Walk {
+    bool active = false;
+    WorldPoint to{};
+    float within = 60;
+    uint64_t until = 0;
+    std::string status, why;
+    float best = 1e30f;
+    unsigned since_best = 0;
+};
+std::mutex g_walk_mu;
+Walk g_walk;
+// defeat_enemies (MCP play-testing): the game's own light-arrow death for each enemy in Link's room. A light arrow's
+// attack collider (d_a_arrow: AtType 0x100000, power 0xFF, spl 0xB), owned by Link, is set at each enemy every logic step
+// until it hits; every normal enemy has its own light-arrow branch (d_a_bk, d_a_mo2, d_a_cc, ...: enemyice's shrink
+// timer), and the shared enemy_ice then runs the game's light death: the shrink effect and sounds, the item ball, the
+// enemy's death switch, fopAcM_onActor, the delete (so a room's enemies-dead shutter and door see the room clear).
+// Collider: dCcD_Stts + dCcD_Cyl + its source, built as mod actors build theirs (mod_actor.cpp), one per enemy slot,
+// in guest memory reserved at the start (the collision lists keep pointers to them for the frame).
+namespace strike {
+constexpr uint32_t kSlots = 32, kSlotBytes = 0x200, kStts = 0, kCyl = 0x40, kSrc = 0x170, kCenter = 0x1C0;
+constexpr uint32_t kAtLightArrow = 0x100000;
+// the actor's lock-on point's height (fopAc_ac_c attention_info +0x388: its position +0x08, y +0x0C); the cylinder's
+// height (cM3dGCyl {center, r +0xC, h +0x10})
+constexpr uint32_t kLockOnY = 0x388 + 0x08 + 4, kCylHeight = 0x10;
+constexpr unsigned kSteps = 450;  // 15 s of logic steps
+uint32_t g_memory = 0;
+struct Target {
+    uint32_t actor = 0, pid = 0;
+    uint16_t profile = 0;
+    bool built = false, hit = false, gone = false;
+};
+struct State {
+    bool active = false;
+    std::vector<Target> targets;
+    unsigned steps = 0;
+    std::string status, why;
+};
+std::mutex g_mu;
+State g_state;
+bool alive(const Target& t) { return t.actor >= 0x10000000 && t.actor < 0x50000000 && ld32(t.actor + 4) == t.pid && ld16(t.actor + 0xE) == t.profile; }
+void build(Cpu* c, uint32_t slot, uint32_t link) {
+    const uint32_t stts = slot + kStts, cyl = slot + kCyl, src = slot + kSrc;
+    std::memset(mem::ptr(slot), 0, kSlotBytes);
+    call(c, GC(0x0200BD2C), {stts});
+    call(c, GC(0x02515DA0), {stts + 0x1C});
+    st32(stts + 0x18, GD(0x1004AE88));
+    st32(stts + 0x1C, GD(0x1004AEC0));
+    call(c, GC(0x02515F14), {stts, 255, 0, link});  // dCcD_Stts::Init: Link owns the hit
+    call(c, GC(0x02515FB8), {cyl});
+    st32(cyl + 0x114, GD(0x100015A8));
+    st32(cyl + 0x110, GD(0x1001251C));
+    call(c, GC(0x02018590), {cyl + 0x118});
+    st32(cyl + 0x3C, GD(0x1004B108));
+    st32(cyl + 0x114, GD(0x1004B160));
+    st32(cyl + 0x12C, GD(0x1004B150));
+    // the source as d_a_arrow's light arrow: type, power 0xFF (no extra damage where a branch falls through), its sprm
+    // vs enemies only (no light-arrow switches, no pots), arrow sound, hit mark, spl 0xB (no guard); r 140, h 280
+    st32(src + 4, kAtLightArrow);
+    st8(src + 8, 0xFF);
+    st32(src + 0xC, 3);
+    st8(src + 0x1C, 7);
+    st8(src + 0x1D, 0xD);
+    st8(src + 0x1E, 0xB);
+    st32(src + 0x3C, f32_as_u32(140.f));
+    st32(src + 0x40, f32_as_u32(280.f));
+    call(c, GC(0x02516518), {cyl, src});  // dCcD_Cyl::Set
+    st32(cyl + 0x44, stts);
+    st32(cyl + 0x00, 3), st32(cyl + 0x10, kAtLightArrow), st8(cyl + 0x14, 0xFF), st8(cyl + 0x6C, 7), st8(cyl + 0x6E, 0xD), st8(cyl + 0x6F, 0xB);
+}
+void tick(Cpu* c) {
+    std::lock_guard l(g_mu);
+    if (!g_state.active || !g_memory) return;
+    const uint32_t play = call(c, kPlayFn), link = play ? ld32(play + kPlayer) : 0;
+    if (!play || !link) return;
+    unsigned left = 0, hit = 0;
+    for (size_t i = 0; i < g_state.targets.size() && i < kSlots; ++i) {
+        Target& t = g_state.targets[i];
+        if (t.gone) continue;
+        // gone: deleted, or its light death done (enemy_ice sets health -0x80, fopAc_ac_c::health s8 at +0x3A1), also when
+        // another enemy's cylinder was the one that took it (the hit is the collision manager's, not ours to count)
+        if (!alive(t) || int8_t(ld8(t.actor + 0x3A1)) == -128) { t.hit = t.hit || int8_t(ld8(t.actor + 0x3A1)) == -128; t.gone = true; continue; }
+        ++left;
+        if (t.hit) continue;  // its light death runs (about 3 s)
+        const uint32_t slot = g_memory + uint32_t(i) * kSlotBytes, cyl = slot + kCyl, stts = slot + kStts;
+        if (!t.built) build(c, slot, link), t.built = true;
+        else if (call(c, GC(0x025160DC), {cyl}) & 0xFF) {  // ChkAtHit: last step's hit
+            const uint32_t by = call(c, GC(0x02515BBC), {cyl + 0x50});  // GetAtHitAc
+            call(c, GC(0x02516094), {cyl});                         // ClrAtHit
+            if (by == t.actor) { t.hit = true; continue; }
+        }
+        // centred a little behind the enemy (a shield or guard sphere in front is not touched), its feet below, and as tall
+        // as reaches the point a player's arrow flies to: its lock-on point (attention_info.position; d_a_am's is 330 up, by
+        // its eye, the only part its light arrow takes), at least the arrow's own 280
+        const double a = double(int16_t(ld16(t.actor + 0x32A))) * 3.14159265358979323846 / 32768.0;
+        const float x = u32_as_f32(ld32(t.actor + 0x314)) - float(std::sin(a) * 60), y = u32_as_f32(ld32(t.actor + 0x318)) - 50,
+                    z = u32_as_f32(ld32(t.actor + 0x31C)) - float(std::cos(a) * 60);
+        st32(slot + kCenter, f32_as_u32(x)), st32(slot + kCenter + 4, f32_as_u32(y)), st32(slot + kCenter + 8, f32_as_u32(z));
+        st32(cyl + 0x118 + kCylHeight, f32_as_u32(strike_reach::strike_height(u32_as_f32(ld32(t.actor + kLockOnY)) - y)));
+        call(c, GC(0x020182E0), {cyl + 0x118, slot + kCenter});  // SetC
+        call(c, GC(0x02515E50), {stts + 0x1C});                   // the status moves with it
+        call(c, GC(0x0200E240), {play + 0x26A4, cyl});            // into the collision manager for this step
+    }
+    for (const auto& t : g_state.targets) hit += t.hit;
+    if (!left) {
+        g_state.active = false, g_state.status = "done";
+        LOG("[editor] defeat_enemies: all %zu defeated (%u took the light arrow's hit)", g_state.targets.size(), hit);
+    } else if (++g_state.steps >= kSteps) {
+        g_state.active = false, g_state.status = "stopped";
+        g_state.why = std::to_string(left) + " enemy(ies) never took the hit (out of reach: burrowed, under water, invulnerable, a boss)";
+        LOG("[editor] defeat_enemies: stopped, %u left", left);
+        for (const auto& t : g_state.targets)
+            if (!t.gone) LOG("[editor] defeat_enemies: left: actor %08X profile %04X hit %d health %d group %u", t.actor, t.profile, int(t.hit), int(int8_t(ld8(t.actor + 0x3A1))), unsigned(ld8(t.actor + 0x2DA)));
+    }
+}
+}  // namespace strike
+void reserve_strike_memory() {
+    if (!strike::g_memory) strike::g_memory = mem::runtime_alloc(strike::kSlots * strike::kSlotBytes, 32);
+}
 double g_focus[3] = {};
 double g_focus_back = 700, g_focus_yaw = 0;  // how far back the camera goes; the direction it looks (radians)
 bool g_focus_turn = false;                  // false: it keeps its own direction
@@ -250,14 +394,19 @@ void fly_submit(Cpu* c) {
         stf32(g_fly.scratch + 4 * i, g_fly.eye[i] + f[i] * 500);  // center
         stf32(g_fly.scratch + 12 + 4 * i, g_fly.eye[i]);         // eye
     }
-    call(c, kSetCamera, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12});
+    if (const float fovy = g_fly_fovy.load(); fovy > 0) {
+        Cpu k = *c;
+        k.f[1].ps0 = fovy;
+        guest_call(&k, kSetCameraFovy, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12, 0});  // bank 0
+    } else
+        call(c, kSetCamera, {g_fly.camera, g_fly.scratch, g_fly.scratch + 12});
 }
 
 bool fly_start(Cpu* c, std::string& why) {
     if (!(why = ss::control_problem()).empty()) return false;
     if (story_scenes::active()) return why = "a mod scene is running", false;
     const uint32_t play = call(c, kPlayFn), camera = call(c, kCameraFn);
-    if (!play || !camera || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
+    if (!play || !mem::in_mem2(camera) || !ld32(play + kPlayer)) return why = "Link is not in the scene", false;
     if (ld8(play + kMode) || ld8(play + kOrderCount)) return why = "an event is running", false;
     // a compulsory event without an event script, as a mod scene starts it (story_scenes.cpp): Link
     // stands still, no stage or save flags are involved
@@ -295,6 +444,11 @@ bool fly_start(Cpu* c, std::string& why) {
         for (int i = 0; i < 3; i++) g_fly.eye[i] = g_resume.eye[i];
         g_fly.yaw = g_resume.yaw, g_fly.pitch = g_resume.pitch, g_fly.speed = g_resume.speed;
         g_resume.set = false;
+    }
+    if (g_after_play.set) {  // a focus asked in Play wins over the view Play started from
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = g_after_play.eye[i];
+        g_fly.yaw = g_after_play.yaw, g_fly.pitch = g_after_play.pitch;
+        g_after_play.set = false;
     }
     g_flying = true;
     fly_submit(c);
@@ -335,6 +489,7 @@ void fly_stop(Cpu* c, bool place_link, bool still_ours) {
     }
     g_fly.active = false;
     g_flying = false;
+    g_fly_fovy = 0;
     LOG("[editor] fly camera off%s", still_ours ? "" : " (the stage changed or a state was loaded)");
 }
 
@@ -572,6 +727,22 @@ void publish_scene(const std::string& phase, size_t step) {
         v["mod"] = g_scene.mod;
         if (step) v["step"] = int(step);
         v["native"] = g_scene.native;
+        // the step's kind, and where the scene waits for the player (answer_scene): a line, a choice and its options
+        if (step && step <= g_scene.scene.steps.size()) {
+            using K = story_notebook::SceneStep::Kind;
+            const auto& st = g_scene.scene.steps[step - 1];
+            static const char* names[] = {"camera", "say", "move", "face", "wait", "sound", "fade", "end", "camera_path", "camera_follow",
+                                          "animation", "walk", "choice", "music", "particle", "demo"};
+            const size_t k = size_t(st.kind);
+            v["step_kind"] = k < sizeof names / sizeof *names ? names[k] : "other";
+            if (st.kind == K::Say) v["waiting"] = "a line: answer_scene goes on";
+            if (st.kind == K::Choice) {
+                v["waiting"] = "a choice: answer_scene with option";
+                v["options"].type = Value::Array;
+                for (const auto& o : st.choices) v["options"].array.push_back(Value(o.text));
+            }
+            if (st.kind == K::Demo) v["waiting"] = "a demo: its messages wait for answer_scene";
+        }
     }
     std::lock_guard<std::mutex> lk(g_scene_mu);
     g_scene_state = v;
@@ -608,6 +779,7 @@ bool test_save(std::string& why) {
     fs::copy(config::save_dir, save, fs::copy_options::recursive, ec);
     if (ec) return why = "cannot copy the save folder for the test save: " + ec.message(), false;
     g_test = true;
+    ::mod_stages::live::set_watch(true);  // live rooms: a mod stage's changed files are swapped in where Link is
     return true;
 }
 // game thread, Link free: the story area and the place to come back to (`then` when the state is written)
@@ -782,8 +954,973 @@ struct Held {
     Held(const Held&) = delete;
     Held& operator=(const Held&) = delete;
 };
+// ---- marks (marks.h): what the game shows now, and the one the Mark shortcut took before its note box
+// ---- a mark's world (marks.h "world"): time of day, weather, the stage's switches and the save's event bits, as the
+// game keeps them (the light record of story_demo_light.cpp; dSv_info_c from zeldaret/tww d_save.h: the stage in play's
+// dSv_memory_c +0x778, dSv_danBit_c +0x79C, the zones' dSv_zone_c[32] +0x7A8 .. +0x1128; dSv_event_c +0x624 of the save,
+// the temporary dSv_event_c +0x1158)
+const uint32_t kSaveInfo = GD(0x101F84DC), kEnvLightData = GD(0x10475A68), kRainSetFn = GC(0x0257E7C0);
+struct WorldField { uint32_t off; uint32_t size; bool env; };
+const WorldField kWorldLight[] = {{0x44, 4, false}, {0x48, 2, false},  // save: time (degrees, hour * 15), date
+                                  {0x1020, 4, true}, {0x108A, 2, true}, {0xA40, 4, true}, {0x106C, 4, true}, {0x108C, 4, true},
+                                  {0x1092, 1, true}, {0xFC8, 4, true}, {0xFCC, 4, true}, {0xAB4, 4, true}, {0x103C, 4, true},
+                                  {0xFC0, 4, true}, {0xFC4, 4, true}, {0x1068, 4, true}, {0x1093, 3, true}};
+constexpr uint32_t kSwitches = 0x20 + 0x778, kSwitchBytes = 0x1128 - 0x778, kEvents = 0x20 + 0x624, kTmpEvents = 0x20 + 0x1158, kEventBytes = 0x100;
+Value world_now() {
+    Value w;
+    const uint32_t save = ld32(kSaveInfo);
+    if (!save) return w;
+    std::string light;
+    for (const auto& f : kWorldLight) light += marks::hex(mem::ptr((f.env ? kEnvLightData : save) + f.off), f.size);
+    w["hour"] = std::round(double(u32_as_f32(ld32(save + 0x44))) / 15.0 * 100) / 100;
+    w["date"] = int(ld16(save + 0x48));
+    w["rain"] = int(ld32(kEnvLightData + 0xA40));
+    w["light"] = light;
+    w["stage_no"] = int(int8_t(ld8(save + kSwitches + 0x24)));  // dSv_danBit_c::mStageNo
+    w["switches"] = marks::hex(mem::ptr(save + kSwitches), kSwitchBytes);
+    w["events"] = marks::hex(mem::ptr(save + kEvents), kEventBytes);
+    w["tmp_events"] = marks::hex(mem::ptr(save + kTmpEvents), kEventBytes);
+    return w;
+}
+// game thread: the world `w` (world_now's) again. Switches only on the same stage number (another stage's would be
+// another stage's bits); `note` says what was left out.
+bool world_apply(Cpu* c, const Value& w, std::string& note, std::string& why) {
+    const uint32_t save = ld32(kSaveInfo);
+    if (!save) return why = "no game in progress", false;
+    std::vector<uint8_t> light, sw, ev, tmp;
+    if (!marks::unhex(w.get("light").string(), light) || !marks::unhex(w.get("switches").string(), sw) || !marks::unhex(w.get("events").string(), ev) ||
+        !marks::unhex(w.get("tmp_events").string(), tmp))
+        return why = "the mark has no world state (made before marks kept it)", false;
+    size_t want = 0;
+    for (const auto& f : kWorldLight) want += f.size;
+    if (light.size() != want || sw.size() != kSwitchBytes || ev.size() != kEventBytes || tmp.size() != kEventBytes) return why = "the mark's world state has the wrong size", false;
+    const uint32_t rain = uint32_t(w.get("rain").number);
+    if (ld32(kEnvLightData + 0xA40) != rain) {  // the game's own rain change first (its drops), then the exact bytes
+        Cpu k = *c;
+        guest_call(&k, kRainSetFn, {rain});
+    }
+    size_t at = 0;
+    for (const auto& f : kWorldLight) {
+        std::memcpy(mem::ptr((f.env ? kEnvLightData : save) + f.off), &light[at], f.size);
+        at += f.size;
+    }
+    std::memcpy(mem::ptr(save + kEvents), ev.data(), kEventBytes);
+    std::memcpy(mem::ptr(save + kTmpEvents), tmp.data(), kEventBytes);
+    if (int(int8_t(ld8(save + kSwitches + 0x24))) == int(w.get("stage_no").number)) std::memcpy(mem::ptr(save + kSwitches), sw.data(), kSwitchBytes);
+    else note = "switches left as they are (the mark is of another stage number)";
+    return true;
+}
+
+Value mark_point(const float* p) {
+    Value v;
+    v["x"] = double(p[0]), v["y"] = double(p[1]), v["z"] = double(p[2]);
+    return v;
+}
+Value mark_snapshot_now() {
+    Value s;
+    const auto lp = ss::link_place();
+    const FlyView fv = fly_view();
+    s["stage"] = lp.valid ? lp.stage : fv.on ? fv.stage : std::string();
+    s["room"] = lp.valid ? lp.room : -1;
+    if (lp.valid) {
+        const float pos[3] = {lp.pos[0], lp.pos[1], lp.pos[2]};
+        s["link"]["position"] = mark_point(pos);
+        s["link"]["angle"] = lp.angle;
+    }
+    const CameraView c = camera_view();
+    if (c.valid) {
+        s["camera"]["eye"] = mark_point(c.eye);
+        s["camera"]["target"] = mark_point(c.center);
+        s["camera"]["fovy"] = std::round(double(c.fovy) * 1000) / 1000;
+    }
+    if (Value w = world_now(); w.type == Value::Object) s["world"] = w;
+    s["build"] = std::string(build::version()) + " (" + build::commit() + (*build::variant() ? std::string(", ") + build::variant() : std::string()) + ")";
+    Value& enabled = s["mods"];
+    enabled.type = Value::Array;
+    for (const auto& v : mods::packages::list())
+        if (v.enabled) {
+            Value m;
+            m["id"] = v.id, m["version"] = v.version;
+            enabled.array.push_back(m);
+        }
+    return s;
+}
+// the TV picture as PNG (up to 1280 wide), waiting for the next frame; "" (and why) if none came
+bool mark_picture_once(std::string& png, std::string& why, int seconds);
+// the picture, a second try when no frame came (a hidden background game below the player's priority can be slow)
+bool mark_picture(std::string& png, std::string& why) {
+    if (mark_picture_once(png, why, 5)) return true;
+    LOG("[editor] picture: %s; trying again", why.c_str());
+    why.clear();
+    return mark_picture_once(png, why, 15);
+}
+bool mark_picture_once(std::string& png, std::string& why, int seconds) {
+    struct Wait {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::string png, why;
+    };
+    auto w = std::make_shared<Wait>();
+    if (!screenshot::capture(false, 1280, [w](const std::string& data, uint32_t, uint32_t, const std::string& reason) {
+            std::lock_guard<std::mutex> lk(w->mu);
+            w->png = data, w->why = reason, w->done = true;
+            w->cv.notify_all();
+        }))
+        return why = "another picture is being taken", false;
+    std::unique_lock<std::mutex> lk(w->mu);
+    if (!w->cv.wait_for(lk, std::chrono::seconds(seconds), [&] { return w->done; })) {
+        lk.unlock();
+        screenshot::cancel_capture();
+        return why = "no frame was shown in time", false;
+    }
+    png = w->png;
+    return !png.empty() || (why = w->why.empty() ? "no picture" : w->why, false);
+}
+// ---- check_marks (marks.h): each mark's picture again at its view, in its world; then the player's state as it was
+marks::Image decode_picture(const std::string& png) {
+    marks::Image img;
+    if (png.empty()) return img;
+    try {
+        auto px = guestmods::hud::decode_room_png(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(png.data()), png.size()));
+        img.w = px.width, img.h = px.height, img.rgba = std::move(px.rgba);
+    } catch (const std::exception&) {
+    }
+    return img;
+}
+marks::Image read_picture(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return decode_picture(data);
+}
+bool write_picture(const std::filesystem::path& path, const marks::Image& img) {
+    std::vector<uint8_t> png;
+    if (!img.w || !screenshot::encode_png_rgba(img.w, img.h, img.rgba.data(), png)) return false;
+    std::ofstream out(path, std::ios::binary);
+    return bool(out.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size())));
+}
+// the editor's camera for a check: the fly camera (started for the check when it is off, Link held in its event; HUD
+// hidden), at the mark's view; back as it was afterwards
+struct CheckView {
+    bool started = false;
+    double eye[3] = {}, yaw = 0, pitch = 0;
+    float fovy = 0;
+};
+bool check_view_begin(CheckView& v, std::string& why) {
+    bool ok = false;
+    std::string fail;
+    if (!on_game([&](Cpu* c) {
+            if (g_fly.active) {
+                for (int i = 0; i < 3; i++) v.eye[i] = g_fly.eye[i];
+                v.yaw = g_fly.yaw, v.pitch = g_fly.pitch, v.fovy = g_fly_fovy.load();
+                ok = true;
+            } else if (fly_start(c, fail)) {
+                v.started = true;
+                ok = true;
+            }
+        }, why, 5000))
+        return false;
+    return ok || (why = "the camera can't be taken now: " + fail, false);
+}
+bool check_view_set(const Value& cam, std::string& why) {
+    auto pt = [](const Value& v, double* out) {
+        for (int i = 0; i < 3; i++) {
+            const Value& n = v.get(i == 0 ? "x" : i == 1 ? "y" : "z");
+            if (n.type != Value::Number) return false;
+            out[i] = n.number;
+        }
+        return true;
+    };
+    double eye[3], target[3];
+    if (!pt(cam.get("eye"), eye) || !pt(cam.get("target"), target)) return why = "the mark has no camera view", false;
+    const float fovy = float(cam.get("fovy").number);
+    return on_game([&](Cpu* c) {
+        if (!g_fly.active) return;
+        const double d[3] = {target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]};
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = eye[i];
+        g_fly.yaw = std::atan2(d[0], d[2]);
+        g_fly.pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
+        g_fly_fovy = fovy > 1 && fovy < 170 ? fovy : 0;
+        fly_submit(c);
+    }, why, 5000);
+}
+void check_view_end(const CheckView& v) {
+    std::string why;
+    on_game([&](Cpu* c) {
+        if (!g_fly.active) return;
+        if (v.started) {
+            fly_stop(c, false, true);
+            return;
+        }
+        for (int i = 0; i < 3; i++) g_fly.eye[i] = v.eye[i];
+        g_fly.yaw = v.yaw, g_fly.pitch = v.pitch;
+        g_fly_fovy = v.fovy;
+        fly_submit(c);
+    }, why, 5000);
+}
+// One mark: its world, its view, a picture; compared with its accepted picture (or the find). Pictures into `out_dir`.
+Value check_one(const Value& m, const std::filesystem::path& dir, const std::filesystem::path& out_dir) {
+    Value r;
+    const int id = int(m.get("id").number);
+    r["id"] = id;
+    std::string why, note;
+    if (m.get("world").type == Value::Object && !on_game([&](Cpu* c) { if (!world_apply(c, m.get("world"), note, why)) note = why; }, why, 5000))
+        note = why;
+    if (!note.empty()) r["note"] = note;
+    if (!check_view_set(m.get("camera"), why)) {
+        r["state"] = "failed", r["why"] = why;
+        return r;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));  // the camera there and the sky's colours settled
+    std::string png;
+    if (!mark_picture(png, why)) {
+        r["state"] = "failed", r["why"] = why;
+        return r;
+    }
+    const marks::Image now = decode_picture(png);
+    const std::string find_name = m.get("picture").string(), accepted_name = m.get("accepted").get("picture").string();
+    const marks::Image find = find_name.empty() ? marks::Image{} : read_picture(dir / find_name);
+    const marks::Image accepted = accepted_name.empty() ? marks::Image{} : read_picture(dir / accepted_name);
+    const double score = marks::diff_score(accepted.w ? accepted : find, now);
+    std::error_code ec;
+    std::filesystem::create_directories(out_dir, ec);
+    const auto now_path = out_dir / ("mark-" + std::to_string(id) + "-now.png"), sheet_path = out_dir / ("mark-" + std::to_string(id) + "-sheet.png");
+    write_picture(now_path, now);
+    write_picture(sheet_path, marks::sheet({&find, &accepted, &now}, 480, 270));
+    r["score"] = std::round(score * 10000) / 10000;
+    r["state"] = marks::check_state(m.get("resolved").type != Value::Null, score);
+    r["compared_with"] = accepted.w ? "accepted" : "find";
+    r["now"] = now_path.string();
+    r["sheet"] = sheet_path.string();
+    return r;
+}
+// The marks given, checked here: the world kept first and put back afterwards (also when a check fails)
+Value check_here(const std::vector<Value>& list, const std::filesystem::path& dir, const std::filesystem::path& out_dir, std::string& why) {
+    Value results;
+    results.type = Value::Array;
+    Value before;
+    if (!on_game([&](Cpu*) { before = world_now(); }, why, 5000)) return results;
+    CheckView view;
+    if (!check_view_begin(view, why)) return results;
+    for (const Value& m : list) results.array.push_back(check_one(m, dir, out_dir));
+    std::string note, fail;
+    on_game([&](Cpu* c) { if (before.type == Value::Object) world_apply(c, before, note, fail); }, fail, 5000);
+    check_view_end(view);
+    LOG("[editor] check_marks: %zu checked here, the world put back%s", list.size(), fail.empty() ? "" : (" (" + fail + ")").c_str());
+    return results;
+}
+
+// ---- the background game (marks on stages the player's game hasn't loaded): the same build and mod files, hidden and
+// muted, in its own folder (manager Data, save, user, states: Data/<mod>/editor-marks/background); requests in
+// requests/<job>.json, results in results/<job>.json (and results/<job>/*.png); it stays up keep_minutes after its last
+// request, then quits.
+std::filesystem::path g_bg_dir;  // the background game itself: its folder (WWHD_MARK_CHECK_DIR)
+std::atomic<bool> g_auto_check{false};  // check_marks after each live room reload / stage rebuild
+std::mutex g_claim_mu;                   // background_game: one agent at a time holds the claim (and gets the token)
+std::string g_claim;
+std::chrono::steady_clock::time_point g_claim_until;
+int g_bg_keep = 5;                       // minutes the background game waits for more checks
+#ifdef _WIN32
+HANDLE g_bg_process = nullptr;
+#else
+pid_t g_bg_pid = 0;
+#endif
+bool bg_alive() {
+#ifdef _WIN32
+    return g_bg_process && WaitForSingleObject(g_bg_process, 0) == WAIT_TIMEOUT;
+#else
+    return g_bg_pid > 0 && waitpid(g_bg_pid, nullptr, WNOHANG) == 0;
+#endif
+}
+std::mutex g_bg_start_mu;  // one start at a time (the warm start and a check)
+std::string g_bg_token = [] {  // the background game's MCP token (64 hex digits)
+    std::random_device rd;
+    std::string t;
+    static const char* d = "0123456789abcdef";
+    for (int i = 0; i < 64; i++) t += d[rd() & 15];
+    return t;
+}();
+// One step of a start (test_background_game's report, and the log): what it did, whether it went, how long it took.
+struct StartSteps {
+    std::vector<bg_game::Step>* out = nullptr;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    bool step(const std::string& what, bool ok, const std::string& detail = {}) {
+        const auto now = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(now - t0).count();
+        t0 = now;
+        LOG("[editor] background game: %s %s (%.0f ms)%s%s", ok ? "OK" : "FAILED", what.c_str(), ms, detail.empty() ? "" : ": ", detail.c_str());
+        if (out) out->push_back({what, ok, ms, detail});
+        return ok;
+    }
+};
+bool bg_start(const std::filesystem::path& bg, std::string& why, std::vector<bg_game::Step>* report = nullptr) {
+    namespace fs = std::filesystem;
+    std::lock_guard<std::mutex> start_lock(g_bg_start_mu);
+    if (bg_alive()) return true;
+    StartSteps steps{report};
+    const auto& args = mods::code::launch_arguments();
+    if (!steps.step("the game's command line", !args.empty(), args.empty() ? "unknown" : args[0]))
+        return why = "the game's command line is not known (a background game needs it)", false;
+    std::error_code ec;
+    for (const char* sub : {"save", "user", "states", "manager/Data", "requests", "results"}) fs::create_directories(bg / sub, ec);
+    if (!steps.step("its folder", !ec, ec ? ec.message() : bg.string())) return why = "cannot make " + bg.string() + ": " + ec.message(), false;
+#ifdef _WIN32
+    const bool windows = true;
+#else
+    const bool windows = false;
+#endif
+    // the same mod files (Mods, GuestBuild, story caches: shared), its own Data and profiles
+    const fs::path manager = mods::packages::directory().empty() ? fs::path() : fs::path(mods::packages::directory()).parent_path();
+    if (!manager.empty()) {
+        std::vector<bg_game::Entry> entries;
+        for (const auto& e : fs::directory_iterator(manager, ec)) entries.push_back({e.path().filename().string(), e.is_directory()});
+        int shared = 0, failed = 0;
+        std::string first_failure;
+        for (const auto& p : bg_game::plan_manager(entries, windows)) {
+            const fs::path from = manager / p.name, to = bg / "manager" / p.name;
+            std::error_code e2;
+            if (p.how == bg_game::Share::kSkip) continue;
+            if (p.how == bg_game::Share::kCopy) fs::copy_file(from, to, fs::copy_options::overwrite_existing, e2);
+            else if (fs::exists(to, e2)) continue;  // linked at the last start
+            else if (p.how == bg_game::Share::kSymlink) fs::create_directory_symlink(from, to, e2);
+            else {  // a directory junction: no administrator rights or developer mode needed
+                const auto r = host::run_process({"cmd", "/c", "mklink", "/J", to.string(), from.string()});
+                if (r.code != 0) e2 = std::make_error_code(std::errc::operation_not_permitted), first_failure = r.output + r.error;
+            }
+            if (e2) {
+                failed++;
+                if (first_failure.empty()) first_failure = p.name + ": " + e2.message();
+            } else
+                shared++;
+        }
+        steps.step("share the mod manager folder", failed == 0, std::to_string(shared) + " entries" + (failed ? ", " + std::to_string(failed) + " failed (" + first_failure + ")" : ""));
+    }
+    // the player's Data (the stage cache .mod-stages, the mods' built layouts and models): copy-on-write clones on macOS and
+    // Linux, hard links on Windows (a copy across volumes), so nothing is built again; never the marks (this folder is in them)
+    if (!manager.empty()) {
+        uint64_t files = 0, linked = 0, copied = 0, bytes = 0, failed = 0;
+        for (const auto& e : fs::directory_iterator(manager / "Data", ec)) {
+            const fs::path to = bg / "manager" / "Data" / e.path().filename();
+            std::error_code e2;
+            if (!e.is_directory()) {
+                if (!fs::exists(to, e2)) fs::copy_file(e.path(), to, e2);
+                continue;
+            }
+#if defined(__APPLE__)
+            if (fs::exists(to, e2)) continue;  // kept from the last start
+            fs::create_directories(to, e2);
+            for (const auto& f : fs::directory_iterator(e.path(), e2))
+                if (f.path().filename() != marks::kFolder) host::run_process({"/bin/cp", "-cR", f.path().string(), (to / f.path().filename()).string()});
+#elif !defined(_WIN32)
+            if (fs::exists(to, e2)) continue;
+            fs::create_directories(to, e2);
+            for (const auto& f : fs::directory_iterator(e.path(), e2))
+                if (f.path().filename() != marks::kFolder) host::run_process({"cp", "-R", "--reflink=auto", f.path().string(), (to / f.path().filename()).string()});
+#else
+            const auto r = bg_game::clone_tree(e.path(), to, true, {marks::kFolder});
+            files += r.files, linked += r.linked, copied += r.copied, bytes += r.bytes, failed += r.failed;
+#endif
+        }
+        char detail[160];
+        std::snprintf(detail, sizeof detail, "%llu files: %llu hard links, %llu copied (%.1f MiB), %llu failed", (unsigned long long)files,
+                      (unsigned long long)linked, (unsigned long long)copied, double(bytes) / 1048576.0, (unsigned long long)failed);
+        steps.step("its Data (cloned)", failed == 0, windows ? detail : "copy-on-write clone");
+    }
+    // the shaders the player's game has (a copy: two games never write one file). Metal: shaders.bin; Vulkan: the
+    // pipeline caches beside a WWHD_SHADER_CACHE file, else in the config folder's shadercache (as shaders.bin.<name>)
+    {
+        std::string cache;
+        if (const char* e = std::getenv("WWHD_SHADER_CACHE")) cache = e;
+#if defined(__APPLE__)
+        else if (const char* home = std::getenv("HOME")) cache = std::string(home) + "/Library/Caches/wwhd/shaders.bin";
+#endif
+        int copied = 0;
+        std::error_code e2;
+        if (!cache.empty() && cache != "0") {
+            if (fs::exists(cache, e2) && (fs::copy_file(cache, bg / "shaders.bin", fs::copy_options::overwrite_existing, e2), !e2)) copied++;
+            const fs::path dir = fs::path(cache).parent_path();
+            const std::string stem = fs::path(cache).filename().string() + ".";
+            for (const auto& f : fs::directory_iterator(dir, e2))
+                if (f.path().filename().string().rfind(stem, 0) == 0) {
+                    std::error_code e3;
+                    fs::copy_file(f.path(), bg / ("shaders.bin." + f.path().filename().string().substr(stem.size())), fs::copy_options::overwrite_existing, e3);
+                    if (!e3) copied++;
+                }
+        }
+#if !defined(__APPLE__)
+        else {
+            const fs::path dir = fs::path(host::config_dir()) / "shadercache";
+            for (const auto& f : fs::directory_iterator(dir, e2)) {
+                std::error_code e3;
+                fs::copy_file(f.path(), bg / ("shaders.bin." + f.path().filename().string()), fs::copy_options::overwrite_existing, e3);
+                if (!e3) copied++;
+            }
+        }
+#endif
+        steps.step("copy the shader caches", true, std::to_string(copied) + " files");
+    }
+    // the player's save, copied (never written); the current progress as a portable state when the game allows one
+    std::string save_dir;
+    std::vector<std::string> child;
+    for (size_t i = 0; i < args.size(); i++) {
+        if (args[i] == "--save" && i + 1 < args.size()) {
+            save_dir = args[i + 1];
+            child.push_back(args[i]), child.push_back((bg / "save").string());
+            i++;
+            continue;
+        }
+        child.push_back(args[i]);
+    }
+    if (std::find(child.begin(), child.end(), "--editor") == child.end()) child.push_back("--editor");
+    child[0] = (fs::path(host::exe_dir()) / fs::path(args[0]).filename()).string();
+    if (!save_dir.empty()) fs::copy(save_dir, bg / "save", fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    {
+        struct Wait {
+            std::mutex mu;
+            std::condition_variable cv;
+            bool done = false, ok = false;
+            std::string why;
+        };
+        auto w = std::make_shared<Wait>();
+        ss::request_save_portable_file((bg / "start.wwstate").string(), [w](bool ok, const std::string& reason) {
+            std::lock_guard<std::mutex> lk(w->mu);
+            w->done = true, w->ok = ok, w->why = reason;
+            w->cv.notify_all();
+        });
+        std::unique_lock<std::mutex> lk(w->mu);
+        w->cv.wait_for(lk, std::chrono::seconds(10), [&] { return w->done; });
+        std::string how = w->ok ? "now" : "";
+        if (!w->ok) {  // refused (the editor's view holds Link in its event): the state test mode began with, when there is one
+            fs::remove(bg / "start.wwstate", ec);
+            if (fs::exists(editor_dir() / "start.wwstate", ec) && (fs::copy_file(editor_dir() / "start.wwstate", bg / "start.wwstate", ec), !ec))
+                how = "test mode's start (" + w->why + ")";
+        }
+        steps.step("the player's progress", true, how.empty() ? "none: the title and file select instead" : how);
+    }
+    std::map<std::string, std::string> env;
+#ifdef _WIN32
+    if (wchar_t* block = GetEnvironmentStringsW()) {
+        for (const wchar_t* e = block; *e; e += std::wcslen(e) + 1) {
+            const std::wstring kv = e;
+            const size_t eq = kv.find(L'=', 1);
+            if (eq == std::wstring::npos) continue;
+            auto narrow = [](const std::wstring& w) {
+                const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+                std::string s(n, 0);
+                if (n) WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+                return s;
+            };
+            env[narrow(kv.substr(0, eq))] = narrow(kv.substr(eq + 1));
+        }
+        FreeEnvironmentStringsW(block);
+    }
+#else
+    for (char** e = environ; e && *e; e++) {
+        const std::string kv = *e;
+        const size_t eq = kv.find('=');
+        if (eq != std::string::npos) env[kv.substr(0, eq)] = kv.substr(eq + 1);
+    }
+#endif
+    for (const char* drop : {"WWHD_TEST_EDITOR_MCP", "WWHD_TEST_EDITOR_MCP_TOKEN", "WWHD_TEST_EDITOR_MCP_ANSWER", "WWHD_EDITOR_SCRIPT", "WWHD_TEST_POST_KEYS",
+                             "WWHD_PRESS", "WWHD_EXIT_AT_FRAME", "WWHD_DUMP_FRAMES", "WWHD_PORTABLE_LOAD", "WWHD_STICK"})
+        env.erase(drop);
+    env["WWHD_MARK_CHECK_DIR"] = bg.string();
+    // its own MCP interface (background_game): agents drive it with every editor command; a port near 47800 (or any
+    // free one: status.json says which), a token of its own, the editor's Allow questions answered for the session
+    env["WWHD_TEST_EDITOR_MCP"] = "47800";
+    env["WWHD_TEST_EDITOR_MCP_TOKEN"] = g_bg_token;
+    env["WWHD_TEST_EDITOR_MCP_ANSWER"] = "session";
+    env["WWHD_MARK_CHECK_KEEP"] = std::to_string(g_bg_keep);
+    env["WWHD_EDITOR"] = "1";
+    env["WWHD_MOD_MANAGER_DIR"] = (bg / "manager").string();
+    env["WWHD_USER_DIR"] = (bg / "user").string();
+    env["WWHD_STATE_DIR"] = (bg / "states").string();
+    env["WWHD_SETTINGS"] = (bg / "settings.ini").string();
+    env["WWHD_DISPLAY_SETTINGS"] = (bg / "display.plist").string();
+    env["WWHD_LOG_FILE"] = (bg / "wwhd.log").string();
+    env["WWHD_HIDDEN"] = env["WWHD_HIDDEN_WINDOWS"] = env["WWHD_NO_AUDIO"] = env["WWHD_NO_GAMEPAD"] = env["WWHD_NO_HOST_INPUT"] = "1";
+    env["WWHD_LAST_SESSION"] = "0";
+    env["WWHD_KEEP_BUILD"] = "1";  // this build, never the selected code-mod one (code_mods.cpp startup, #1101)
+    env["WWHD_SIM_SCREEN"] = "1280x720";
+    env["WWHD_DRC_MODE"] = "off";
+    if (fs::exists(bg / "shaders.bin", ec) || !windows) env["WWHD_SHADER_CACHE"] = (bg / "shaders.bin").string();
+    env["WWHD_UNCAPPED"] = "1";  // the boot (logos, title) as fast as the machine allows; off at its first arrival (bg_serve)
+    // the player's progress: a portable state goes from the title straight into its place (savestate direct start, no
+    // file select); without one, A through the title and file select, as the test runs do
+    if (fs::exists(bg / "start.wwstate", ec)) env["WWHD_PORTABLE_LOAD"] = (bg / "start.wwstate").string();
+    else env["WWHD_PRESS"] = "1200-1208:8000,1360-1368:8000,1420-1428:8000,1500-1508:8000";
+#ifdef _WIN32
+    auto wide = [](const std::string& s) {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+        std::wstring w(n, 0);
+        if (n) MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+        return w;
+    };
+    std::wstring command = wide(bg_game::command_line(child)), block = wide(bg_game::environment_block(env));
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(wide(child[0]).c_str(), command.data(), nullptr, nullptr, FALSE,
+                        CREATE_UNICODE_ENVIRONMENT | BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW, block.data(), nullptr, &si, &pi)) {
+        const DWORD err = GetLastError();
+        steps.step("start the game", false, "CreateProcessW error " + std::to_string(err));
+        return why = "the background game did not start (Windows error " + std::to_string(err) + ")", false;
+    }
+    CloseHandle(pi.hThread);
+    if (g_bg_process) CloseHandle(g_bg_process);
+    g_bg_process = pi.hProcess;
+    steps.step("start the game", true, "pid " + std::to_string(pi.dwProcessId));
+    return true;
+#else
+    std::vector<std::string> envs;
+    for (const auto& [k, v] : env) envs.push_back(k + "=" + v);
+    std::vector<char*> argv, envp;
+    for (auto& a : child) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    for (auto& e : envs) envp.push_back(e.data());
+    envp.push_back(nullptr);
+    pid_t pid = 0;
+    if (posix_spawn(&pid, child[0].c_str(), nullptr, nullptr, argv.data(), envp.data()) != 0) {
+        steps.step("start the game", false, "posix_spawn failed");
+        return why = "the background game did not start", false;
+    }
+    g_bg_pid = pid;
+    setpriority(PRIO_PROCESS, pid, 10);  // below the player's game: its frames come first
+    steps.step("start the game", true, "pid " + std::to_string(int(pid)));
+    return true;
+#endif
+}
+// the background game's side: requests in its folder, done one after another
+void bg_serve() {
+    namespace fs = std::filesystem;
+    const fs::path bg = g_bg_dir;
+    // no editor view of its own: the launch mode's fly camera would hold Link in its event, and the game refuses warps
+    // during an event ("a scene transition is in progress"); the checks start the camera themselves (check_view_begin)
+    g_manual_off = true;
+    g_fly_want = 2;
+    auto ready = [] { const auto lp = ss::link_place(); return lp.valid && ss::control_problem().empty() && !g_flying; };
+    for (int i = 0; i < 600 && !ready(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    LOG("[editor] background check game: ready %d", int(ready()));
+    std::string opened;
+    auto last = std::chrono::steady_clock::now();
+    int keep_minutes = std::getenv("WWHD_MARK_CHECK_KEEP") ? std::clamp(std::atoi(std::getenv("WWHD_MARK_CHECK_KEEP")), 1, 60) : 5;
+    for (;;) {
+        std::vector<fs::path> requests;
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(bg / "requests", ec))
+            if (e.path().extension() == ".json") requests.push_back(e.path());
+        std::sort(requests.begin(), requests.end());
+        {  // status.json for background_game: ready, where, the MCP port, an agent connected
+            const auto lp = ss::link_place();
+            const auto mcp = editor_mcp::status();
+            Value st;
+            st["ready"] = ready();
+            st["stage"] = lp.valid ? lp.stage : std::string();
+            st["room"] = lp.valid ? lp.room : -1;
+            if (lp.valid) {
+                const float pos[3] = {lp.pos[0], lp.pos[1], lp.pos[2]};
+                st["link"]["position"] = mark_point(pos);
+            }
+            st["mcp_port"] = mcp.port;
+            st["agent_connected"] = mcp.connected;
+            st["mcp_calls"] = double(mcp.calls);
+            st["time"] = marks::now_utc();
+            if (mcp.connected) last = std::chrono::steady_clock::now();  // an agent at work keeps it up
+            std::error_code se;
+            {
+                std::ofstream o(bg / "status.json.tmp", std::ios::binary);
+                o << mods::json::dump(st);
+            }
+            fs::rename(bg / "status.json.tmp", bg / "status.json", se);
+            if (fs::exists(bg / "stop", se)) {
+                fs::remove(bg / "stop", se);
+                LOG("[editor] background check game: asked to stop");
+                break;
+            }
+        }
+        if (requests.empty()) {
+            if (std::chrono::steady_clock::now() - last > std::chrono::minutes(keep_minutes)) break;
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            continue;
+        }
+        const fs::path req = requests.front();
+        const std::string job = req.stem().string();
+        Value rq, out;
+        {
+            std::ifstream in(req, std::ios::binary);
+            std::stringstream ss_;
+            ss_ << in.rdbuf();
+            try {
+                rq = mods::json::parse(ss_.str());
+            } catch (const std::exception&) {
+            }
+        }
+        fs::remove(req, ec);
+        keep_minutes = rq.get("keep_minutes").type == Value::Number ? int(rq.get("keep_minutes").number) : 5;
+        const std::string mod = rq.get("mod").string();
+        if (mod != opened) {
+            run("open_mod", [&] { Value p; p["mod"] = mod; return p; }());
+            Value t;
+            t["on"] = true;
+            run("test_mode", t);
+            opened = mod;
+        }
+        const fs::path dir = rq.get("dir").string(), out_dir = bg / "results" / job;
+        out["job"] = job;
+        out["results"].type = Value::Array;
+        for (const Value& m : rq.get("marks").array) {
+            Value p;  // where Link stood at the mark (the game's own stage change; a room spawn without his place)
+            p["stage"] = m.get("stage"), p["room"] = m.get("room");
+            if (m.get("link").get("position").type == Value::Object) p["position"] = m.get("link").get("position"), p["angle"] = m.get("link").get("angle");
+            Value w;
+            bool there = false;
+            for (int attempt = 0; attempt < 30 && !there; attempt++) {  // a stage change still in progress refuses the warp: again
+                w = run("warp", p);
+                if (!w.get("ok").boolean) {
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                    continue;
+                }
+                for (int i = 0; i < 120 && !there; i++) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                    const auto lp = ss::link_place();
+                    there = lp.valid && lp.stage == m.get("stage").string() && ss::control_problem().empty();
+                }
+            }
+            if (there && gx2::uncapped()) gx2::set_uncapped(false);  // real time from the first arrival on (the boot and its
+                                                                     // portable load ran as fast as the machine allows)
+            Value r;
+            if (!there) {
+                r["id"] = m.get("id"), r["state"] = "failed";
+                r["why"] = "the background game did not reach " + m.get("stage").string() + " (" + w.get("error").string("warp") + ")";
+            } else {
+                std::this_thread::sleep_for(std::chrono::seconds(2));  // the room's actors in place
+                std::string why;
+                const Value one = check_here({m}, dir, out_dir, why);
+                if (one.array.empty()) r["id"] = m.get("id"), r["state"] = "failed", r["why"] = why;
+                else r = one.array[0];
+            }
+            r["background"] = true;
+            out["results"].array.push_back(r);
+        }
+        const fs::path tmp = bg / "results" / (job + ".json.tmp");
+        {
+            std::ofstream o(tmp, std::ios::binary);
+            o << mods::json::dump(out);
+        }
+        fs::rename(tmp, bg / "results" / (job + ".json"), ec);
+        LOG("[editor] background check game: job %s done (%zu marks)", job.c_str(), out.get("results").array.size());
+        last = std::chrono::steady_clock::now();
+        if (rq.get("quit_after").boolean) break;  // test_background_game: one picture, then quit
+    }
+    LOG("[editor] background check game: no more requests, quitting");
+    {
+        std::error_code se;
+        fs::remove(bg / "status.json", se);
+    }
+    hostui::quit();
+}
+
+std::mutex g_mark_mu;
+struct PendingMark {
+    bool set = false;
+    Value snap;
+    std::string png;
+    std::chrono::steady_clock::time_point at;
+} g_mark;  // under g_mark_mu
+std::atomic<bool> g_marking{false};  // the Mark shortcut's note box (or its picture) is up
+
 class GameHost final : public Host {
 public:
+    std::string marks_dir(const std::string& mod) override {
+        const std::string data = mods::packages::package_data_directory(mod);
+        return data.empty() ? std::string() : (std::filesystem::path(data) / marks::kFolder).string();
+    }
+    bool mark_snapshot(bool pending, Value& snap, std::string& png, std::string& why) override {
+        if (pending) {
+            std::lock_guard<std::mutex> lk(g_mark_mu);
+            if (!g_mark.set || std::chrono::steady_clock::now() - g_mark.at > std::chrono::minutes(30))
+                return why = "no mark is waiting for its note (the Mark shortcut takes one)", false;
+            snap = g_mark.snap, png = g_mark.png;
+            g_mark = {};
+            return true;
+        }
+        snap = mark_snapshot_now();
+        std::string pwhy;
+        if (!mark_picture(png, pwhy)) {
+            png.clear();
+            snap["picture_missing"] = pwhy;
+        }
+        return true;
+    }
+    bool check_marks(const std::string& mod, const std::string& dir, const std::string& checks, const std::vector<Value>& here,
+                     const std::vector<Value>& elsewhere, Value& out, std::string& why) override {
+        namespace fs = std::filesystem;
+        out["results"].type = Value::Array;
+        if (!here.empty()) {
+            out["results"] = check_here(here, dir, checks, why);
+            if (out.get("results").array.empty()) return false;
+        }
+        if (!elsewhere.empty()) {
+            const fs::path bg = fs::path(dir) / "background";
+            if (!bg_start(bg, why)) {
+                out["background_failed"] = why;
+                why.clear();
+                return true;
+            }
+            const std::string job = "job-" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+            Value rq;
+            rq["mod"] = mod, rq["dir"] = dir, rq["keep_minutes"] = g_bg_keep;
+            rq["marks"].type = Value::Array;
+            for (const Value& m : elsewhere) rq["marks"].array.push_back(m);
+            std::error_code ec;
+            const fs::path tmp = bg / "requests" / (job + ".tmp");
+            {
+                std::ofstream o(tmp, std::ios::binary);
+                o << mods::json::dump(rq);
+            }
+            fs::rename(tmp, bg / "requests" / (job + ".json"), ec);
+            out["job"] = job;
+        }
+        return true;
+    }
+    bool check_results(const std::string& mod, const std::string& job, Value& out, std::string& why) override {
+        namespace fs = std::filesystem;
+        const fs::path file = fs::path(marks_dir(mod)) / "background" / "results" / (job + ".json");
+        std::error_code ec;
+        if (!fs::exists(file, ec)) {
+            out["done"] = false;
+            out["running"] = bg_alive();
+            if (!bg_alive()) out["note"] = "the background game is not running (its log: " + (fs::path(marks_dir(mod)) / "background" / "wwhd.log").string() + ")";
+            return true;
+        }
+        std::ifstream in(file, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        try {
+            out = mods::json::parse(text.str());
+        } catch (const std::exception& e) {
+            return why = std::string("the background game's results: ") + e.what(), false;
+        }
+        out["done"] = true;
+        return true;
+    }
+    void set_auto_check(bool on) override { g_auto_check = on; }
+    void set_check_keep(int minutes) override { g_bg_keep = minutes; }
+    bool background_game(const std::string& mod, const std::string& action, const std::string& claim, double seconds, Value& out,
+                         std::string& why) override {
+        namespace fs = std::filesystem;
+        const std::string dir = marks_dir(mod);
+        if (dir.empty()) return why = "no data folder for mod " + mod, false;
+        const fs::path bg = fs::path(dir) / "background";
+        std::lock_guard<std::mutex> lk(g_claim_mu);
+        const auto now = std::chrono::steady_clock::now();
+        const bool claimed = !g_claim.empty() && now < g_claim_until;
+        if (claimed && claim != g_claim && action != "status")
+            return why = "another agent uses the background game (for " + std::to_string(int(std::chrono::duration_cast<std::chrono::seconds>(g_claim_until - now).count())) +
+                         " s more, or until it stops): try again later", false;
+        std::error_code ec;
+        auto read_status = [&] {
+            Value st;
+            std::ifstream in(bg / "status.json", std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            try {
+                st = mods::json::parse(text.str());
+            } catch (const std::exception&) {
+            }
+            return st;
+        };
+        if (action == "stop") {
+            std::ofstream(bg / "stop") << "stop";
+            g_claim.clear();
+            out["stopping"] = bg_alive();
+            return true;
+        }
+        if (action == "start") {
+            if (!bg_alive() && !bg_start(bg, why)) return false;
+            if (!claimed || claim != g_claim) {
+                std::random_device rd;
+                g_claim = "claim-" + std::to_string(rd()) + std::to_string(rd());
+            }
+        } else if (action != "status")
+            return why = "action is start, status or stop", false;
+        if (claimed && claim == g_claim) g_claim_until = now + std::chrono::milliseconds(int64_t(seconds * 1000));
+        else if (action == "start") g_claim_until = now + std::chrono::milliseconds(int64_t(seconds * 1000));
+        const Value st = read_status();
+        out["running"] = bg_alive();
+        out["ready"] = st.get("ready").boolean && st.get("mcp_port").number > 0;
+        out["stage"] = st.get("stage"), out["room"] = st.get("room");
+        out["agent_connected"] = st.get("agent_connected");
+        out["folder"] = bg.string();
+        const bool mine = !g_claim.empty() && claim == g_claim;
+        if (action == "start" || mine) {  // the connection only to the agent that holds the claim
+            out["claim"] = g_claim;
+            out["claim_seconds"] = seconds;
+            if (st.get("mcp_port").number > 0) {
+                out["port"] = st.get("mcp_port");
+                out["url"] = "http://127.0.0.1:" + std::to_string(int(st.get("mcp_port").number)) + "/mcp";
+                out["token"] = g_bg_token;
+            }
+        } else if (claimed)
+            out["claimed"] = true;
+        if (!out.get("ready").boolean) out["next"] = "background_game status (with your claim) until ready: its port and token come with it";
+        return true;
+    }
+    bool snapshot(const WorldPoint& eye, const WorldPoint& target, float fovy, unsigned w, unsigned h, const std::string& path, std::string& why) override {
+        Value cam;
+        cam["eye"]["x"] = double(eye.x), cam["eye"]["y"] = double(eye.y), cam["eye"]["z"] = double(eye.z);
+        cam["target"]["x"] = double(target.x), cam["target"]["y"] = double(target.y), cam["target"]["z"] = double(target.z);
+        cam["fovy"] = double(fovy);
+        CheckView v;
+        if (!check_view_begin(v, why)) return false;
+        bool ok = check_view_set(cam, why);
+        std::string png;
+        if (ok) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));  // the camera there, the room's level of detail settled
+            ok = mark_picture(png, why);
+        }
+        check_view_end(v);
+        if (!ok) return false;
+        marks::Image img = decode_picture(png);
+        if (!img.w) return why = "the picture could not be read", false;
+        if (w && h && (w != img.w || h != img.h)) img = marks::scale(img, w, h);
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+        return write_picture(path, img) || (why = "cannot write " + path, false);
+    }
+    bool test_background(const std::string& mod, Value& out, std::string& why) override {
+        namespace fs = std::filesystem;
+        const std::string dir = marks_dir(mod);
+        if (dir.empty()) return why = "no data folder for mod " + mod, false;
+        const fs::path bg = fs::path(dir) / "background", report = bg / "test-report.txt";
+        Value here;  // where the player is: the background game goes there and takes one picture
+        {
+            const auto lp = ss::link_place();
+            if (!lp.valid) return why = "Link is not in the world (start playing first)", false;
+            here["id"] = 0, here["stage"] = lp.stage, here["room"] = lp.room;
+            const float pos[3] = {lp.pos[0], lp.pos[1], lp.pos[2]};
+            here["link"]["position"] = mark_point(pos), here["link"]["angle"] = lp.angle;
+            const CameraView c = camera_view();
+            if (c.valid) here["camera"]["eye"] = mark_point(c.eye), here["camera"]["target"] = mark_point(c.center), here["camera"]["fovy"] = double(c.fovy);
+        }
+        std::thread([bg, report, here, mod, dir] {
+            std::vector<bg_game::Step> steps;
+            bool finished = false;
+            auto write = [&] {
+                std::error_code e;
+                fs::create_directories(bg, e);
+                std::ofstream(report) << "Background game test (" << marks::now_utc() << ", " << build::version() << ")\n\n" << bg_game::report_text(steps, finished);
+            };
+            auto add = [&](const std::string& what, bool ok, double ms, const std::string& detail) {
+                steps.push_back({what, ok, ms, detail});
+                LOG("[editor] background game test: %s %s (%.0f ms)%s%s", ok ? "OK" : "FAILED", what.c_str(), ms, detail.empty() ? "" : ": ", detail.c_str());
+                write();
+            };
+            if (bg_alive()) {  // a fresh start: the one running stops first
+                std::ofstream(bg / "stop") << "stop";
+                for (int i = 0; i < 80 && bg_alive(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            std::string why;
+            auto t = std::chrono::steady_clock::now();
+            auto ms = [&] {
+                const auto now = std::chrono::steady_clock::now();
+                const double d = std::chrono::duration<double, std::milli>(now - t).count();
+                t = now;
+                return d;
+            };
+            const bool started = bg_start(bg, why, &steps);
+            write();
+            if (!started) {
+                add("the background game is not available here", false, 0, why);
+                return;
+            }
+            t = std::chrono::steady_clock::now();
+            bool ready = false;
+            Value st;
+            for (int i = 0; i < 1200 && !ready && bg_alive(); i++) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                std::ifstream in(bg / "status.json", std::ios::binary);
+                std::stringstream text;
+                text << in.rdbuf();
+                try {
+                    st = mods::json::parse(text.str());
+                } catch (const std::exception&) {
+                }
+                ready = st.get("ready").boolean;
+            }
+            add("it boots and is ready", ready, ms(), ready ? "its MCP interface on port " + std::to_string(int(st.get("mcp_port").number)) : bg_alive() ? "not within 5 minutes (its log: " + (bg / "wwhd.log").string() + ")" : "it ended (its log: " + (bg / "wwhd.log").string() + ")");
+            if (!ready) return;
+            const std::string job = "test-" + std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+            Value rq;
+            rq["mod"] = mod, rq["dir"] = dir, rq["quit_after"] = true, rq["keep_minutes"] = 1;
+            rq["marks"].type = Value::Array;
+            rq["marks"].array.push_back(here);
+            {
+                std::ofstream o(bg / "requests" / (job + ".tmp"), std::ios::binary);
+                o << mods::json::dump(rq);
+            }
+            std::error_code ec;
+            fs::rename(bg / "requests" / (job + ".tmp"), bg / "requests" / (job + ".json"), ec);
+            Value res;
+            for (int i = 0; i < 720 && bg_alive(); i++) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                if (!fs::exists(bg / "results" / (job + ".json"), ec)) continue;
+                std::ifstream in(bg / "results" / (job + ".json"), std::ios::binary);
+                std::stringstream text;
+                text << in.rdbuf();
+                try {
+                    res = mods::json::parse(text.str());
+                } catch (const std::exception&) {
+                }
+                break;
+            }
+            const Value r = res.get("results").array.empty() ? Value() : res.get("results").array[0];
+            const bool pictured = r.get("state").type == Value::String && r.get("state").string() != "failed";
+            add("it goes to " + here.get("stage").string() + " room " + std::to_string(int(here.get("room").number)) + " and takes a picture", pictured, ms(),
+                pictured ? r.get("now").string() : r.get("why").string(res.type == Value::Null ? "no results (its log: " + (bg / "wwhd.log").string() + ")" : "failed"));
+            for (int i = 0; i < 120 && bg_alive(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            finished = true;
+            add("it quits", !bg_alive(), ms(), "");
+        }).detach();
+        out["report"] = report.string();
+        out["running"] = true;
+        out["next"] = "the report fills in step by step (also the log, \"[editor] background game test\"); a minute or two";
+        return true;
+    }
+    void mod_opened(const std::string& mod) override {
+        // warm start: a mod with marks on stages other than Link's gets its background game now, so its first check
+        // finds it up (it waits keep_minutes for checks, then quits)
+        if (std::getenv("WWHD_MARK_CHECK_DIR") || bg_alive()) return;
+        const std::string dir = marks_dir(mod);
+        if (dir.empty()) return;
+        std::thread([dir] {
+            Value list;
+            std::string why;
+            if (!marks::read(dir, list, why)) return;
+            const auto lp = ss::link_place();
+            bool other = false;
+            for (const Value& m : list.get("marks").array) other |= !lp.valid || m.get("stage").string() != lp.stage;
+            if (!other) return;
+            if (bg_start(std::filesystem::path(dir) / "background", why)) LOG("[editor] check_marks: background game started ahead (warm start)");
+            else LOG("[editor] check_marks: no warm start: %s", why.c_str());
+        }).detach();
+    }
+    bool auto_check() override { return g_auto_check; }
+    void after_reload(const std::string& mod) override {
+        if (!g_auto_check) return;
+        Value p;
+        p["mod"] = mod;
+        run_async("check_marks", p, [](const Value& r) {
+            LOG("[editor] check_marks after the reload: %s", r.get("ok").boolean ? r.get("result").get("summary").string().c_str() : r.get("error").string().c_str());
+        }, "auto");
+    }
+    bool view(const WorldPoint& eye, const WorldPoint& target, float fovy, std::string& why) override {
+        if (!look(eye, target, why)) return false;
+        g_fly_fovy = fovy > 1 && fovy < 170 ? fovy : 0;
+        LOG("[editor] view_mark: eye %.1f %.1f %.1f target %.1f %.1f %.1f fovy %.2f", double(eye.x), double(eye.y), double(eye.z),
+            double(target.x), double(target.y), double(target.z), double(fovy));
+        return true;
+    }
     bool apply_actors(const std::string& mod, const std::vector<story_notebook::ManifestActor>& actors, const std::vector<std::string>& changed,
                       std::string& note, std::string& why) override {
         (void)why;
@@ -871,6 +2008,23 @@ public:
     }
     bool live_kind(const std::string& type, bool fallback) override { return story_actors::editor_kind_live(type, fallback); }
     // the game's residents the NPC catalogue knows, as the story notebook sees them in their process step
+    bool searchlights(const std::string& mod, Value& out, std::string& why) override {
+        (void)why;
+        out = Value();
+        out.type = Value::Array;
+        for (const auto& [id, st] : story_actors::searchlight_states(mod)) {
+            Value e;
+            e["id"] = id;
+            Value spot;
+            spot["x"] = double(std::lround(st.spot[0])), spot["y"] = double(std::lround(st.spot[1])), spot["z"] = double(std::lround(st.spot[2]));
+            e["spot"] = spot;
+            e["mode"] = std::string(mod_searchlight::mode_name(st.mode));
+            e["light"] = std::round(double(st.light) * 100) / 100;
+            e["eye_inside"] = st.eye_inside;
+            out.array.push_back(e);
+        }
+        return true;
+    }
     bool villagers(Value& out, std::string& why) override {
         if (!story_notebook::installed()) return why = "the story notebook is not loaded (the Story Notebook package is needed for quest talks)", false;
         out = Value();
@@ -973,18 +2127,24 @@ public:
         return out = cached, true;
     }
     bool archive_files(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
+        // a package's copy of a game archive with its own clips (AhM, kind game_clips): its model, clips and textures
+        if (const auto* copy = game_archive_copies::find(archive)) return out = game_archive_copies::files(*copy), true;
         out = story_demo::resource_names(archive);
         if (out.empty()) return why = "the game has no object archive called " + archive, false;
         return true;
     }
     bool archive_joints(const std::string& archive, std::vector<std::string>& out, std::string& why) override {
-        out = editor::archive_bones(config::game_dir, archive);
+        const auto* copy = game_archive_copies::find(archive);  // a copy (AhM) has the joints of its game archive (Ah)
+        out = editor::archive_bones(config::game_dir, copy ? copy->archive : archive);
         if (out.empty()) return why = "no joints found in the archive " + archive, false;
         return true;
     }
     std::vector<std::string> game_archives() override {
         static std::vector<std::string> cached = editor::game_archive_names(config::game_dir);
-        return cached;
+        auto out = cached;  // and the packages' copies with clips of their own (AhM), made at start or by import_model
+        for (const auto& n : game_archive_copies::names())
+            if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+        return out;
     }
     std::vector<NamedActor> more_actor_names() override {
         std::vector<NamedActor> out;
@@ -1057,13 +2217,20 @@ public:
         const std::string here = ss::link_place().stage;
         bool in_rebuilt = false;
         for (const auto& r : ::mod_stages::rebuild(mod, manifest, dir, data, config::game_dir, only)) {
-            in_rebuilt |= r.ok && r.name == here;
+            // the stage Link is in: its changed rooms are swapped in where he is (live rooms); a changed Stage archive
+            // (its room table, lights, events) needs the stage loaded again
+            in_rebuilt |= r.ok && r.name == here && r.stage_changed;
             Value v;
             v["id"] = r.id;
             v["ok"] = r.ok;
             if (!r.name.empty()) v["game_name"] = r.name;
             if (!r.error.empty()) v["problem"] = r.error;
             v["rooms"] = double(r.rooms);
+            if (r.ok && r.name == here && !r.stage_changed) {
+                Value& swapped = v["rooms_swapped"];
+                swapped.type = Value::Array;
+                for (unsigned n : r.rooms_changed) swapped.array.push_back(Value(double(n)));
+            }
             if (!r.notes.empty()) {
                 Value& notes = v["notes"];
                 notes.type = Value::Array;
@@ -1089,6 +2256,7 @@ public:
         return true;
     }
     bool reset_stage_save(const std::string& mod, const std::string& group, std::string& why) override {
+        if (t_game) return ::mod_stages::reset_save(mod, group, why);  // a script's command: on the game thread already
         struct State {
             std::mutex m;
             std::condition_variable cv;
@@ -1108,6 +2276,49 @@ public:
         if (!state->done) why = state->failure;
         return state->done;
     }
+    bool set_stage_switch(const std::string& mod, unsigned no, bool on, std::string& why) override {
+        // the game thread: the working record is the game's. A script's command runs there already (it is done at once);
+        // from another thread (MCP) the job waits for the game's next step. A busy game (a door event, a load) can take
+        // longer than the wait: the switch is still set then, so the answer says so instead of failing (the slice
+        // playtests' "the game didn't answer", though the switch came on)
+        if (t_game) return ::mod_stages::set_switch(mod, no, on, why);
+        struct State {
+            std::mutex m;
+            std::condition_variable cv;
+            bool finished = false, done = false;
+            std::string failure;
+        };
+        auto state = std::make_shared<State>();
+        post([state, mod, no, on](Cpu*) {
+            std::string failure;
+            const bool done = ::mod_stages::set_switch(mod, no, on, failure);
+            std::lock_guard l(state->m);
+            state->done = done, state->failure = failure, state->finished = true;
+            state->cv.notify_all();
+        });
+        std::unique_lock l(state->m);
+        if (!state->cv.wait_for(l, std::chrono::seconds(3), [&] { return state->finished; })) {
+            why = "queued: the game is busy (a scene, a load or a pause) and sets the switch at its next step; its log says \"switch N turned on by the editor\"";
+            return true;
+        }
+        if (!state->done) why = state->failure;
+        return state->done;
+    }
+    bool reload_room_live(const std::string& stage, unsigned room, const std::function<const Value*(const std::string& mod)>& open_manifest,
+                          Value& answer, std::string& why) override {
+        std::string name = stage.empty() ? ss::link_place().stage : ::mod_stages::resolve(stage);
+        if (name.empty()) return why = "\"" + stage + "\" is no installed mod stage", false;
+        ::mod_stages::Info info;
+        if (!::mod_stages::find(name, info)) return why = name + " is no mod stage (live rooms swap a mod stage's rooms)", false;
+        if (std::find(info.rooms.begin(), info.rooms.end(), room) == info.rooms.end()) return why = name + " has no room " + std::to_string(room), false;
+        return ::mod_stages::live::reload(name, room, open_manifest ? open_manifest(info.mod) : nullptr, answer, why);
+    }
+    bool set_live_rooms(bool on, std::string& why) override {
+        (void)why;
+        ::mod_stages::live::set_watch(on);
+        return true;
+    }
+    Value live_rooms() override { return ::mod_stages::live::state(); }
     std::vector<ModStage> mod_stages() override {
         std::vector<ModStage> out;
         for (const auto& s : ::mod_stages::stages()) {
@@ -1142,10 +2353,15 @@ public:
                 return why = "no spawn point found for " + to.stage + " room " + std::to_string(to.room) + " in the game's files", false;
         }
         const std::string label = to.label.empty() ? to.stage : to.label;
-        when_free([w, label](Cpu*) {
-            // the editor's view comes back at the destination, as the game's camera shows it
+        const bool play = to.play;
+        when_free([w, label, play](Cpu*) {
+            // the editor's view comes back at the destination, as the game's camera shows it; with "play", Play from Link
+            // once it is back (as a quest step's start does)
             g_resume.set = false;
-            ss::request_warp(w, [label](bool ok, const std::string& why) { set_status(ok ? "Warping to " + label : "Warp: " + why); });
+            ss::request_warp(w, [label, play](bool ok, const std::string& why) {
+                set_status(ok ? "Warping to " + label : "Warp: " + why);
+                if (ok && play) g_play_after = 1;
+            });
         });
         return true;
     }
@@ -1158,6 +2374,13 @@ public:
         out.position = {p.pos[0], p.pos[1], p.pos[2]};
         out.angle = p.angle;
         return out;
+    }
+    bool link_life(unsigned& life, unsigned& max) override {
+        // dSv_player_status_a_c at the save's + 0x20: max life u16, life u16, in quarter hearts (cheats.cpp kMaxLife, kLife)
+        const uint32_t save = ld32(GD(0x101F84DC));
+        if (!save) return life = max = 0, false;
+        max = ld16(save + 0x20), life = ld16(save + 0x22);
+        return max > 0 && max <= 80 && life <= max;
     }
     bool busy(std::string& why) override {
         // the fly camera holds Link in an event of its own: what needs him free waits for it to stop
@@ -1192,6 +2415,7 @@ public:
             return true;
         }
         g_test = false;
+        ::mod_stages::live::set_watch(false);
         const std::string start = (editor_dir() / "start.wwstate").string();
         when_free([start](Cpu*) {
             hle_fs::set_save_root("");
@@ -1368,7 +2592,8 @@ public:
         return p;
     }
     bool focus(const WorldPoint& target, std::string& why) override {
-        (void)why;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        if (g_playing && !stop(why)) return false;  // in Play: Play stops and the editor's view comes back there
         {
             std::lock_guard<std::mutex> lk(g_focus_mu);
             g_focus_set = true;
@@ -1392,6 +2617,19 @@ public:
     bool prepare_model(const std::string& mod, const std::string& dir, const Value& model, std::string& note, std::string& why) override {
         (void)why;
         // the model tool runs on a thread of its own; the game takes the result at its next pass
+        if (model.get("kind").string() == "game_clips") {
+            // a game character's clips: the renamed copy of its archive with them (game_clips.py), registered for the
+            // game's file reads; a demo's model actor naming <archive>M plays them (an archive the game holds already
+            // is read again when it next loads)
+            std::thread([mod, dir, model] {
+                std::string w;
+                if (!guestmods::editor_prepare_game_clips(mod, dir, mods::packages::package_data_directory(mod), model, w))
+                    return set_status("Model " + model.get("id").string() + " could not be prepared: " + w);
+                set_status("Model " + model.get("id").string() + " is ready: a demo's model actor with archive " + model.get("archive").string() + "M plays its clips");
+            }).detach();
+            note = "The clips are being added to a copy of " + model.get("archive").string() + " (" + model.get("archive").string() + "M); a demo's model actor with that archive plays them.";
+            return true;
+        }
         if (model.get("kind").string() == "kit") {
             // a kit model: built from the player's game files (kit_model.py), registered like a game piece; a changed
             // model is a new archive (its identity follows its content), so the live actors take it
@@ -1494,6 +2732,45 @@ public:
         return *ready;
     }
     std::string model_failure(const std::string& mod, const std::string& model) override { return actor_model_cache::failure_for(mod, model); }
+    Value package_state(const std::string& mod) override {
+        const auto all = mods::packages::list();
+        const auto by_id = [&](const std::string& id) -> const mods::packages::View* {
+            for (const auto& v : all)
+                if (v.id == id) return &v;
+            return nullptr;
+        };
+        const auto* v = by_id(mod);
+        Value out;
+        if (!v) return out["found"] = false, out;
+        out["found"] = true;
+        out["kind"] = v->kind;
+        out["status"] = v->status;
+        out["reason"] = v->reason;
+        out["enabled"] = v->enabled;
+        out["active"] = v->active;
+        out["compatible"] = v->compatible;
+        out["native_confirmed"] = v->native_confirmed;
+        out["dependencies"].type = Value::Array;
+        for (const auto& dep : v->dependencies) {  // "id>=version"
+            const auto at = dep.find(">=");
+            Value d;
+            d["id"] = dep.substr(0, at);
+            d["version"] = at == std::string::npos ? std::string() : dep.substr(at + 2);
+            const auto* w = by_id(d.get("id").string());
+            d["installed"] = w != nullptr;
+            if (w) d["installed_version"] = w->version, d["active"] = w->active;
+            out["dependencies"].array.push_back(d);
+        }
+        return out;
+    }
+
+    int check_game_clips(const std::string& glb, const std::string& archive, const std::string& game_model, Value& info,
+                         std::string& why) override {
+        std::string result;
+        const int r = guestmods::check_game_clips(glb, archive, game_model, result, why);
+        if (r == 0) try { info = mods::json::parse(result); } catch (...) { info = Value(); }
+        return r;
+    }
     bool collision_preparing(const std::string& mod, const std::string& model) override {
         std::lock_guard guard(g_collision_mutex);
         return g_collision_preparing.contains({mod, model});
@@ -1577,17 +2854,22 @@ public:
         return true;
     }
     bool look(const WorldPoint& eye, const WorldPoint& target, std::string& why) override {
-        if (g_playing || g_previewing) return why = "not while playing", false;
+        if (g_previewing) return why = "not while a scene preview plays (stop_scene first)", false;
+        // in Play (editor MCP gap 7): Play stops (as stop does) and the editor's view comes back looking there
+        const bool was_playing = g_playing;
+        if (g_playing && !stop(why)) return false;
         const double d[3] = {double(target.x) - eye.x, double(target.y) - eye.y, double(target.z) - eye.z};
         if (std::fabs(d[0]) + std::fabs(d[1]) + std::fabs(d[2]) < 1e-3) return why = "the eye and the target are one point", false;
-        post([eye, d](Cpu*) {
+        post([eye, d, was_playing](Cpu*) {
             ResumeView v;
             v.set = true;
             v.eye[0] = eye.x, v.eye[1] = eye.y, v.eye[2] = eye.z;
             v.yaw = std::atan2(d[0], d[2]);
             v.pitch = std::atan2(d[1], std::hypot(d[0], d[2]));
             v.speed = g_fly.active ? g_fly.speed : 1000;
-            if (g_fly.active) {
+            if (was_playing) {
+                g_after_play = v;  // applied when the editor's view comes back (whatever view Play resumes)
+            } else if (g_fly.active) {
                 for (int i = 0; i < 3; i++) g_fly.eye[i] = v.eye[i];
                 g_fly.yaw = v.yaw, g_fly.pitch = v.pitch;
             } else {
@@ -1660,13 +2942,48 @@ public:
         return true;
     }
     Value scene_state() override {
-        std::lock_guard<std::mutex> lk(g_scene_mu);
-        if (g_scene_state.type == Value::Null) {
-            Value v;
-            v["playing"] = false;
-            return v;
+        Value v;
+        {
+            std::lock_guard<std::mutex> lk(g_scene_mu);
+            v = g_scene_state;
         }
-        return g_scene_state;
+        if (v.type == Value::Null) v["playing"] = false;
+        // what else holds the picture: the game's own event (a stage event a gate or a door orders, the game's demos)
+        // and a code mod's own shot (dCamera_c::Stop, or a mod actor's camera frame)
+        std::string why;
+        Value game;
+        on_game([&](Cpu* c) {
+            const uint32_t play = call(c, kPlayFn);
+            if (!play) return;
+            const bool running = ld8(play + 0x51D0 + 0xC2) != 0;  // dEvt_control_c::mMode (runCheck)
+            game["event_running"] = running;
+            if (running) {
+                const uint32_t name = call(c, GC(0x02542E94), {play + 0x52C4});  // dEvent_manager_c::getCurrentEventName
+                std::string text;
+                for (uint32_t i = 0; name && i < 32; ++i) {
+                    const char ch = char(ld8(name + i));
+                    if (!ch) break;
+                    text += ch;
+                }
+                if (!text.empty()) game["event"] = text;
+            }
+            std::string mod, actor, callname;
+            uint32_t type = 0;
+            bool lock = false;
+            if (guestmods::code_camera(mod, callname)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = callname;
+            } else if (mod_actor::camera_framed(mod, actor, type, lock)) {
+                game["camera"]["held_by"] = "code";
+                game["camera"]["mod"] = mod;
+                game["camera"]["call"] = "wwhd_actor_camera_frame";
+                game["camera"]["actor"] = actor;
+                if (lock) game["camera"]["lock_on"] = true;
+            }
+        }, why);
+        if (game.type == Value::Object) v["game"] = game;
+        return v;
     }
     bool play(bool from_camera, bool restore, std::string& why) override { return request_play(from_camera, restore, why); }
     bool restart_and_return(std::string& why) override {
@@ -1694,6 +3011,116 @@ public:
     }
     bool stop(std::string& why) override;
     bool playing() override { return g_playing; }
+    bool set_time(float hour, std::string& why) override {
+        if (!ss::link_place().valid) return why = "no game in progress (Link is not in the world)", false;
+        return on_game([hour](Cpu* c) {
+            Cpu k = *c;
+            k.f[1].ps0 = k.f[1].ps1 = double(hour) * 15.0;
+            guest_call(&k, GC(0x0256076C), {});  // dKy_instant_timechg(hour * 15)
+            LOG("[editor] set_time %.1f", double(hour));
+        }, why, 3000);
+    }
+    bool answer_scene(unsigned option, std::string& why) override {
+        (void)why;
+        std::vector<test_input::Hold> seq;
+        uint64_t at = 0;
+        // the cursor one option on: the message window lays a choice's options side by side, so the D-pad right for 12
+        // TV frames (6 of the game's), then let go long enough for the window to see neutral; then A
+        for (unsigned k = 1; k < option; ++k) {
+            seq.push_back({0x0400, 0, 0, at += 12});
+            seq.push_back({0, 0, 0, at += 16});
+        }
+        seq.push_back({0x8000, 0, 0, at += 8});  // A
+        test_input::queue().sequence(seq, render::frame_count());
+        LOG("[editor] answer_scene %u", option);
+        return true;
+    }
+    bool press(uint32_t buttons, float lx, float ly, unsigned frames, std::string& why) override {
+        (void)why;
+        test_input::queue().hold(buttons, lx, ly, render::frame_count(), frames);
+        LOG("[editor] press %04X stick %.2f %.2f for %u frames", buttons, double(lx), double(ly), frames);
+        return true;
+    }
+    bool touch(float x, float y, unsigned frames, std::string& why) override {
+        (void)why;
+        test_input::queue().touch(x, y, render::frame_count(), frames);
+        LOG("[editor] touch %.3f %.3f for %u frames", double(x), double(y), frames);
+        return true;
+    }
+    bool walk_to(const WorldPoint& to, float within, unsigned frames, std::string& why) override {
+        if (!ss::link_place().valid) return why = "Link is not in the world", false;
+        std::lock_guard l(g_walk_mu);
+        g_walk = {};
+        g_walk.active = true, g_walk.to = to, g_walk.within = within, g_walk.until = render::frame_count() + frames, g_walk.status = "walking";
+        LOG("[editor] walk_to %.0f %.0f %.0f (within %.0f)", double(to.x), double(to.y), double(to.z), double(within));
+        return true;
+    }
+    Value walk_state() override {
+        std::lock_guard l(g_walk_mu);
+        if (g_walk.status.empty()) return Value();
+        Value w;
+        w.type = Value::Object;
+        w["to"].type = Value::Object;
+        w["to"]["x"] = double(g_walk.to.x), w["to"]["y"] = double(g_walk.to.y), w["to"]["z"] = double(g_walk.to.z);
+        w["within"] = double(g_walk.within);
+        w["status"] = g_walk.status;
+        if (!g_walk.why.empty()) w["why"] = g_walk.why;
+        return w;
+    }
+    bool defeat_enemies(float radius, bool remove, unsigned& count, std::string& why) override {
+        count = 0;
+        const auto here = ss::link_place();
+        if (!here.valid) return why = "no game in progress (Link is not in the world)", false;
+        if (!remove && !strike::g_memory) return why = "the editor's colliders are not reserved (start with --editor)", false;
+        auto found = std::make_shared<std::vector<strike::Target>>();
+        const int room = here.room;
+        const float lx = here.pos[0], lz = here.pos[2];
+        if (!on_game([found, room, radius, lx, lz, remove](Cpu* c) {
+                // g_fopAcTg_Queue (101F3328): {next +8, actor +0xC}; an actor's group +0x2DA (2 enemy), room +0x326, place +0x314
+                uint32_t n = ld32(GD(0x101F3328));
+                for (int k = 0; n && k < 4096; k++, n = ld32(n + 8)) {
+                    if (n < 0x10000000 || n >= 0x50000000) break;
+                    const uint32_t a = ld32(n + 0xC);
+                    if (a < 0x10000000 || a >= 0x50000000 || ld8(a + 0x2DA) != 2 || int(int8_t(ld8(a + 0x326))) != room) continue;
+                    const float dx = u32_as_f32(ld32(a + 0x314)) - lx, dz = u32_as_f32(ld32(a + 0x31C)) - lz;
+                    if (radius > 0 && dx * dx + dz * dz > radius * radius) continue;
+                    strike::Target t;
+                    t.actor = a, t.pid = ld32(a + 4), t.profile = ld16(a + 0xE);
+                    found->push_back(t);
+                }
+                if (remove) {  // the fallback: gone without their death (no drop, no death switch)
+                    for (const auto& t : *found) call(c, GC(0x025D57E0), {t.actor});  // fopAcM_delete
+                    LOG("[editor] defeat_enemies (remove): %zu deleted in room %d", found->size(), room);
+                }
+            }, why, 3000))
+            return false;
+        count = unsigned(found->size());
+        if (remove || found->empty()) return true;
+        std::lock_guard l(strike::g_mu);
+        strike::g_state = {};
+        if (found->size() > strike::kSlots) found->resize(strike::kSlots);
+        strike::g_state.targets = *found, strike::g_state.active = true, strike::g_state.status = "striking";
+        LOG("[editor] defeat_enemies: the light arrow's hit for %zu enemies in room %d", found->size(), room);
+        return true;
+    }
+    Value defeat_state() override {
+        std::lock_guard l(strike::g_mu);
+        if (strike::g_state.status.empty()) return Value();
+        Value v;
+        v.type = Value::Object;
+        unsigned hit = 0, gone = 0;
+        for (const auto& t : strike::g_state.targets) hit += t.hit, gone += t.gone;
+        v["status"] = strike::g_state.status;
+        v["enemies"] = double(strike::g_state.targets.size());
+        v["hit"] = double(hit);
+        v["defeated"] = double(gone);
+        if (!strike::g_state.why.empty()) v["why"] = strike::g_state.why;
+        return v;
+    }
+    bool give_item(uint8_t item, std::string& why) override {
+        if (!ss::link_place().valid) return why = "no game in progress (Link is not in the world)", false;
+        return on_game([item](Cpu* c) { call(c, GC(0x0254DA38), {uint32_t(item)}); LOG("[editor] give_item %02X (execItemGet)", item); }, why, 3000);  // execItemGet(itemNo)
+    }
     // any thread, cheap: the game thread's last copy of the story area (records_tick)
     bool read_records(const std::vector<Record>& records, std::vector<int>& values, std::string& why) override {
         std::lock_guard<std::mutex> lk(g_records_mu);
@@ -2054,10 +3481,100 @@ void set_launch_mode(bool on) {
     if (on) g_enabled = 1;
 }
 
+// ---- the Mark shortcut (overlay::activate_shortcut) and its GamePad touch: what the game shows now, then a note box
+namespace {
+std::string utf8_of(const std::u16string& t) {
+    std::string out;
+    for (size_t i = 0; i < t.size(); i++) {
+        uint32_t c = t[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < t.size() && t[i + 1] >= 0xDC00 && t[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (t[++i] - 0xDC00);
+        if (c < 0x80) out += char(c);
+        else if (c < 0x800) out += char(0xC0 | c >> 6), out += char(0x80 | (c & 63));
+        else if (c < 0x10000) out += char(0xE0 | c >> 12), out += char(0x80 | ((c >> 6) & 63)), out += char(0x80 | (c & 63));
+        else out += char(0xF0 | c >> 18), out += char(0x80 | ((c >> 12) & 63)), out += char(0x80 | ((c >> 6) & 63)), out += char(0x80 | (c & 63));
+    }
+    return out;
+}
+}  // namespace
+
+bool start_mark() {
+    if (!launch_mode()) return false;
+    if (!g_test) {
+        ss::notice("Mark: turn on test mode (or Play) to mark a spot");
+        LOG("[editor] mark: not in test mode");
+        return false;
+    }
+    if (g_marking.exchange(true)) return false;
+    LOG("[editor] mark: taking the view");
+    std::thread([] {
+        Value snap = mark_snapshot_now();
+        std::string png, why;
+        if (!mark_picture(png, why)) png.clear(), snap["picture_missing"] = why;
+        {
+            std::lock_guard<std::mutex> lk(g_mark_mu);
+            g_mark.set = true, g_mark.snap = snap, g_mark.png = png, g_mark.at = std::chrono::steady_clock::now();
+        }
+        text_entry::Request rq;
+        rq.hint = u"Mark: what should change here?";
+        rq.max_len = 200;
+        const bool shown = text_entry::start(rq, [](bool ok, std::u16string text) {
+            const std::string note = marks::clean_note(utf8_of(text));
+            if (!ok || note.empty()) {
+                std::lock_guard<std::mutex> lk(g_mark_mu);
+                g_mark = {};
+                g_marking = false;
+                LOG("[editor] mark: cancelled");
+                return;
+            }
+            Value p;
+            p["note"] = note;
+            p["pending"] = true;
+            run_async("add_mark", p, [](const Value& r) {
+                g_marking = false;
+                if (r.get("ok").boolean) {
+                    const Value& m = r.get("result").get("mark");
+                    ss::notice("Mark " + std::to_string(int(m.get("id").number)) + " saved");
+                    LOG("[editor] mark %d saved (%s)", int(m.get("id").number), m.get("note").string().c_str());
+                } else {
+                    ss::notice("Mark not saved: " + r.get("error").string());
+                    LOG("[editor] mark not saved: %s", r.get("error").string().c_str());
+                }
+            }, "Mark");
+        });
+        if (!shown) {
+            g_marking = false;
+            LOG("[editor] mark: the note box cannot show");
+        }
+    }).detach();
+    return true;
+}
+
+void mark_touch(bool down, float x, float y) {
+    // a finger held still for a second in the GamePad picture's top right corner (the last 10% of its width, 15% of
+    // its height): the Mark shortcut, for a player without a keyboard
+    static bool holding = false, fired = false;
+    static float x0 = 0, y0 = 0;
+    static std::chrono::steady_clock::time_point since;
+    if (!launch_mode() || !g_test || !down || x < 0.9f || y > 0.15f) {
+        holding = fired = false;
+        return;
+    }
+    if (!holding || std::fabs(x - x0) > 0.02f || std::fabs(y - y0) > 0.02f) {
+        holding = true, fired = false, x0 = x, y0 = y, since = std::chrono::steady_clock::now();
+        return;
+    }
+    if (!fired && std::chrono::steady_clock::now() - since >= std::chrono::seconds(1)) {
+        fired = true;  // once per touch
+        start_mark();
+    }
+}
+
+void reserve_guest_memory() { reserve_strike_memory(); }
 void register_package(const std::string& mod, const std::string& name, const std::string& dir, const Value& manifest) {
     bool content = false;  // world content, quests, letters, charts or items
     for (const char* k : {"actors", "models", "scenes", "quests", "letters", "charts", "items", "paths", "stages"}) content = content || manifest.get(k).type != Value::Null;
-    if (!content) return;
+    // a code-only package (a guest or native mod, e.g. a test bot) too: open_mod + check_package (editor gap 6)
+    if (!content && !code_only_manifest(manifest)) return;
     std::lock_guard<std::recursive_mutex> lk(g_mu);
     g_session.add_package(mod, name, dir, manifest);
     LOG("[editor] package %s registered (%zu actors)", mod.c_str(), manifest.get("actors").array.size());
@@ -2112,6 +3629,9 @@ void run_async(const std::string& command, const Value& params, std::function<vo
                     q = std::move(g_queue.front());
                     g_queue.pop_front();
                 }
+                // a command asked before the game is in memory (an MCP client during boot) waits for it: the commands
+                // read the game's memory (Link's place, the stage)
+                while (!mem::game_loaded()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 Value r;
                 {
                     std::lock_guard<std::recursive_mutex> lk(g_mu);
@@ -2257,9 +3777,48 @@ void start_model_watch() {
     });
 }
 
+// walk_to (MCP play-testing): Link walks to a point with the left stick, steered every logic step from his place and the
+// camera's heading (j3dSys's view matrix, 104B45F8: its row 0 the camera's right, row 2 its back), as a player would
+void walk_tick() {
+    std::lock_guard l(g_walk_mu);
+    if (!g_walk.active) return;
+    const uint64_t now = render::frame_count();
+    auto stop = [&](const char* status, const std::string& why) {
+        g_walk.active = false, g_walk.status = status, g_walk.why = why;
+        test_input::queue().stick(0, 0, now, 0);
+        LOG("[editor] walk_to: %s%s%s", status, why.empty() ? "" : ": ", why.c_str());
+    };
+    if (!g_playing) return stop("stopped", "play stopped");
+    const auto p = ss::link_place();
+    if (!p.valid) return stop("stopped", "Link is not in the world");
+    const double dx = double(g_walk.to.x) - p.pos[0], dz = double(g_walk.to.z) - p.pos[2], d = std::sqrt(dx * dx + dz * dz);
+    if (d <= g_walk.within) return stop("arrived", "");
+    if (now >= g_walk.until) return stop("stopped", "out of time " + std::to_string(int(d)) + " units away");
+    if (d < g_walk.best - 5) g_walk.best = float(d), g_walk.since_best = 0;
+    else if (++g_walk.since_best > 90) return stop("stopped", "no closer for 3 seconds, " + std::to_string(int(d)) + " units away (a wall, a gap or a ledge)");
+    const uint32_t view = GD(0x104B45F8);
+    const double rx = u32_as_f32(ld32(view)), rz = u32_as_f32(ld32(view + 8)), bx = u32_as_f32(ld32(view + 32)), bz = u32_as_f32(ld32(view + 40));
+    const double rn = std::sqrt(rx * rx + rz * rz), fn = std::sqrt(bx * bx + bz * bz);
+    if (!(rn > 1e-4 && fn > 1e-4)) return;
+    // the stick: the way to go on the camera's right and forward (its back reversed), full tilt until close
+    double sx = (dx * rx + dz * rz) / (rn * d), sy = -(dx * bx + dz * bz) / (fn * d);
+    const double n = std::sqrt(sx * sx + sy * sy);
+    if (n > 1e-6) sx /= n, sy /= n;
+    const double tilt = d < 300 ? 0.6 : 1.0;
+    test_input::queue().stick(float(sx * tilt), float(sy * tilt), now, 4);
+}
 void logic_service(Cpu* c) {
     if (!enabled()) return;
     start_model_watch();
+    // the background check game (marks.h): serve the player's game's requests from its folder
+    static const bool background = [] {
+        const char* d = std::getenv("WWHD_MARK_CHECK_DIR");
+        if (!d || !*d) return false;
+        g_bg_dir = d;
+        std::thread(bg_serve).detach();
+        return true;
+    }();
+    (void)background;
     // a placement the game could not create says why (its archive did not load, the heap or the mod budget refused it)
     static const bool failures_said = (mod_actor::set_create_failure_sink([](const std::string& mod, const std::string& id, const std::string& why) {
         set_status("Actor " + id + " (" + mod + ") is not in the game: " + why);
@@ -2291,6 +3850,8 @@ void logic_service(Cpu* c) {
             g_play_after = 1;
     }
     run_script();
+    walk_tick();
+    strike::tick(c);
     scene_preview_tick();
     drag_tick(c);
     preview_tick(c);

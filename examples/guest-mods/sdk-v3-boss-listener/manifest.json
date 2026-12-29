@@ -1,0 +1,23 @@
+{
+  "format_version": 1,
+  "id": "sdk-v3-boss-listener",
+  "name": "Boss body listener (SDK v3 preview)",
+  "version": "0.1.0",
+  "author": "Lukas S",
+  "description": "Logs the zone hits of other mods' shared boss bodies and freezes one on a boomerang hit, as an item mod (the Rime Boomerang) would.",
+  "game_id": "wwhd",
+  "minimum_manager_version": "1.5.0",
+  "kind": "guest",
+  "experimental": true,
+  "guest": {
+    "api_version": 1,
+    "elf": "mod.elf"
+  },
+  "setup": [
+    {
+      "id": "build",
+      "type": "build_guest_mod",
+      "title": "Build the example for this installation"
+    }
+  ]
+}

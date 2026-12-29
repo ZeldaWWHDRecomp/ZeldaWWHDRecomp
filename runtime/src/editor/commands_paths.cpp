@@ -303,7 +303,8 @@ Value Session::dispatch_paths(const std::string& command, const Value& p, std::s
                 if (a.get("path").type == Value::String && a.get("path").text == id) kind = a.get("actor").string();
         if (kind != "warship" && kind != "floormaster") return why = "check_path checks a warship's or a Floormaster's route (\"for\")", r;
         if (!host_) return why = "the game is not running", r;
-        const auto rp = parsed(*path);
+        auto rp = parsed(*path);
+        if (const std::string game = own_stage_game_name(pkg->mod, rp.stage); !game.empty()) rp.stage = game;  // "stage:<id>"
         std::vector<WorldPoint> pts;
         for (const auto& q : rp.points) pts.push_back({q.x, q.y, q.z});
         if (pts.size() > 1) pts.push_back(pts.front());
@@ -360,7 +361,8 @@ Value Session::dispatch_paths(const std::string& command, const Value& p, std::s
         Place place;
         WorldPoint pos;
         if (!point_at(pos, place, why)) return r;
-        const auto rp = parsed(*path);
+        auto rp = parsed(*path);
+        if (const std::string game = own_stage_game_name(pkg->mod, rp.stage); !game.empty()) rp.stage = game;  // "stage:<id>"
         r["inside"] = place.stage == rp.stage && place.room == int(rp.room) && story_room_path::inside(rp, pos.x, pos.z);
         r["position"] = rounded_point(pos);
         ok = true;

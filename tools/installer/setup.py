@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # Windows embeddable Python runs in isolated mode: it does not add the script
 # directory to sys.path. Resolve shipped sibling modules explicitly.
 sys.path.insert(0, HERE)
+import build_cache  # noqa: E402
 import code_mods  # noqa: E402
 from code_mods import atomic_replace  # noqa: E402
 import decomp_setup  # noqa: E402
@@ -278,11 +279,25 @@ class Log:
 LOG = Log()
 
 
+def use_utf8_pipes(stdin=None, stdout=None):
+    """stdin and stdout as UTF-8 text (the graphical installer's protocol); undecodable bytes become U+FFFD, so a
+    path that still arrives wrong is shown as it came, never a crash"""
+    for stream in (stdin or sys.stdin, stdout or sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 class Protocol:
     """--gui-protocol: one JSON object per line on stdout (events), requests as JSON lines on stdin.
     Requests are never logged (a pasted common key travels in one)."""
 
     def __init__(self):
+        # The window writes requests and reads events as UTF-8 (paths in any script). Python decodes a pipe in the
+        # system's ANSI code page unless told otherwise (Windows: cp1251, cp1252, ...): a Cyrillic folder arrived
+        # garbled and was "not found" (issue #969).
+        use_utf8_pipes()
         self.out = sys.stdout
         self.lock = threading.Lock()
 
@@ -312,6 +327,8 @@ def step(n, total, text, sid=""):
         return
     say("")
     say("[%d/%d] %s" % (n, total, text))
+    if os.environ.get("RECOMPLAUNCHER") == "1":  # its setup screen reads "progress <0-1> <text>"
+        say("progress %.2f %s" % ((n - 1) / total, text))
 
 
 class Progress:
@@ -365,6 +382,71 @@ def run_logged(cmd, cwd=None, env=None, what="command"):
         tail = "\n".join(out.strip().splitlines()[-25:])
         raise SetupError("%s failed (exit code %d):\n%s" % (what, p.returncode, tail))
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# open-file limit (issue #178): zig's linker keeps every input file open, and the decomp version's per-unit link has
+# about 1500 of them (the release's runtime objects and the ~1000 game units), more than the soft RLIMIT_NOFILE many
+# desktop Linux systems and SteamOS start programs with (1024; macOS: 256). Setup raises its soft limit to the hard
+# one at startup (the compiler and linker it starts inherit it); link_game packs the objects into archives when the
+# limit is still too low.
+
+OPEN_FILES_WANTED = 65536  # far above any link's ~1600 files; not the hard limit itself (it can be 2^30 or unlimited)
+MAC_OPEN_MAX = 10240  # macOS refuses a soft limit above OPEN_MAX / kern.maxfilesperproc
+OPEN_FILES_NOTE = ""  # what raise_open_file_limit did, for the log (it runs before the log is open)
+
+
+def open_file_limit(resource_mod=None):
+    """the soft open-file limit (RLIMIT_NOFILE) of this process, or None (Windows: none for this)"""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (ImportError, OSError, ValueError):
+        return None
+    return None if soft == resource.RLIM_INFINITY else soft
+
+
+def raise_open_file_limit(want=OPEN_FILES_WANTED, resource_mod=None, is_mac=None):
+    """Raises the soft RLIMIT_NOFILE to the hard limit, at most `want` (never lowers it). -> (before, after) soft
+    limits (None: unlimited), or None where there is no such limit (Windows). Children started afterwards inherit it."""
+    try:
+        resource = resource_mod or __import__("resource")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (ImportError, OSError, ValueError):
+        return None
+    inf = resource.RLIM_INFINITY
+    target = want if hard == inf else min(hard, want)
+    if soft != inf and soft < target:
+        tries = [target] + ([MAC_OPEN_MAX] if (IS_MAC if is_mac is None else is_mac) and target > MAC_OPEN_MAX else [])
+        for t in tries:
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (t, hard))
+                break
+            except (OSError, ValueError):
+                continue
+    try:
+        after = resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (OSError, ValueError):
+        after = soft
+    return tuple(None if v == inf else v for v in (soft, after))
+
+
+def note_open_file_limit():
+    """raise_open_file_limit at startup; OPEN_FILES_NOTE says what it did (Context writes it to the log)"""
+    global OPEN_FILES_NOTE
+    r = raise_open_file_limit()
+    if r:
+        before, after = ("unlimited" if v is None else str(v) for v in r)
+        OPEN_FILES_NOTE = ("open-file limit: %s (raised from %s)" % (after, before) if after != before
+                           else "open-file limit: %s" % after)
+    return r
+
+
+OPEN_FILES_HINT = ("\n\nThe linker ran out of open files (the system's open-file limit is %s). Raise it and run setup "
+                   "again: in a terminal, `ulimit -n 65536` (if that is refused: `ulimit -Hn` shows the most allowed, "
+                   "or raise it with your system's settings, e.g. DefaultLimitNOFILE in /etc/systemd/user.conf), then "
+                   "start setup from that terminal.")
+OPEN_FILES_ERROR = re.compile(r"ProcessFdQuotaExceeded|SystemFdQuotaExceeded|Too many open files|EMFILE")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -692,6 +774,19 @@ def legacy_data_dir():
     return os.path.join(base, "wwhd")
 
 
+def launcher_portable(pkg, environ):
+    """RecompLauncher (recomplauncher.json, docs/recomplauncher.md) unpacks the AppImage into a folder of its own
+    and backs up <folder>/data: that release is used like a portable one. Not when the game was already set up in
+    the per-user folder and not here: the player's saves stay where they are."""
+    return (environ.get("RECOMPLAUNCHER") == "1" and not environ.get("APPIMAGE")
+            and os.path.isfile(os.path.join(pkg, "sdk", "manifest.json"))
+            and (os.path.isfile(os.path.join(pkg, "data", "install.json"))
+                 or not os.path.isfile(os.path.join(legacy_data_dir(), "install.json"))))
+
+
+PORTABLE = PORTABLE or launcher_portable(PKG, os.environ)
+
+
 def free_space(path):
     while not os.path.exists(path):
         path = os.path.dirname(path)
@@ -703,8 +798,9 @@ def free_space(path):
 
 
 class Toolchain:
-    def __init__(self, cc, cxx, ar, env=None, rsp=False, desc=""):
-        self.cc, self.cxx, self.ar, self.env, self.rsp, self.desc = cc, cxx, ar, env, rsp, desc
+    def __init__(self, cc, cxx, ar, env=None, rsp=False, desc="", kind=""):
+        # kind: toolchains.json's ("xcode-clt", "llvm-mingw", "zig"; the decomp version's steps differ by it)
+        self.cc, self.cxx, self.ar, self.env, self.rsp, self.desc, self.kind = cc, cxx, ar, env, rsp, desc, kind
 
 
 def load_toolchains():
@@ -741,12 +837,17 @@ def download_error(url, e):
     else:
         why = "%s." % text.rstrip(".")
     name = os.path.basename(url.split("?")[0])
-    return SetupError("download failed: %s\nRun setup again (it resumes where it stopped). If it keeps failing, "
+    return DownloadFailed("download failed: %s\nRun setup again (it resumes where it stopped). If it keeps failing, "
                       "download %s in your browser, put %s in the Wind Waker HD folder and run setup again."
                       % (why, url, name))
 
 
-DOWNLOAD_ATTEMPTS = 6
+DOWNLOAD_ATTEMPTS = 6  # 5 retries, waiting 2, 4, 8, 16 and 32 s: about a minute for a server to come back
+
+
+class DownloadFailed(SetupError):
+    """A download that failed after all retries (network or server trouble, e.g. GitHub's HTTP 504 in
+    issue #472). Optional steps catch it and continue; required ones let it stop setup."""
 
 
 def windows_curl():
@@ -799,7 +900,11 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
                 mode = "ab" if resumed else "wb"
                 done = have if resumed else 0
                 length = int(r.headers.get("Content-Length") or 0)
-                total = (done + length) if length else int(size_hint or 0)
+                # the size the server announces; else size_hint, the release's estimate, for the progress bar only:
+                # GitHub's source archives come without Content-Length and differ from the estimate (issue #678),
+                # and the SHA-256 (or the caller's own check) decides whether the download is complete
+                expected = (done + length) if length else 0
+                total = expected or int(size_hint or 0)
                 with open(tmp, mode) as f:
                     while True:
                         chunk = r.read(1 << 20)
@@ -807,9 +912,9 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
                             break
                         f.write(chunk)
                         done += len(chunk)
-                        pr.update(done, total or done, human(done))
-                if total and done < total:
-                    raise OSError("the connection closed after %s of %s" % (human(done), human(total)))
+                        pr.update(done, max(total, done), human(done))
+                if expected and done < expected:
+                    raise OSError("the connection closed after %s of %s" % (human(done), human(expected)))
             break
         except OSError as e:  # urllib's errors, timeouts and resets are all OSErrors
             last = e
@@ -822,8 +927,9 @@ def download(url, dst, sha256, size_hint, label, attempts=DOWNLOAD_ATTEMPTS, wai
                 raise download_error(url, e)
             if attempt == attempts - 1:
                 raise download_error(url, e)
-            say("  Download interrupted (%s); retrying..." % e)
-            time.sleep(wait * (2 ** attempt))
+            pause = wait * (2 ** attempt)
+            say("  Download interrupted (%s); retrying in %g s (attempt %d of %d)..." % (e, pause, attempt + 2, attempts))
+            time.sleep(pause)
     pr.done(human(os.path.getsize(tmp)))
     if sha256 and file_sha256(tmp) != sha256:
         os.remove(tmp)
@@ -870,10 +976,10 @@ def ensure_setup_python(data_dir, prefer_system=True):
         raise SetupError("No private setup Python is available for this platform/architecture")
     pin = load_toolchains()["python"][key]
     root = os.path.join(data_dir, "setup-python")
-    executable = os.path.join(root, "python", "bin", "python3")
+    executable = private_python_path(data_dir)
     marker = os.path.join(root, ".wwhd-python")
     try:
-        with open(marker) as f:
+        with open(marker, encoding="utf-8") as f:
             current = f.read().strip() == pin["sha256"]
     except OSError:
         current = False
@@ -897,7 +1003,7 @@ def ensure_setup_python(data_dir, prefer_system=True):
             raise SetupError("The pinned Python cannot run compression.zstd on this computer")
         shutil.rmtree(longpath(os.path.join(root, "python")), ignore_errors=True)
         os.replace(os.path.join(stage, "python"), os.path.join(root, "python"))
-        with open(marker + ".tmp", "w") as f:
+        with open(marker + ".tmp", "w", encoding="utf-8") as f:
             f.write(pin["sha256"] + "\n")
         os.replace(marker + ".tmp", marker)
     finally:
@@ -905,6 +1011,50 @@ def ensure_setup_python(data_dir, prefer_system=True):
         if os.path.exists(archive):
             os.remove(archive)
     return executable
+
+
+def private_python_path(data_dir):
+    """Where ensure_setup_python installs the private Python on macOS and Linux."""
+    return os.path.join(data_dir, "setup-python", "python", "bin", "python3")
+
+
+def setup_python_or_pending(data_dir):
+    """(python, None) when the setup Python is ready; (the private Python's future path, reason) when only
+    its download failed (issue #472): setup continues, the game starts, and the download is tried again
+    when a mod needs it (pending_python_retry, and the game's guest build bridge)."""
+    try:
+        return ensure_setup_python(data_dir), None
+    except DownloadFailed as e:
+        reason = str(e).split("\n")[0]
+        say("")
+        say("  The Python that mods need could not be downloaded (%s)." % reason)
+        say("  The game is ready anyway. The download is tried again when a mod needs it; or run setup's Repair.")
+        LOG.write("setup Python pending: %s" % e)
+        return private_python_path(data_dir), reason
+
+
+def pending_python(data_dir):
+    """The reason guest-sdk.json records for a private Python that is still to be downloaded, or None."""
+    try:
+        with open(os.path.join(data_dir, "guest-sdk.json"), encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return config.get("python_pending") if isinstance(config, dict) else None
+
+
+def pending_python_retry(data_dir):
+    """Before a feature that needs the private Python (code-mod rebuild, randomizer build): download it
+    now when setup could not. Raises DownloadFailed with a message for the game's UI when it fails again."""
+    if not pending_python(data_dir):
+        return
+    say("The Python that mods need is still missing: downloading it now.")
+    try:
+        repair_guest_python(data_dir)
+    except DownloadFailed as e:
+        raise DownloadFailed("The Python that mods need could not be downloaded (%s). Try again later; "
+                             "it is downloaded the next time a mod needs it, or run setup's Repair."
+                             % str(e).split("\n")[0])
 
 
 def repair_guest_python(data_dir):
@@ -924,6 +1074,7 @@ def repair_guest_python(data_dir):
             # issue #230: an AppImage setup up to format 2 stored the paths of that start's mount
             config.update(guest_release_paths(data_dir), format_version=3)
     config["python"] = [executable]
+    config.pop("python_pending", None)  # issue #472: setup's failed download is done now
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(config, f)
     atomic_replace(path + ".tmp", path)
@@ -1034,6 +1185,26 @@ def toolchain_unpack_error(e, stage, tc, data_dir, arc):
            "setup again.\n", log, by_hand, tc["dir"]))
 
 
+def toolchain_missing(tc, tdir):
+    """The files of the pinned compiler that setup and the build run, missing from its folder tdir: [] when it is
+    complete. llvm-mingw: the triple's clang and clang++, llvm-ar and the LLVM library bin/libLLVM-NN.dll (the decomp
+    version links each unit through it, decomp_platform.libllvm; issue #997); zig: the zig program. A folder whose marker
+    says it is complete can still lack one: an antivirus program moves files to quarantine after setup unpacked them, a
+    removal that stopped halfway, or a compiler folder given with WWHD_TOOLCHAIN_DIR that is another build."""
+    if tc["kind"] == "llvm-mingw":
+        b = os.path.join(tdir, "bin")
+        triple = tc.get("triple", "x86_64-w64-mingw32")
+        missing = [os.path.join("bin", n) for n in (triple + "-clang.exe", triple + "-clang++.exe", "llvm-ar.exe")
+                   if not os.path.isfile(longpath(os.path.join(b, n)))]
+        if not glob.glob(os.path.join(glob.escape(b), "libLLVM-*.dll")):
+            missing.append(os.path.join("bin", "libLLVM-*.dll"))
+        return missing
+    if tc["kind"] == "zig":
+        z = os.path.join(tdir, "zig" + (".exe" if os.name == "nt" else ""))
+        return [] if os.path.isfile(longpath(z)) or os.path.isfile(longpath(os.path.join(tdir, "zig"))) else ["zig"]
+    return []
+
+
 def get_toolchain(name, data_dir, ui):
     tcs = load_toolchains()["toolchains"]
     if name not in tcs:
@@ -1042,7 +1213,8 @@ def get_toolchain(name, data_dir, ui):
     kind = tc["kind"]
     if kind == "xcode-clt":
         ensure_xcode_clt(ui)
-        return Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], desc="Apple Command Line Tools")
+        return Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], desc="Apple Command Line Tools",
+                         kind=kind)
     root = os.path.join(data_dir, "toolchain")
     os.makedirs(root, exist_ok=True)
     tdir = os.path.join(root, tc["dir"])
@@ -1050,9 +1222,23 @@ def get_toolchain(name, data_dir, ui):
     # WWHD_TOOLCHAIN_DIR: a copy of the same pinned compiler that is already unpacked (its llvm-mingw-... or
     # zig-... folder), used as it is. CI sets it; players use it when setup cannot unpack the archive itself
     # (an antivirus program locking files, issue #388; tools/installer/README.md).
+    complete = os.path.isfile(marker) and open(marker, encoding="utf-8").read().strip() == tc["sha256"]
+    if complete and not os.environ.get("WWHD_TOOLCHAIN_DIR"):
+        missing = toolchain_missing(tc, tdir)
+        if missing:  # (issue #997) unpacked once, but files are gone since: unpacked again from the pinned archive
+            LOG.write("compiler %s: marker present, missing %s" % (tdir, ", ".join(missing)))
+            say("  The compiler folder is incomplete (%s is missing; an antivirus program may have moved it to "
+                "quarantine): getting the compiler again." % missing[0])
+            os.remove(marker)
+            complete = False
     if os.environ.get("WWHD_TOOLCHAIN_DIR"):
         tdir = os.environ["WWHD_TOOLCHAIN_DIR"]
-    elif not (os.path.isfile(marker) and open(marker).read().strip() == tc["sha256"]):
+        missing = toolchain_missing(tc, tdir)
+        if missing:
+            raise SetupError("the compiler in WWHD_TOOLCHAIN_DIR (%s) is not the one this release needs: it has no %s.\n"
+                             "What to do: unpack %s there (the folder named %s), or remove the WWHD_TOOLCHAIN_DIR "
+                             "setting and let setup get it." % (tdir, missing[0], tc["url"], tc["dir"]))
+    elif not complete:
         need = tc.get("size", 0) * 6
         if free_space(root) < need:
             raise SetupError("not enough free disk space for the compiler (%s needed)" % human(need))
@@ -1082,19 +1268,22 @@ def get_toolchain(name, data_dir, ui):
         except (OSError, zipfile.BadZipFile, tarfile.TarError) as e:
             raise toolchain_unpack_error(e, stage, tc, data_dir, arc)
         os.remove(arc)
-        with open(marker, "w") as f:
+        missing = toolchain_missing(tc, tdir)
+        if missing:  # (issue #997) unpacked, yet a file is not there: moved away as it was written
+            raise toolchain_unpack_error(PermissionError("%s is missing after unpacking" % missing[0]), "unpack", tc, data_dir, arc)
+        with open(marker, "w", encoding="utf-8") as f:
             f.write(tc["sha256"] + "\n")
     if kind == "llvm-mingw":
         b = os.path.join(tdir, "bin")
         triple = tc.get("triple", "x86_64-w64-mingw32")  # aarch64-w64-mingw32: the Windows on ARM64 release
         return Toolchain([os.path.join(b, triple + "-clang.exe")], [os.path.join(b, triple + "-clang++.exe")],
-                         [os.path.join(b, "llvm-ar.exe")], rsp=True, desc="llvm-mingw " + tc["dir"])
+                         [os.path.join(b, "llvm-ar.exe")], rsp=True, desc="llvm-mingw " + tc["dir"], kind=kind)
     if kind == "zig":
         z = os.path.join(tdir, "zig")
         env = dict(os.environ)
         env.setdefault("ZIG_GLOBAL_CACHE_DIR", os.path.join(root, "zig-cache"))
         t = ["-target", tc["target"]]
-        return Toolchain([z, "cc"] + t, [z, "c++"] + t, [z, "ar"], env=env, desc="zig " + tc["dir"])
+        return Toolchain([z, "cc"] + t, [z, "c++"] + t, [z, "ar"], env=env, desc="zig " + tc["dir"], kind=kind)
     raise SetupError("unsupported toolchain kind %r" % kind)
 
 
@@ -1117,7 +1306,7 @@ def disc_info(image, keys):
     if p.returncode != 0:
         return EXTRACT_ERRORS.get(p.returncode, "image_bad"), err, None
     info = {}
-    for line in p.stdout.decode().splitlines():
+    for line in p.stdout.decode("utf-8", "replace").splitlines():
         k, _, v = line.partition(" ")
         info[k] = v
     return None, "", info
@@ -1277,7 +1466,8 @@ def file_sha256(path):
 
 GAME_VERSION_FIX = ("Use the game's own files: a disc image (.wud/.wux), a Cemu archive (.wua; setup takes the game from it "
                     "and leaves an update out), or the game's folder exactly as dumped (in Cemu: "
-                    "mlc01/usr/title/00050000/10143500 for the USA game, 10143600 for the European one; not the "
+                    "mlc01/usr/title/00050000/10143500 for the USA game, 10143600 for the European one, 10143400 for "
+                    "the Japanese one; not the "
                     "update in 0005000e/...), without update files copied over it.")
 
 
@@ -1321,9 +1511,32 @@ def check_game_version(path):
                      "update). %s" % (found, supported_titles_text(), GAME_VERSION_FIX))
 
 
+def missing_game_files(path):
+    """What an extracted game folder lacks, as the player sees it in the folder: [] for a complete one."""
+    return ([] if os.path.isfile(os.path.join(path, "code", "cking.rpx")) else [os.path.join("code", "cking.rpx")]) + \
+           ([] if os.path.isdir(os.path.join(path, "content")) else ["content"]) + \
+           ([] if os.path.isfile(os.path.join(path, "meta", "meta.xml")) else [os.path.join("meta", "meta.xml")])
+
+
 def valid_game_folder(path):
-    return (os.path.isfile(os.path.join(path, "code", "cking.rpx")) and os.path.isdir(os.path.join(path, "content"))
-            and os.path.isfile(os.path.join(path, "meta", "meta.xml")))
+    return not missing_game_files(path)
+
+
+def not_a_game_folder(path):
+    """Why the chosen folder (or its code folder, or cking.rpx) is no extracted game. A folder that has a part of one names
+    what is missing: code, content and meta can all be there and still lack the file setup needs (#819)."""
+    path = os.path.abspath(path)
+    up = os.path.dirname(path)
+    candidates = [path, up] if os.path.isdir(path) else [up, os.path.dirname(up)]
+    parts = lambda p: sum(os.path.isdir(os.path.join(p, d)) for d in ("code", "content", "meta"))
+    best = max(candidates, key=parts)  # (the first of equals: the folder that was chosen)
+    if parts(best) < 2:
+        return "This folder does not contain an extracted game (code, content and meta)."
+    missing = missing_game_files(best)
+    return ("This extracted game is not complete: %s %s missing in %s. The extraction or copy probably did not finish: "
+            "extract your game again, or choose your disc image or Cemu archive instead." % (
+                " and ".join(missing) if len(missing) < 3 else ", ".join(missing[:-1]) + " and " + missing[-1],
+                "is" if len(missing) == 1 else "are", best))
 
 
 def folder_size(path):
@@ -1408,7 +1621,7 @@ def run_extract(image, keys, out, title=None, only=None):
     p.stdin.close()
     what, verifying = "", False
     for line in p.stdout:
-        parts = line.decode().split()
+        parts = line.decode("utf-8", "replace").split()
         if parts == ["phase", "verify"]:  # an archive: its SHA-256 is checked before anything is written
             pr, verifying = Progress("checking the archive"), True
             what = "checking the archive: " if GUI else ""  # the window shows only the detail text
@@ -1696,7 +1909,9 @@ def decomp_hooks_file():
     return p if os.path.isfile(p) else None
 
 
-def recompile(game_dir, gen_dir, hooks=False):
+def recompile(game_dir, gen_dir, hooks=False, cache_root=None):
+    """Translates the game code into gen_dir; returns the number of code_*.c files. cache_root (the install
+    folder): a translation of the same inputs kept there (build_cache.py) is reused instead, and a new one is kept."""
     shutil.rmtree(longpath(gen_dir), ignore_errors=True)
     rpx = os.path.join(game_dir, "code", "cking.rpx")
     randomized = game_folder_title(game_dir) == RANDOMIZER_TITLE or code_title_version(game_dir)[0] == RANDOMIZER_TITLE
@@ -1707,13 +1922,34 @@ def recompile(game_dir, gen_dir, hooks=False):
         if build is not None and not build.canonical:
             raise SetupError("this is the decomp build of the port, which works with the USA game only (yours is the %s "
                              "build); use the regular release" % build.name)
-    out = run_logged([sys.executable, os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] +
-                     (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []) +
-                     (["--randomizer", "--expected-rpx-sha256", build.sha256] if randomized else []),
-                     env=dict(os.environ, WWHD_RECOMP_MOD_HOOKS="0"), what="translating the game code")
+    extra = (["--mod-hooks"] if hooks else []) + (["--decomp-hooks", decomp] if decomp else []) + \
+        (["--randomizer", "--expected-rpx-sha256", build.sha256] if randomized else [])
+    return translate_cached([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "recomp", "recomp.py"), rpx, gen_dir] + extra,
+                            rpx, gen_dir, extra, [decomp] if decomp else [], cache_root,
+                            env=dict(os.environ, WWHD_RECOMP_MOD_HOOKS="0"), what="translating the game code")
+
+
+TRANSLATION_STATS = {}  # the last translate_cached: {"reused": bool, "seconds": float} (setup's log and tests)
+
+
+def translate_cached(cmd, rpx, gen_dir, args, files, cache_root, env, what):
+    """Runs the translator cmd into gen_dir, or takes its output from the translation cache (build_cache.py)."""
+    t0 = time.time()
+    cache = key = None
+    if cache_root:
+        cache = build_cache.TranslationCache(os.path.join(cache_root, "code-translations"))
+        key = build_cache.translation_key(PKG, rpx, args, gen_dir, files, env)
+        if cache.fetch(key, gen_dir):
+            LOG.write("translation cache: reused %s" % key[:16])
+            TRANSLATION_STATS.update(reused=True, seconds=time.time() - t0)
+            return len(glob.glob(os.path.join(glob.escape(gen_dir), "code_*.c")))
+    run_logged(cmd, env=env, what=what)
     n = len(glob.glob(os.path.join(glob.escape(gen_dir), "code_*.c")))
     if n == 0:
         raise SetupError("the recompiler wrote no code")
+    if cache:
+        cache.store(key, gen_dir)
+    TRANSLATION_STATS.update(reused=False, seconds=time.time() - t0)
     return n
 
 
@@ -1758,7 +1994,7 @@ def default_jobs():
         if IS_MAC:
             mem = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
         elif IS_LINUX:
-            with open("/proc/meminfo") as f:
+            with open("/proc/meminfo", encoding="utf-8") as f:
                 mem = int(re.search(r"MemTotal:\s+(\d+)", f.read()).group(1)) * 1024
         elif IS_WIN:
             import ctypes
@@ -1813,16 +2049,42 @@ def gamecode_compile_flags(manifest):
     return debug_info_flags(manifest["gamecode_cflags"])
 
 
-def object_cache(tc, data_dir, flags, gen_dir):
-    """the compiled-object cache of this install (object_cache.py), or None when the compiler can't say its version"""
+NATIVE_LIB = "<native-lib>"  # the Android app's compiler folder in object-cache keys (object_cache below)
+
+
+def object_cache(tc, data_dir, flags, gen_dir, extra=None):
+    """the compiled-object cache of this install (object_cache.py), or None when the compiler can't say its version.
+    extra: more {folder: name} replacements (folders in the flags that differ between installs). tc.identity (only
+    the Android app's compiler has one): the compiler bundle's identity, see below."""
     import object_cache as oc
     try:
         version = subprocess.run(tc.cc + ["--version"], env=tc.env, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
     except OSError:
         return None
-    return oc.Cache(os.path.join(data_dir, "code-objects"), " ".join(tc.cc) + "\n" + version, flags,
-                    {fwd(gen_dir): "<gen>"})
+    # the folders in the flags that differ between builds: the generated code's, and the release's own (a new
+    # release is another folder: without this no object of the build before it would ever be reused). With debug
+    # information the objects hold these paths, so only the generated code's is replaced then, as before.
+    replacements = {fwd(gen_dir): "<gen>"}
+    if not any(f.startswith("-g") and f != "-g0" for f in flags):
+        replacements[fwd(PKG)] = "<release>"
+        replacements.update({fwd(k): v for k, v in (extra or {}).items()})
+    compiler = " ".join(tc.cc)
+    bundle = getattr(tc, "identity", None)
+    if bundle:
+        # the Android app's compiler (AndroidToolchain.java): a validated bundle named by its identity (the SHA-256
+        # its package records for the programs and the sysroot). Its programs are in the APK's native-lib folder,
+        # which Android names at random on every install and update (/data/app/~~<random>==/<app>-<random>==/
+        # lib/arm64): that folder is in the command, in the flags and in `--version` (InstalledDir), and without a
+        # fixed name every app update would drop every cached object (phone run 2026-11-17). The compiler is known by
+        # its bundle identity instead; its options and version text still count. The objects never hold that folder
+        # (it is the compiler's, not a source's), so it is replaced with debug information too.
+        native = os.path.dirname(tc.cc[0])
+        if native:
+            compiler, version = compiler.replace(native, NATIVE_LIB), version.replace(native, NATIVE_LIB)
+            replacements[native] = NATIVE_LIB
+        compiler = "toolchain %s\n%s" % (bundle, compiler)
+    return oc.Cache(os.path.join(data_dir, "code-objects"), compiler + "\n" + version, flags, replacements)
 
 
 def compile_gamecode(tc, manifest, gen_dir, obj_dir, jobs, cancel=None, progress=None, cache_dir=None):
@@ -1842,23 +2104,30 @@ def compile_gamecode(tc, manifest, gen_dir, obj_dir, jobs, cancel=None, progress
     lock = threading.Lock()
     failures = []
 
+    def build_one(src, obj):
+        """(returncode, output) of one source: its cached object, else the compiler's."""
+        key = cache.key(tc.cc, flags, fwd(src), tc.env) if cache else None
+        if key and cache.fetch(key, obj):
+            return 0, ""
+        cmd = tc.cc + flags + ["-c", fwd(src), "-o", fwd(obj)]
+        # (host errors, OSError among them, propagate unchanged: only a compiler's own failure is retried)
+        p = subprocess.run(cmd, env=tc.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = p.stdout.decode("utf-8", "replace")
+        if p.returncode == 0 and key:
+            cache.store(key, obj)
+        if p.returncode != 0:
+            out = "$ %s\n(exit code %d)\n%s" % (" ".join(cmd), p.returncode, out)
+        return p.returncode, out
+
     def one(src):
         if cancel:
             cancel()
         obj = os.path.join(obj_dir, os.path.basename(src) + ".o")
-        key = cache.key(tc.cc, flags, fwd(src), tc.env) if cache else None
-        if key and cache.fetch(key, obj):
-            p, out = SimpleNamespace(returncode=0), ""
-        else:
-            cmd = tc.cc + flags + ["-c", fwd(src), "-o", fwd(obj)]
-            p = subprocess.run(cmd, env=tc.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            out = p.stdout.decode("utf-8", "replace")
-            if p.returncode == 0 and key:
-                cache.store(key, obj)
+        rc, out = build_one(src, obj)
         with lock:
-            if p.returncode != 0:
-                failures.append((src, out))
-                LOG.write("$ " + " ".join(cmd) + "\n" + out)
+            if rc != 0:
+                failures.append(src)
+                LOG.write(out)
             done[0] += 1
             if progress:
                 progress(done[0], total)
@@ -1870,9 +2139,28 @@ def compile_gamecode(tc, manifest, gen_dir, obj_dir, jobs, cancel=None, progress
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         for f in as_completed([ex.submit(one, s) for s in srcs]):
             objs.append(f.result())
+    # Issue #552: a file that fails while many compilers run at once can compile on its own (a compiler out of
+    # memory beside the others, an object file a virus scanner or a cloud folder briefly holds). The generated
+    # code is the same on every run (the translator is deterministic), so a failure that a second run of setup
+    # clears is one of these. Failed files get one more try, one at a time, before setup gives up.
     if failures:
-        src, out = failures[0]
-        raise SetupError("compiling %s failed:\n%s" % (os.path.basename(src), "\n".join(out.strip().splitlines()[-20:])))
+        retry, failures[:] = sorted(failures), []
+        LOG.write("compile: %d file(s) failed; trying them again one at a time: %s"
+                  % (len(retry), ", ".join(os.path.basename(s) for s in retry)))
+        last = {}
+        for src in retry:
+            if cancel:
+                cancel()
+            rc, out = build_one(src, os.path.join(obj_dir, os.path.basename(src) + ".o"))
+            if rc != 0:
+                failures.append(src)
+                last[src] = out
+                LOG.write(out)
+        if failures:
+            src = failures[0]
+            raise SetupError("compiling %s failed:\n%s" % (os.path.basename(src),
+                                                           "\n".join(last[src].strip().splitlines()[-20:])))
+        LOG.write("compile: the second try compiled every file")
     if cache:
         cache.trim()
         LOG.write("object cache: %d of %d files from the cache" % (cache.hits, total))
@@ -1952,9 +2240,62 @@ def link_with_sdk_fallback(cmd, env):
                      % (os.path.basename(current or "?"), failed))
 
 
-def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=()):
+# lld itself crashed (a signal, not a link error): on the Retroid Pocket 5 (#1115) its threads corrupted a pointer
+# and Android's pointer-tag check stopped it ("Pointer tag for 0x... was truncated"); one more link on one thread
+LLD_CRASH = re.compile(r"linker command failed due to signal|Pointer tag for 0x[0-9a-fA-F]+ was truncated")
+LLD_ONE_THREAD = "-Wl,--threads=1"
+
+
+def link_retrying_crashed_lld(command, args, env):
+    """Links with command(args); when lld crashed, links once more on one thread (slower, same result)."""
+    try:
+        link_with_sdk_fallback(command(args), env)
+        return
+    except SetupError as e:
+        text = str(e)
+        if not LLD_CRASH.search(text) or "lld" not in text or LLD_ONE_THREAD in args:
+            raise
+    say("  The linker crashed; linking again on one thread (this takes longer).")
+    LOG.write("linker crashed; linking again with %s" % LLD_ONE_THREAD)
+    link_with_sdk_fallback(command(list(args) + [LLD_ONE_THREAD]), env)
+
+
+LINK_FD_RESERVE = 128  # files the linker opens beyond its command line (zig: libc, libc++, crt objects) and stdio
+
+
+def link_input_files(args):
+    """the files on a link line (objects, archives, shared libraries)"""
+    return [a for a in args if not a.startswith("-") and re.search(r"\.(o|obj|a|lib|so(\.[0-9.]+)?)$", a)]
+
+
+def pack_link_objects(tc, args, work, run=None):
+    """args with each run of two or more objects replaced by one archive linked whole (-Wl,--whole-archive: every
+    member is linked, in the same order, so the program is the same: test_setup.LinkOpenFiles), for a linker that
+    keeps every input open (zig) under a low open-file limit (issue #178). -> (args, the archives made)"""
+    run = run or run_logged
+    out, packs, i = [], [], 0
+    while i < len(args):
+        j = i
+        while j < len(args) and not args[j].startswith("-") and args[j].endswith(".o"):
+            j += 1
+        if j - i >= 2:
+            lib = os.path.join(work, "link-objects-%d.a" % len(packs))
+            if os.path.exists(lib):
+                os.remove(lib)
+            for k in range(i, j, 500):  # (`ar q` appends, in order; llvm-ar opens one member at a time)
+                run(tc.ar + ["qc", lib] + args[k:min(j, k + 500)], env=tc.env, what="archiving the game's objects")
+            out += ["-Wl,--whole-archive", lib, "-Wl,--no-whole-archive"]
+            packs.append(lib)
+            i = j
+        else:
+            out.append(args[i])
+            i += 1
+    return out, packs
+
+
+def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=(), extra=()):
     """recipe: another link line than manifest["link"] (the decomp version: decomp_setup.py), whose
-    {decomp_glue} stands for the objects `glue`"""
+    {decomp_glue} stands for the objects `glue`; extra: more link options (the decomp version's whole-image ThinLTO)"""
     lib = os.path.join(work, "libgamecode.a")
     if os.path.exists(lib):
         os.remove(lib)
@@ -1975,16 +2316,200 @@ def link_game(tc, manifest, objs, work, out_exe, recipe=None, glue=()):
         # the runtime libraries the release installs next to the game (manifest runtime_files: the Vulkan
         # loader and MoltenVK) are found there, never in Homebrew or elsewhere on the Mac
         args += ["-Wl,-rpath,@executable_path"]
-    if tc.rsp:
+    args += list(extra)
+    packs = []
+    limit = open_file_limit()
+    n = len(link_input_files(args))
+    if decomp_setup.decomp_platform.toolchain_kind(tc) == "zig" and limit is not None and n + LINK_FD_RESERVE > limit:
+        args, packs = pack_link_objects(tc, args, work)
+        say("  The open-file limit (%d) is below the link's %d files: linking the objects from %d archive%s."
+            % (limit, n, len(packs), "" if len(packs) == 1 else "s"))
+    def command(link_args):
+        if not tc.rsp:
+            return tc.cxx + link_args
         rsp = os.path.join(work, "link.rsp")
         with open(rsp, "w", encoding="utf-8") as f:
-            f.write("\n".join('"%s"' % a.replace('"', '\\"') for a in args))
-        cmd = tc.cxx + ["@" + fwd(rsp)]
-    else:
-        cmd = tc.cxx + args
-    link_with_sdk_fallback(cmd, tc.env)
+            f.write("\n".join('"%s"' % a.replace('"', '\\"') for a in link_args))
+        return tc.cxx + ["@" + fwd(rsp)]
+    try:
+        link_retrying_crashed_lld(command, args, tc.env)
+    except SetupError as e:
+        if OPEN_FILES_ERROR.search(str(e)):
+            raise SetupError(str(e) + OPEN_FILES_HINT % (open_file_limit() or "unknown"))
+        raise
+    finally:
+        for p in packs:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     if not os.path.isfile(out_exe):
         raise SetupError("the linker produced no executable")
+
+
+# ---------------------------------------------------------------------------------------------
+# staged builds: the new game is linked and checked in bin.staging, then swapped in; the game before it is
+# kept as bin.previous (one previous build, no more)
+
+STAGING_DIR = "bin.staging"
+PREVIOUS_DIR = "bin.previous"
+STAGING_MARK = ".wwhd-staging.json"
+PREVIOUS_MARK = ".wwhd-previous-build.json"
+
+
+def _json_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def build_identity(exe, manifest):
+    """The new game's own report (wwhd --build-identity: version, commit, pipeline identity), which also proves
+    that it starts here (its libraries load); {} for a release whose game has no such option."""
+    if not manifest.get("build_identity"):
+        return {}
+    try:
+        p = subprocess.run([exe, "--build-identity"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
+                           cwd=os.path.dirname(exe), env=dict(os.environ, WWHD_HIDDEN_WINDOWS="1", WWHD_NO_AUDIO="1"))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SetupError("the new game build does not start (%s); the game before it is kept" % e)
+    out = p.stdout.decode("utf-8", "replace")
+    line = next((l for l in out.splitlines() if l.startswith("{") and '"pipeline"' in l), "")
+    try:
+        ident = json.loads(line)
+    except ValueError:
+        ident = None
+    if p.returncode != 0 or not isinstance(ident, dict) or ident.get("version") != manifest.get("version"):
+        LOG.write("build identity check: exit %s\n%s" % (p.returncode, out[-4000:]))
+        raise SetupError("the new game build did not pass its start check (exit %s); the game before it is kept"
+                         % p.returncode)
+    return ident
+
+
+def stage_build(tc, manifest, objs, work, data_dir, placeholder=False):
+    """Links the game into DATA/bin.staging with its runtime files and checks it; returns the folder."""
+    staging = os.path.join(data_dir, STAGING_DIR)
+    if os.path.isdir(staging) and os.path.isfile(os.path.join(staging, STAGING_MARK)):
+        shutil.rmtree(longpath(staging))  # an earlier, unfinished staging of this setup
+    elif os.path.lexists(staging):
+        raise SetupError("%s is in the way (not made by setup); move it elsewhere and run setup again" % staging)
+    os.makedirs(staging)
+    with open(os.path.join(staging, STAGING_MARK), "w") as f:
+        json.dump({"version": manifest.get("version"), "state": "linking"}, f)
+    exe = os.path.join(staging, manifest["exe"])
+    link_game(tc, manifest, objs, work, exe)
+    for rf in manifest.get("runtime_files", []):
+        # the data only (copy2 would also copy a downloaded file's "mark of the web" on Windows)
+        shutil.copyfile(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(staging, rf))
+        shutil.copymode(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(staging, rf))
+    ident = {} if placeholder else build_identity(exe, manifest)
+    with open(exe, "rb") as f:
+        digest = code_mods.file_sha256(f)
+    code_mods.atomic_json(os.path.join(staging, STAGING_MARK),
+                          {"version": manifest.get("version"), "state": "verified", "sha256": digest, "identity": ident})
+    LOG.write("staged build: %s sha256 %s identity %s" % (exe, digest, json.dumps(ident)))
+    return staging
+
+
+def replace_retrying(src, dst, waits=(0.25, 0.5, 1, 1, 2, 2, 3, 4, 6, 8)):
+    """os.replace that waits and tries again while Windows still holds a file in src (issues #672, #674): the game
+    in bin.staging was just started once to check it, and right after it exits Windows (usually Defender scanning
+    the new program) can keep it open for a few seconds, so renaming the folder fails with "access denied" although
+    nothing runs. About 28 s in all; the last PermissionError is raised as before."""
+    for wait in waits:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as e:
+            LOG.write("rename %s -> %s: %s; trying again in %s s" % (src, dst, e, wait))
+            time.sleep(wait)
+    os.replace(src, dst)
+
+
+def publish_build(staging, exe_dir, data_dir):
+    """bin.staging becomes bin; the bin before it becomes bin.previous (the one previous build kept: an older
+    bin.previous, made by an earlier setup, goes now that the new build is checked). Two renames; an
+    interruption between them is finished by recover_build_swap."""
+    previous = os.path.join(data_dir, PREVIOUS_DIR)
+    try:
+        if os.path.isdir(exe_dir):
+            if os.path.lexists(previous):
+                if not os.path.isfile(os.path.join(previous, PREVIOUS_MARK)):
+                    aside = previous + time.strftime(".%Y%m%d-%H%M%S")
+                    replace_retrying(previous, aside)  # not made by setup: kept, out of the way
+                    say("  Kept %s (not made by setup)" % aside)
+                else:
+                    shutil.rmtree(longpath(previous))
+            st = read_state(data_dir)
+            replace_retrying(exe_dir, previous)
+            with open(os.path.join(previous, PREVIOUS_MARK), "w") as f:
+                json.dump({"version": st.get("version", "?"), "kept": time.strftime("%Y-%m-%d %H:%M:%S")}, f)
+        replace_retrying(staging, exe_dir)
+    except PermissionError as e:
+        raise SetupError("the game folder %s is in use: close the game and run setup again (%s); the game before "
+                         "this update is unchanged. If nothing is running, an antivirus may still be scanning the new "
+                         "game: exclude the game folder from it (for example Windows Defender) for a moment and run "
+                         "setup again" % (exe_dir, e))
+    mark = os.path.join(exe_dir, STAGING_MARK)
+    if os.path.isfile(mark):
+        os.replace(mark, os.path.join(exe_dir, ".wwhd-build.json"))
+
+
+def recover_build_swap(data_dir, exe_dir):
+    """An update interrupted between publish_build's renames: the checked new build is put in place."""
+    staging = os.path.join(data_dir, STAGING_DIR)
+    if not os.path.isdir(exe_dir) and _json_file(os.path.join(staging, STAGING_MARK)).get("state") == "verified":
+        os.replace(staging, exe_dir)
+        mark = os.path.join(exe_dir, STAGING_MARK)
+        if os.path.isfile(mark):
+            os.replace(mark, os.path.join(exe_dir, ".wwhd-build.json"))
+        LOG.write("finished an interrupted build swap: %s" % exe_dir)
+
+
+def clean_old_code_builds(data_dir, version):
+    """After the new build is in place: the code-mod variants and randomized-game builds of earlier releases go
+    (code-builds/<fingerprint>, made by code_mods.py; their fingerprints include the release, so this release
+    never uses them and builds its own when needed). Only folders whose ready.json names their own fingerprint."""
+    root = os.path.join(data_dir, "code-builds")
+    if not os.path.isdir(root):
+        return
+    for name in sorted(os.listdir(root)):
+        d = os.path.join(root, name)
+        if os.path.islink(d) or not os.path.isdir(d) or len(name) not in (16, 64):
+            continue
+        record = _json_file(os.path.join(d, "ready.json"))
+        key = record.get("fingerprint")
+        if not isinstance(key, str) or name not in (key, code_mods.cache_name(key)) or record.get("release") == version:
+            continue
+        shutil.rmtree(longpath(d), ignore_errors=True)
+        LOG.write("removed the earlier release's code build %s" % d)
+
+
+def transfer_earlier_release(ctx, info):
+    """Brings the earlier release's data over (release_update.py) and points ctx at the game files here."""
+    import release_update
+    journal = release_update.pending(ctx.data_dir)
+    if not journal:
+        journal = release_update.start(info, ctx.data_dir, info["mode"], ctx.version, LOG.write)
+        journal["game_dir"] = info["game_dir"]
+        journal["game_inside"] = info["game_inside"]
+        release_update._write(ctx.data_dir, journal)
+    t0 = time.time()
+    release_update.transfer(journal, ctx.data_dir, LOG.write)
+    finish_transfer_paths(ctx, journal)
+    say("  %s %d items from %s (%d s)" % ("Cloned" if journal["mode"] == "clone" else "Moved", len(journal["entries"]),
+                                         journal["from"], time.time() - t0))
+
+
+def finish_transfer_paths(ctx, journal):
+    if journal.get("game_inside"):
+        rel = os.path.relpath(journal["game_dir"], journal["from_data"])
+        ctx.game_dir = os.path.join(ctx.data_dir, rel)
+    else:
+        ctx.game_dir = journal["game_dir"]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2008,7 +2533,7 @@ def mac_app(app_path, exe_src, data_dir, version, runtime_files=()):
     for rf in runtime_files:
         shutil.copy2(os.path.join(os.path.dirname(exe_src), rf), os.path.join(macos, rf))
     launcher = os.path.join(macos, "launch")
-    with open(launcher, "w") as f:
+    with open(launcher, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd "%s" || exit 1\nexec "$(dirname "$0")/wwhd" '
                 '--game game --save save "$@"\n' % data_dir.replace('"', '\\"'))
     os.chmod(launcher, 0o755)
@@ -2096,22 +2621,28 @@ def write_guest_build_config(data_dir, tc):
     def stored_path(path):
         return guest_stored_path(path, data_dir)
 
-    config = {"format_version": 3, "python": [stored_path(ensure_setup_python(data_dir))],
+    python, pending = setup_python_or_pending(data_dir)
+    config = {"format_version": 3, "python": [stored_path(python)],
               "compiler": [stored_path(tc.cc[0])] + tc.cc[1:],
               "data_dir": stored_path(os.path.abspath(data_dir))}
     config.update(guest_release_paths(data_dir))
+    if pending:
+        # issue #472: the game runs setup with this Python (setup.py needs no 3.14) to download it later
+        config.update(python_pending=pending, setup_python=[stored_path(sys.executable)])
     if tc.env and tc.env.get("ZIG_GLOBAL_CACHE_DIR"):
         config["zig_cache"] = stored_path(tc.env["ZIG_GLOBAL_CACHE_DIR"])
     path = os.path.join(data_dir, "guest-sdk.json")
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(config, f)
     atomic_replace(path + ".tmp", path)
+    return pending
 
 
-def game_icon_png(data_dir):
-    """The game's own icon (game/meta/iconTex.tga, uncompressed 32-bit) as PNG bytes, or None."""
+def game_icon_png(data_dir, game_dir=None):
+    """The game's own icon (meta/iconTex.tga of game_dir, by default the data folder's game, uncompressed
+    32-bit) as PNG bytes, or None."""
     try:
-        with open(os.path.join(data_dir, "game", "meta", "iconTex.tga"), "rb") as f:
+        with open(os.path.join(game_dir or os.path.join(data_dir, "game"), "meta", "iconTex.tga"), "rb") as f:
             d = f.read()
     except OSError:
         return None
@@ -2134,9 +2665,10 @@ def game_icon_png(data_dir):
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b""))
 
 
-def write_game_icon(data_dir, ico):
-    """wwhd.ico (a PNG-compressed icon) or wwhd.png in the data folder, from the game's own icon."""
-    png = game_icon_png(data_dir)
+def write_game_icon(data_dir, ico, game_dir=None):
+    """wwhd.ico (a PNG-compressed icon) or wwhd.png in the data folder, from the game's own icon (None when the
+    game is not there yet)."""
+    png = game_icon_png(data_dir, game_dir)
     if not png:
         return None
     path = os.path.join(data_dir, "wwhd.ico" if ico else "wwhd.png")
@@ -2162,18 +2694,53 @@ def desktop_string(value):
     return value.replace("\\", "\\\\")
 
 
-def linux_launchers(data_dir, exe):
+DESKTOP_ENTRY_COMMENT = "The Wind Waker HD, native PC port"
+
+
+def desktop_entry_path():
+    """The menu entry linux_launchers writes (issue #625: optional)."""
+    return os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications",
+                        "wwhd.desktop")
+
+
+def own_desktop_entry(path, play):
+    """True when the menu entry at path is the one linux_launchers wrote for play.sh: its Name, Comment and Exec
+    lines are setup's own. Any other wwhd.desktop (the user's, another launcher's) is left alone."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return False
+    keys = {}
+    for line in lines:
+        if line.startswith("[") and line != "[Desktop Entry]":
+            break  # only the main group (an Action group has its own Name and Exec)
+        if "=" in line:
+            k, v = line.split("=", 1)
+            keys.setdefault(k, v)
+    return (keys.get("Name") == APP_NAME and keys.get("Comment") == DESKTOP_ENTRY_COMMENT
+            and keys.get("Exec") == desktop_exec(play))
+
+
+def linux_launchers(data_dir, exe, desktop_entry=True):
+    """play.sh in the data folder, and with desktop_entry the applications menu's entry for it; without, a menu
+    entry an earlier setup wrote for this play.sh is removed (issue #625)."""
     play = os.path.join(data_dir, "play.sh")
-    with open(play, "w") as f:
+    with open(play, "w", encoding="utf-8") as f:
         f.write('#!/bin/sh\n# written by the Wind Waker HD setup\ncd %s || exit 1\nexec %s --game game --save save "$@"\n'
                 % (shlex.quote(data_dir), shlex.quote(exe)))
     os.chmod(play, 0o755)
-    apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
-    os.makedirs(apps, exist_ok=True)
-    with open(os.path.join(apps, "wwhd.desktop"), "w") as f:
-        f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=The Wind Waker HD, native PC port\n"
+    entry = desktop_entry_path()
+    if not desktop_entry:
+        if own_desktop_entry(entry, play):
+            os.remove(entry)
+            say("  Removed the menu entry %s" % entry)
+        return play
+    os.makedirs(os.path.dirname(entry), exist_ok=True)
+    with open(entry, "w", encoding="utf-8") as f:
+        f.write("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\n"
                 "Exec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
-                % (APP_NAME, desktop_exec(play), desktop_string(data_dir)))
+                % (APP_NAME, DESKTOP_ENTRY_COMMENT, desktop_exec(play), desktop_string(data_dir)))
         icon = write_game_icon(data_dir, ico=False)
         if icon:
             f.write("Icon=%s\n" % desktop_string(icon))
@@ -2193,7 +2760,7 @@ def windows_shortcuts(data_dir, exe):
 
 # Game options (issue #266): the launcher (Wind Waker HD.exe, Wind Waker HD.app, wind-waker-hd) and setup pass
 # them on to the game; setup's own argparse never sees them. The same rule is in tools/installer/gui/game_args.h.
-GAME_FLAGS = ("--editor", "--trace", "--warm-shaders")
+GAME_FLAGS = ("--editor", "--trace", "--warm-shaders", "--fullscreen", "--windowed")
 GAME_VALUE_OPTIONS = ("--renderer",)  # --renderer NAME or --renderer=NAME
 GAME_ARGS = []  # this run's game options (main)
 
@@ -2228,9 +2795,25 @@ def launch(state, data_dir, decomp=None, game_args=None):
     game_args: options for the game (None: this run's GAME_ARGS)"""
     game_args = list(GAME_ARGS if game_args is None else game_args)
     say("")
+    if installed_version(state) == "decomp":
+        # only the decomp version is installed: it is "exe" (in the app on a Mac), and it plays the game as it is
+        decomp = False
+        import randomizer_seeds
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
+        if playing not in (None, "", "vanilla"):
+            say("The randomized game %s is selected, but randomized games play in the recompiled version: the decomp "
+                "version plays the game as it is." % playing)
     if decomp is None:
         decomp = bool(state.get("start_decomp"))
     exe = state["exe"]
+    if decomp and state.get("decomp_exe"):
+        # the decomp version plays only the game as it is: a selected randomized game starts the normal game
+        import randomizer_seeds
+        playing = randomizer_seeds.playing(data_dir)  # ("vanilla" for a seed whose files are gone)
+        if playing not in (None, "", "vanilla"):
+            say("The randomized game %s is selected: starting the normal game (the decomp version plays only the "
+                "game as it is)." % playing)
+            decomp = False
     if decomp and state.get("decomp_exe") and os.path.isfile(state["decomp_exe"]):
         exe = state["decomp_exe"]
         say("Starting the decomp version of the game%s..." % with_options(game_args))
@@ -2255,34 +2838,112 @@ def launch(state, data_dir, decomp=None, game_args=None):
 LAUNCHER = {"darwin": "Wind Waker HD.app", "win32": "Wind Waker HD.exe"}.get(sys.platform, "wind-waker-hd")
 
 
-def create_shortcut():
-    """Optional (portable release): a shortcut to the release folder's launcher. Returns its path."""
+# the macOS shortcut with the game's icon: a small app of its own in ~/Applications that starts the release's app
+# (the release's app itself stays as it is: changing it would break its seal). This line marks it as setup's.
+MAC_SHORTCUT_MARK = "# the Wind Waker HD portable release's shortcut (written by its setup)"
+MAC_SHORTCUT_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>%s</string>
+  <key>CFBundleDisplayName</key><string>%s</string>
+  <key>CFBundleIdentifier</key><string>io.github.zeldawwhdrecomp.wwhd.shortcut</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Only when you turn on a code mod's singing option: the sound is analysed for its pitch while you play and never stored or sent.</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+</dict></plist>
+"""
+
+
+def own_mac_shortcut(link):
+    """True when link is the app create_shortcut wrote (not the installed app of mac_app, not the player's)."""
+    try:
+        with open(os.path.join(link, "Contents", "MacOS", "launch"), encoding="utf-8") as f:
+            return MAC_SHORTCUT_MARK in f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def mac_shortcut_app(link, target, png):
+    """link: an app with the game's icon (png) whose launcher starts the release's app (target)."""
+    tmp = link + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    macos = os.path.join(tmp, "Contents", "MacOS")
+    os.makedirs(macos)
+    os.makedirs(os.path.join(tmp, "Contents", "Resources"))
+    exe = os.path.join(target, "Contents", "MacOS", "wind-waker-hd")
+    launcher = os.path.join(macos, "launch")
+    with open(launcher, "w", encoding="utf-8") as f:
+        f.write('#!/bin/sh\n%s\nexec %s "$@"\n' % (MAC_SHORTCUT_MARK, shlex.quote(exe)))
+    os.chmod(launcher, 0o755)
+    with open(os.path.join(tmp, "Contents", "Resources", "AppIcon.icns"), "wb") as f:
+        f.write(mac_icns(png))
+    with open(os.path.join(tmp, "Contents", "Info.plist"), "w") as f:
+        f.write(MAC_SHORTCUT_PLIST % (APP_NAME, APP_NAME))
+    subprocess.run(["codesign", "--force", "--deep", "-s", "-", tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    replace_dir(tmp, link)
+
+
+def create_shortcut(data_dir=None, game_dir=None):
+    """Optional (portable release): a shortcut to the release folder's launcher. Returns its path. It has the
+    game's own icon (issue #660) once the game is set up in data_dir (game_dir: where its files are); before
+    that, none (setup's update and repair refresh a shortcut it made, refresh_shortcut)."""
     target = os.path.join(PKG, LAUNCHER)
+    data_dir = data_dir or default_data_dir()
     if IS_MAC:
         apps = os.path.expanduser("~/Applications")
         os.makedirs(apps, exist_ok=True)
         link = os.path.join(apps, APP_NAME + ".app")
-        if os.path.islink(link):
-            os.remove(link)
-        if os.path.exists(link):
+        if os.path.exists(link) and not os.path.islink(link) and not own_mac_shortcut(link):
             raise SetupError("%s already exists" % link)
-        os.symlink(target, link)
+        png = game_icon_png(data_dir, game_dir)
+        if png:
+            if os.path.islink(link):
+                os.remove(link)
+            mac_shortcut_app(link, target, png)
+        else:  # (no icon yet: a link to the release's app, as before)
+            if os.path.islink(link):
+                os.remove(link)
+            elif os.path.exists(link):
+                shutil.rmtree(link)
+            os.symlink(target, link)
     elif IS_LINUX:
         apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
         os.makedirs(apps, exist_ok=True)
         link = os.path.join(apps, "wwhd.desktop")
-        with open(link, "w") as f:
+        icon = write_game_icon(data_dir, ico=False, game_dir=game_dir) if os.path.isdir(data_dir) else None
+        with open(link, "w", encoding="utf-8") as f:
             f.write("[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nPath=%s\nTerminal=false\nCategories=Game;\n"
-                    "Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
-                    "Exec=%s --setup\n" % (APP_NAME, desktop_exec(target), desktop_string(PKG), desktop_exec(target)))
+                    % (APP_NAME, desktop_exec(target), desktop_string(PKG)))
+            if icon:
+                f.write("Icon=%s\n" % desktop_string(icon))
+            f.write("Actions=setup;\n\n[Desktop Action setup]\nName=Setup (repair, update, change game)\n"
+                    "Exec=%s --setup\n" % desktop_exec(target))
     else:
         link = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs", APP_NAME + ".lnk")
+        icon = write_game_icon(data_dir, ico=True, game_dir=game_dir) if os.path.isdir(data_dir) else None
         try:
-            win_shortcut(link, target, workdir=PKG)
+            win_shortcut(link, target, workdir=PKG, icon=icon or "")
         except (OSError, AttributeError, ValueError) as e:
             LOG.write("shortcut not created: %s" % e)
     say("  Shortcut: %s" % link)
     return link
+
+
+def refresh_shortcut(old_state, data_dir, game_dir):
+    """An update or repair of a portable release writes the shortcut setup made for it again (now with the game's
+    icon, issue #660). Returns its path, or None when there is none (or it is gone). Not fatal."""
+    link = old_state.get("shortcut")
+    if not link or not os.path.lexists(link):
+        return None
+    try:
+        return create_shortcut(data_dir, game_dir)
+    except (SetupError, OSError) as e:
+        LOG.write("shortcut not refreshed: %s" % e)
+        return link
 
 
 def toolchain_dir(data_dir):
@@ -2332,7 +2993,7 @@ def import_save(kind, path, data_dir, replace=False):
         if kind == "gc":
             if not os.path.isfile(path) or not path.lower().endswith(".gci"):
                 raise SetupError("choose a GameCube save file (.gci)")
-            out = run_logged([sys.executable, os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
+            out = run_logged([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
                              what="converting the GameCube save")
             if not os.path.isfile(os.path.join(tmp, "cking.sav")):
                 raise SetupError("the GameCube save could not be converted:\n" + out.strip()[-500:])
@@ -2478,7 +3139,7 @@ def load_manifest():
     p = os.path.join(PKG, "sdk", "manifest.json")
     if not os.path.isfile(p):
         raise SetupError("sdk/manifest.json is missing: run setup from the unpacked release folder")
-    with open(p) as f:
+    with open(p, encoding="utf-8") as f:
         m = json.load(f)
     plat = {"darwin": "macos", "win32": "windows"}.get(sys.platform, "linux")
     if not m["platform"].startswith(plat):
@@ -2563,14 +3224,23 @@ class Ctx:
         self.exe = os.path.join(self.exe_dir, self.manifest["exe"])
         os.makedirs(self.data_dir, exist_ok=True)
         LOG.open(os.path.join(self.data_dir, "setup.log"))
+        if OPEN_FILES_NOTE:
+            LOG.write(OPEN_FILES_NOTE)
         problem = path_length_problem(self.data_dir, PKG)
         if problem:  # before anything is downloaded or built (issue #144)
             LOG.write("data folder %s: %s" % (self.data_dir, problem))
             raise SetupError(problem)
+        try:
+            recover_build_swap(self.data_dir, self.exe_dir)
+        except OSError as e:
+            LOG.write("interrupted build swap not finished: %s" % e)
         self.game_dir = self.state().get("game_dir") or os.path.join(self.data_dir, "game")
 
     def state(self):
         return read_state(self.data_dir)
+
+    def defaults(self):
+        return install_defaults(self)
 
     def installed(self):
         st = self.state()
@@ -2586,32 +3256,99 @@ STEP_TITLES = {
     "copy": "Copying the game files",
     "translate": "Translating the game code to C",
     "compile": "Compiling the game code (the longest step: several minutes)",
+    "transfer": "Bringing over your game files, saves, settings and caches",
     "app": "Building the game",
     "shaders": "Preparing shaders",
-    "decomp": "Building the decomp version (experimental)",
+    "decomp": "Building the decomp version (the longest step)",
 }
 
 
-def plan_steps(kind, decomp=False):
+def plan_steps(kind, decomp=False, normal=True):
+    """The steps of one setup run. decomp: the decomp version is built; normal: the recompiled version is built too
+    (False: the decomp version is the install's game, game_version "decomp": no translate/compile of its own, the
+    decomp step comes before the launchers and the shaders, which use it)."""
     result = {"image": ["keys", "compiler", "extract", "translate", "compile", "app"],
             "archive": ["archive", "compiler", "extract", "translate", "compile", "app"],
             "folder": ["folder", "compiler"] + ([] if PORTABLE else ["copy"]) + ["translate", "compile", "app"],
             "installed": ["compiler", "translate", "compile", "app"],
+            "update": ["compiler", "translate", "compile", "transfer", "app"],
             "gen": ["compiler", "compile", "app"]}[kind]
+    if decomp and not normal and kind != "gen":
+        return [s for s in result if s not in ("translate", "compile", "app")] + ["decomp", "app", "shaders"]
     return result + ([] if kind == "gen" else ["shaders"]) + (["decomp"] if decomp else [])
 
 
 def decomp_offered(manifest):
-    return decomp_setup.offered(manifest, IS_MAC)
+    return decomp_setup.offered(manifest)
+
+
+# Which version of the game an install builds and starts (install.json "game_version"; setup's one choice, 2026-11-17):
+#   "recomp"  the recompiled version (the default): the game code translated from the player's cking.rpx
+#   "decomp"  the decomp version (decomp_setup.py) only: install.json "exe" and "decomp_exe" are both that game
+#   "both"    an install an earlier setup built both versions for ("Also build the decomp version", up to 2026-11-17;
+#             no "game_version" in its install.json): kept as it is, starting what it started before
+#             ("start_decomp"), until setup is run with a choice (the setup window always sends one, --decomp /
+#             --recomp in a terminal); then only the chosen version stays.
+GAME_VERSIONS = ("recomp", "decomp")
+
+
+def installed_version(state):
+    """"recomp", "decomp" or "both": what an install.json says was built"""
+    v = (state or {}).get("game_version")
+    if v in GAME_VERSIONS:
+        return v
+    return "both" if (state or {}).get("decomp_exe") else "recomp"
+
+
+def game_version(ctx):
+    """The version this setup run builds: --decomp / --recomp (or the setup window's choice), else what the last setup
+    did ("both" for an install that has both, see GAME_VERSIONS). Always "recomp" where the decomp version is not
+    offered."""
+    if not decomp_offered(ctx.manifest):
+        return "recomp"
+    choice = getattr(ctx.args, "decomp", None)
+    if choice is not None:
+        return "decomp" if choice else "recomp"
+    st = install_defaults(ctx)[1] or {}
+    v = st.get("game_version")
+    if v in GAME_VERSIONS:
+        return v
+    return "both" if st.get("decomp") else "recomp"
 
 
 def decomp_wanted(ctx):
-    """The decomp version (decomp_setup.py): --decomp / --no-decomp (or the setup window's choice), else
-    what the last setup did. Never where it is not offered."""
-    if not decomp_offered(ctx.manifest):
-        return False
-    choice = getattr(ctx.args, "decomp", None)
-    return bool(ctx.state().get("decomp", False) if choice is None else choice)
+    """The decomp version is built (game_version "decomp", or "both" for an install that has both)."""
+    return game_version(ctx) in ("decomp", "both")
+
+
+def decomp_selected(ctx):
+    """What the setup window preselects: the decomp version when it is the install's game, or for an install with both
+    when it is the one that starts (start_decomp)"""
+    v = game_version(ctx)
+    return v == "decomp" or (v == "both" and bool((install_defaults(ctx)[1] or {}).get("start_decomp")))
+
+
+RANDOMIZER_NEEDS_RECOMP = ("Randomized games play in the recompiled version: run setup and choose \"Recompiled version\" "
+                           "to play one (this install has the decomp version).")
+
+
+def check_randomizer_version(state):
+    """Randomized games are built and played by the recompiled version (code_mods variants); an install with only the
+    decomp version refuses them (SetupError)."""
+    if installed_version(state) == "decomp":
+        raise SetupError(RANDOMIZER_NEEDS_RECOMP)
+
+
+def decomp_mode(ctx):
+    """"fast" (the default: fast mode) or "plain" (--decomp-plain, for testers); a plain choice is remembered until
+    --decomp without --decomp-plain. A release without fast parts builds the plain build."""
+    if getattr(ctx.args, "decomp_plain", False):
+        mode = "plain"
+    elif getattr(ctx.args, "decomp", None):
+        mode = "fast"
+    else:
+        mode = install_defaults(ctx)[1].get("decomp_mode") or "fast"
+    return mode if decomp_setup.mode_offered(ctx.manifest, mode) else "plain"
 
 
 MODEL_SWEEP_TEXT = (
@@ -2630,10 +3367,40 @@ def model_sweep_wanted(ctx, ui=None):
     choice = getattr(ctx.args, "model_sweep", None)
     if choice is not None:
         return bool(choice)
-    default = bool(ctx.state().get("model_sweep", False))
+    default = bool(install_defaults(ctx)[1].get("model_sweep", False))
     if ui and ui.interactive and not getattr(ctx.args, "skip_shader_prebuild", False):
         say(MODEL_SWEEP_TEXT)
         return ui.yesno("Also prepare model shaders (experimental)?", default)
+    return default
+
+
+DESKTOP_ENTRY_TEXT = (
+    "Linux: a Wind Waker HD entry in your applications menu (~/.local/share/applications/wwhd.desktop). "
+    "The AppImage starts the game itself, so there it is off by default.")
+
+
+def desktop_entry_offered(args=None):
+    """The menu entry question (issue #625): Linux installs outside a portable folder (a source build or the
+    AppImage), not with --no-shortcuts. A portable release asks for its shortcut at the end instead."""
+    return IS_LINUX and not PORTABLE and not getattr(args, "no_shortcuts", False)
+
+
+def desktop_entry_wanted(ctx, ui=None):
+    """Add the applications menu entry? --desktop-entry / --no-desktop-entry (or the setup window's choice); else
+    the question (interactive), defaulting to what the last setup chose (install.json "desktop_entry"), else yes,
+    except when setup runs from an AppImage, which launches the game itself."""
+    choice = getattr(ctx.args, "desktop_entry", None)
+    if choice is not None:
+        return bool(choice)
+    folder, state = install_defaults(ctx)
+    remembered = state.get("desktop_entry")
+    if not isinstance(remembered, bool) and folder and own_desktop_entry(desktop_entry_path(),
+                                                                         os.path.join(folder, "play.sh")):
+        remembered = True  # an install from before the choice, whose menu entry is there: an update keeps it
+    default = remembered if isinstance(remembered, bool) else not appimage_release()
+    if ui and ui.interactive and desktop_entry_offered(ctx.args):
+        say(DESKTOP_ENTRY_TEXT)
+        return ui.yesno("Add a menu entry?", default)
     return default
 
 
@@ -2644,16 +3411,25 @@ CODE_MODS_TEXT = (
     "Settings > Mods; that requires another rebuild.")
 
 
+def install_defaults(ctx):
+    """The install whose choices (code mods, models step, decomp version) are the defaults: this one, or the
+    earlier release being updated from (ctx.defaults_dir): (folder, its install.json)."""
+    d = getattr(ctx, "defaults_dir", None)
+    if isinstance(d, str) and d:
+        return d, read_state(d)
+    return getattr(ctx, "data_dir", None), ctx.state()
+
+
 def setup_code_mods(ctx, ui=None):
     explicit = getattr(ctx.args, "code_mods", None)
     if explicit is not None or "WWHD_CODE_MODS" in os.environ:
         return code_mods.hooks_option(explicit)
     try:
-        active = json.loads(Path(ctx.data_dir, "code-mods-active.json").read_text(encoding="utf-8"))
+        active = json.loads(Path(install_defaults(ctx)[0], "code-mods-active.json").read_text(encoding="utf-8"))
         remembered = active["hooks"] if active.get("state") == "ready" else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         remembered = None
-    default = remembered if isinstance(remembered, bool) else bool(ctx.state().get("code_mods", False))
+    default = remembered if isinstance(remembered, bool) else bool(install_defaults(ctx)[1].get("code_mods", False))
     if ui and ui.interactive:
         say(CODE_MODS_TEXT)
         return ui.yesno("Build with code-mod support?", default)
@@ -2722,23 +3498,38 @@ def prepare_shaders_nonfatal(*args, **kwargs):
         return dict(status="failed", message=str(error))
 
 
-def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
+def install(ctx, source, keys=None, info=None, ui=None, check_keys=None, update_from=None):
     """The whole build for one source: ("image", path) | ("archive", path) | ("folder", path) |
     ("installed", game_dir) | ("gen", generated C). check_keys(image) -> (keys, info) is called for an image without keys.
+    update_from (with "installed"): an earlier release folder (release_update.release_info, plus "mode": clone|move):
+    the game is built from its game files and caches, verified, and only then is its data brought over.
     Returns the new install state."""
     ui = ui or UI(False)
     args, manifest, data_dir = ctx.args, ctx.manifest, ctx.data_dir
     args.code_mods = "1" if setup_code_mods(ctx, ui) else "0"
     kind = source[0]
     want_models = kind != "gen" and model_sweep_wanted(ctx, ui)
-    want_decomp = kind != "gen" and decomp_wanted(ctx)
+    want_desktop_entry = kind != "gen" and desktop_entry_offered(args) and desktop_entry_wanted(ctx, ui)
+    version = game_version(ctx) if kind != "gen" else "recomp"  # (GAME_VERSIONS)
     if kind in ("folder", "installed") and game_folder_title(source[1]) == RANDOMIZER_TITLE:
-        want_decomp = False
+        if version == "decomp":
+            say("  Randomized games play in the recompiled version: building that one.")
+        version = "recomp"
         problem = path_length_problem(data_dir, PKG, extra_path_chars=RANDOMIZER_PATH_EXTRA)
         if problem:
             raise SetupError(problem)
+    want_decomp = version in ("decomp", "both")
+    if want_decomp:  # Windows: a data folder too deep for the decomp step stops before anything is downloaded
+        problem = decomp_setup.decomp_platform.windows_path_problem(data_dir, package=PKG)
+        if problem:
+            LOG.write("data folder %s: %s" % (data_dir, problem))
+            raise SetupError(problem)
+    normal = version != "decomp"  # the recompiled version is built (False: only the decomp version)
     old_state = ctx.state()
-    steps = plan_steps(kind, want_decomp)
+    if update_from:
+        old_state = dict(update_from["state"])
+        old_state.pop("decomp_exe", None)  # (the earlier release's decomp version stays with it)
+    steps = plan_steps("update" if update_from else kind, want_decomp, normal)
     total = len(steps)
     counter = iter(range(1, total + 1))
 
@@ -2776,7 +3567,7 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
     elif kind == "folder":
         begin("folder")
         if not valid_game_folder(source[1]):
-            raise SetupError("%s is not an extracted game folder (needs code/cking.rpx, content/, meta/meta.xml)" % source[1])
+            raise SetupError(not_a_game_folder(source[1]))
         if is_randomized_folder(source[1]):
             raise SetupError(RANDOMIZED_SOURCE_TERMINAL)
         tid = game_folder_title(source[1])
@@ -2785,6 +3576,8 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         build = check_game_version(source[1])
         say("  OK: %s (%s, version 0)" % (source[1], build.name))
     elif kind == "installed":
+        if update_from:
+            ctx.game_dir = update_from["game_dir"]  # built from the earlier release's game files, where they are
         if not valid_game_folder(ctx.game_dir):
             raise SetupError("no installed game files in %s; run setup with your disc image" % ctx.game_dir)
         tid = game_folder_title(ctx.game_dir)
@@ -2792,8 +3585,13 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
             check_title(tid)
         check_game_version(ctx.game_dir)
 
+    # the caches the build reads and adds to (translations, objects): the earlier release's when updating from one
+    # (its data comes over after the build, caches included), else this install's
+    cache_root = update_from["data"] if update_from else data_dir
     begin("compiler")
-    tc = get_toolchain(manifest["toolchain"], data_dir, ui)
+    # an earlier release's downloaded compiler is used where it is (it comes over with its data)
+    tc_root = update_from["data"] if update_from and os.path.isdir(toolchain_dir(update_from["data"])) else data_dir
+    tc = get_toolchain(manifest["toolchain"], tc_root, ui)
     say("  Using %s." % tc.desc)
 
     game_dir = ctx.game_dir
@@ -2821,6 +3619,8 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
             raise SetupError(problem)
         if manifest.get("variant") == "decomp":
             raise SetupError("Randomized games require the regular port release, not the decomp runtime.")
+        if not normal:
+            raise SetupError(RANDOMIZER_NEEDS_RECOMP)
         want_decomp = False
         say("  Randomized game: compatibility check passed; building this seed's code.")
     keys = None
@@ -2830,40 +3630,51 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
     os.makedirs(work)
     if free_space(data_dir) < (2 << 30):
         raise SetupError("not enough free disk space in %s for building (2 GB needed)" % data_dir)
-    if kind == "gen":
-        gen_dir = source[1]
-    else:
-        begin("translate")
-        t0 = time.time()
-        gen_dir = os.path.join(work, "gen")
-        nfiles = recompile(ctx.game_dir, gen_dir, hooks=code_mods.hooks_option(getattr(args, "code_mods", None)))
-        say("  %d source files (%d s)" % (nfiles, time.time() - t0))
-
-    compiled_randomizer = translated_randomizer_identity(gen_dir)
-    if getattr(source_build, "randomizer", False) is True and not compiled_randomizer:
-        raise SetupError("The translator did not record this randomized build identity; run setup again.")
-    if compiled_randomizer:
-        problem = path_length_problem(data_dir, PKG, extra_path_chars=RANDOMIZER_PATH_EXTRA)
-        if problem:
-            raise SetupError(problem)
-    begin("compile")
     jobs = args.jobs or default_jobs()
-    t0 = time.time()
-    objs = compile_gamecode(tc, manifest, gen_dir, os.path.join(work, "obj"), jobs, cache_dir=data_dir)
-    say("  compiled in %d s" % (time.time() - t0))
+    if not normal:
+        # only the decomp version: it is the install's game (no recompiled version is built)
+        exe, exe_dir, info = build_decomp_only(ctx, tc, jobs, old_state, update_from, begin, ui)
+        tc = get_toolchain(manifest["toolchain"], data_dir, ui) if update_from else tc
+        gen_dir, objs, compiled_randomizer = None, None, None
+    else:
+        if kind == "gen":
+            gen_dir = source[1]
+        else:
+            begin("translate")
+            t0 = time.time()
+            gen_dir = os.path.join(work, "gen")
+            nfiles = recompile(ctx.game_dir, gen_dir, hooks=code_mods.hooks_option(getattr(args, "code_mods", None)),
+                               cache_root=cache_root)
+            say("  %d source files (%d s%s)" % (nfiles, time.time() - t0,
+                                               ", unchanged since the last build" if TRANSLATION_STATS.get("reused") else ""))
 
-    begin("app")
-    say("  Linking...")
-    exe, exe_dir = ctx.exe, ctx.exe_dir
-    os.makedirs(exe_dir, exist_ok=True)
-    new_exe = exe + ".new" + EXE_SUFFIX
-    link_game(tc, manifest, objs, work, new_exe)
-    for rf in manifest.get("runtime_files", []):
-        # the data only (copy2 would also copy a downloaded file's "mark of the web" on Windows)
-        shutil.copyfile(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(exe_dir, rf))
-        shutil.copymode(os.path.join(PKG, "sdk", "runtime", rf), os.path.join(exe_dir, rf))
-    os.replace(new_exe, exe)
-    say("  Built %s" % exe)
+        compiled_randomizer = translated_randomizer_identity(gen_dir)
+        if getattr(source_build, "randomizer", False) is True and not compiled_randomizer:
+            raise SetupError("The translator did not record this randomized build identity; run setup again.")
+        if compiled_randomizer:
+            problem = path_length_problem(data_dir, PKG, extra_path_chars=RANDOMIZER_PATH_EXTRA)
+            if problem:
+                raise SetupError(problem)
+        begin("compile")
+        jobs = args.jobs or default_jobs()
+        t0 = time.time()
+        objs = compile_gamecode(tc, manifest, gen_dir, os.path.join(work, "obj"), jobs, cache_dir=cache_root)
+        say("  compiled in %d s" % (time.time() - t0))
+
+        if not update_from:
+            begin("app")
+        say("  Linking...")
+        exe, exe_dir = ctx.exe, ctx.exe_dir
+        # the new game goes to bin.staging first and is checked there; the game in bin stays as it is until then
+        staging = stage_build(tc, manifest, objs, work, data_dir, kind == "gen")
+        if update_from:
+            begin("transfer")
+            transfer_earlier_release(ctx, update_from)
+            tc = get_toolchain(manifest["toolchain"], data_dir, ui)  # (now here: its paths go into guest-sdk.json)
+            game_dir = ctx.game_dir
+            begin("app")
+        publish_build(staging, exe_dir, data_dir)
+        say("  Built %s" % exe)
 
     state = {"version": ctx.version, "platform": manifest["platform"], "exe": exe, "data_dir": data_dir,
              "game_dir": ctx.game_dir, "portable": PORTABLE,
@@ -2880,13 +3691,14 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         # the "what was prepared" file and the setup window reports it back in its hello message.
         state["appimage"] = os.environ["APPIMAGE"]
     if PORTABLE:
-        # the game keeps its settings, save states and caches in data/user (runtime: host::portable_user_dir)
-        with open(os.path.join(exe_dir, "portable.txt"), "w") as f:
-            f.write("Portable mode: this game keeps its settings, controls, save states and shader caches in\n"
-                    "../user (next to this folder) instead of your user folders. Delete this file to use those.\n")
-        os.makedirs(os.path.join(data_dir, "user"), exist_ok=True)
+        write_portable_marker(exe_dir, data_dir)
         if args.shortcuts and kind != "gen":
-            state["shortcut"] = create_shortcut()
+            state["shortcut"] = create_shortcut(data_dir, ctx.game_dir)
+        elif old_state.get("shortcut") and not update_from:
+            # (an earlier release's shortcut stays with that release)
+            refreshed = refresh_shortcut(old_state, data_dir, ctx.game_dir) if kind != "gen" else old_state["shortcut"]
+            if refreshed:
+                state["shortcut"] = refreshed
     elif not args.no_shortcuts and kind != "gen":
         if IS_MAC:
             app = os.path.join(ctx.app_dir, APP_NAME + ".app")
@@ -2900,18 +3712,32 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
             state["exe"] = os.path.join(app, "Contents", "MacOS", "wwhd")
             say("  App: %s" % app)
         elif IS_LINUX:
-            state["launcher"] = linux_launchers(data_dir, exe)
-            say("  Launcher: %s (also in your applications menu)" % state["launcher"])
+            state["launcher"] = linux_launchers(data_dir, exe, want_desktop_entry)
+            state["desktop_entry"] = want_desktop_entry  # remembered: updates and repairs keep the choice
+            say("  Launcher: %s%s" % (state["launcher"], " (also in your applications menu)" if want_desktop_entry else ""))
         else:
             windows_shortcuts(data_dir, exe)
             say("  Shortcuts: Start menu and desktop (\"%s\")" % APP_NAME)
+    if not normal:
+        # the decomp version is the install's game: "exe" and "decomp_exe" are the same (in the app on a Mac)
+        state.update(game_version="decomp", decomp=True, start_decomp=True, decomp_exe=state["exe"],
+                     decomp_mode=info["mode"], decomp_revision=info["revision"], decomp_code_mods=info["code_mods"])
+        remove_recomp_game(ctx, state)
     if kind != "gen":
-        try:
-            code_mods.remember_installed(sys.modules[__name__], ctx, tc, state["code_mods"], state["exe"], gen_dir, objs)
-        except (OSError, SetupError) as e:
-            LOG.write("Initial code-mod cache skipped: " + str(e))
-            # Never leave an older variant selected after a successful setup build.
-            Path(data_dir, "code-mods-active.json").unlink(missing_ok=True)
+        if old_state.get("version") != ctx.version:  # (an update; a repair keeps this release's variants)
+            clean_old_code_builds(data_dir, ctx.version)
+        if normal:
+            try:
+                code_mods.remember_installed(sys.modules[__name__], ctx, tc, state["code_mods"], state["exe"], gen_dir, objs)
+            except (OSError, SetupError) as e:
+                LOG.write("Initial code-mod cache skipped: " + str(e))
+                # Never leave an older variant selected after a successful setup build.
+                Path(data_dir, "code-mods-active.json").unlink(missing_ok=True)
+        else:
+            # the decomp version is built with the code-mod choice itself (no recompiled variant to select): the choice
+            # only, which setup's next run and the decomp version read (runtime/src/mods/code_mods.cpp)
+            code_mods.atomic_json(os.path.join(data_dir, "code-mods-active.json"),
+                                  {"state": "ready", "hooks": bool(state["code_mods"]), "game_version": "decomp"})
         write_code_mods_setting(data_dir, state["code_mods"])
     if kind != "gen":
         begin("shaders")
@@ -2935,6 +3761,8 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
             renderers=["metal", "vulkan"] if IS_MAC else ["vulkan"],
             # "Preparing shaders: models (experimental)" (model_sweep.py): opt-in, off by default everywhere
             models=want_models,
+            # macOS: every shader compiled ahead of time into the generation (shaders.metallib, with Xcode 26 or newer)
+            library=IS_MAC,
             skip=bool(getattr(args, "skip_shader_prebuild", False)),
             cancel=lambda: bool(getattr(args, "shader_prebuild_cancel", None) and
                                 Path(args.shader_prebuild_cancel).exists()))
@@ -2943,22 +3771,39 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
         states = prepared.get("renderers") or {}
         ready = [name.capitalize() for name, value in sorted(states.items()) if value == "ready"]
         # macOS: "ready (Metal, Vulkan)", or "ready (Metal)" when MoltenVK is unavailable
-        shader_progress.done(prepared["status"] + (" (%s)" % ", ".join(ready) if len(states) > 1 and ready else ""))
+        if prepared.get("library") == "ready":
+            ready.append("Metal shader library")
+        shader_progress.done(prepared["status"] + (" (%s)" % ", ".join(ready) if (len(states) > 1 or prepared.get("library") == "ready") and ready else ""))
     if not args.keep_work:
         shutil.rmtree(longpath(work), ignore_errors=True)
     if kind != "gen":
         os.makedirs(os.path.join(data_dir, "save"), exist_ok=True)
-    write_guest_build_config(data_dir, tc)
-    if decomp_offered(manifest) and kind != "gen":
+    python_pending = write_guest_build_config(data_dir, tc)
+    if isinstance(python_pending, str):
+        state["setup_python_missing"] = python_pending  # issue #472: downloaded when a mod needs it
+    else:
+        state.pop("setup_python_missing", None)
+    if decomp_offered(manifest) and kind != "gen" and normal:
         state["decomp"] = want_decomp  # remembered: a repair or update builds it again
+        if version == "recomp":
+            state["game_version"] = "recomp"  # ("both": none, GAME_VERSIONS)
         state["start_decomp"] = bool(old_state.get("start_decomp")) and want_decomp
+        if want_decomp:
+            state["decomp_mode"] = decomp_mode(ctx)  # remembered too ("plain": --decomp-plain)
     write_state(data_dir, state)  # the normal game is ready, whatever happens to the decomp version
-    if want_decomp:
+    # with code mods: the Story Notebook first (normal game), so the decomp build's mod-hook probe sees it (only the
+    # decomp version: build_decomp_only installed it with that game, before its probe)
+    if kind != "gen" and state.get("code_mods") and state.get("exe") and normal:
+        install_story_notebook(state, data_dir)
+    if want_decomp and normal:
         begin("decomp")
         try:
-            exe, rev, nunits = decomp_setup.build(sys.modules[__name__], ctx, tc, jobs)
-            state.update(decomp_exe=exe, decomp_revision=rev)
+            # with the install's code-mod choice, as the normal game (the game reports a later switch: code_mods.cpp)
+            exe, rev, nunits, info = decomp_setup.build(sys.modules[__name__], ctx, tc, jobs, mode=state["decomp_mode"],
+                                                        code_mods=bool(state.get("code_mods")))
+            state.update(decomp_exe=exe, decomp_revision=rev, decomp_code_mods=info["code_mods"])
             state.pop("decomp_error", None)
+            state.pop("decomp_stale", None)
         except SetupError as e:
             # the normal game stays as it is: the decomp version is optional
             say("")
@@ -2971,14 +3816,96 @@ def install(ctx, source, keys=None, info=None, ui=None, check_keys=None):
                 os.remove(stale)
             state["start_decomp"] = False
         write_state(data_dir, state)
-    elif decomp_offered(manifest) and old_state.get("decomp_exe"):
-        # switched off: the decomp version this setup built earlier goes
+    elif decomp_offered(manifest) and old_state.get("decomp_exe") and normal:
+        # switched to the recompiled version: the decomp version this setup built earlier goes (a portable release's
+        # is in bin.previous by now, with the build before this one: it goes from there too)
         old = old_state["decomp_exe"]
-        if os.path.isfile(old) and old != state.get("exe"):
-            os.remove(old)
-    if kind != "gen" and state.get("code_mods") and state.get("exe"):
-        install_story_notebook(state, data_dir)
+        for path in (old, os.path.join(data_dir, PREVIOUS_DIR, os.path.basename(old)) if PORTABLE else None):
+            if path and os.path.isfile(path) and os.path.abspath(path) != os.path.abspath(state.get("exe", "")):
+                os.remove(path)
+                LOG.write("removed the decomp version %s (the recompiled version was chosen)" % path)
+        own = os.path.dirname(decomp_setup.exe_path(data_dir, False))  # (not portable: data/decomp/bin, its runtime files)
+        if not PORTABLE and os.path.isdir(own) and not os.path.isfile(decomp_setup.exe_path(data_dir, False)):
+            shutil.rmtree(longpath(os.path.dirname(own)), ignore_errors=True)
     return state
+
+
+def write_portable_marker(exe_dir, data_dir):
+    """A portable release's game keeps its settings, save states and caches in data/user (runtime:
+    host::portable_user_dir): bin/portable.txt"""
+    os.makedirs(exe_dir, exist_ok=True)
+    with open(os.path.join(exe_dir, "portable.txt"), "w") as f:
+        f.write("Portable mode: this game keeps its settings, controls, save states and shader caches in\n"
+                "../user (next to this folder) instead of your user folders. Delete this file to use those.\n")
+    os.makedirs(os.path.join(data_dir, "user"), exist_ok=True)
+
+
+def build_decomp_only(ctx, tc, jobs, old_state, update_from, begin, ui):
+    """install() with game_version "decomp": the decomp version (decomp_setup.build) is the install's game and the
+    recompiled version is not built. An update brings the earlier release's data over first (the decomp build works
+    in this install's data folder). With code-mod support the Story Notebook is installed with the built game before
+    its mod-hook probe. A failure stops setup (SetupError); the game installed before is then as it was.
+    Returns (the built game, its folder, info: mode, revision, code_mods)."""
+    data_dir = ctx.data_dir
+    if update_from:
+        begin("transfer")
+        transfer_earlier_release(ctx, update_from)
+        tc = get_toolchain(ctx.manifest["toolchain"], data_dir, ui)  # (now here: its paths go into guest-sdk.json)
+    begin("decomp")
+    exe = decomp_setup.exe_path(data_dir, PORTABLE)
+    if PORTABLE:  # (before the build: the Story Notebook and the mod-hook probe run the built game)
+        write_portable_marker(os.path.dirname(exe), data_dir)
+    hooks = code_mods.hooks_option(getattr(ctx.args, "code_mods", None))
+
+    def notebook(built):
+        install_story_notebook({"exe": built, "game_dir": ctx.game_dir}, data_dir)
+    mode = decomp_mode(ctx)
+    try:
+        exe, rev, nunits, info = decomp_setup.build(sys.modules[__name__], ctx, tc, jobs, mode=mode, code_mods=hooks,
+                                                    before_probe=notebook if hooks else None)
+    except SetupError as e:
+        LOG.write("decomp version failed: %s" % e)
+        before = installed_version(old_state) if not update_from and os.path.isfile(old_state.get("exe") or "") else None
+        raise SetupError("the decomp version could not be built: %s\n%s" % (e, (
+            "The game installed before is unchanged and starts as before." if before else
+            "Run setup again, or choose the recompiled version.")))
+    begin("app")
+    say("  Built %s" % exe)
+    return exe, os.path.dirname(exe), {"mode": info.get("mode", mode), "revision": rev, "code_mods": info["code_mods"]}
+
+
+def place_decomp_game(ctx, state, exe):
+    """A rebuilt decomp version (code_mods.rebuild_decomp) where the install starts it, when it is the install's only
+    game: a Mac app holds the game binary itself, so the app is made again with it. Returns where the game is now."""
+    app = state.get("app")
+    if not (IS_MAC and app and not PORTABLE):
+        return exe
+    files = ctx.manifest.get("runtime_files", [])
+    mac_app(app, exe, ctx.data_dir, ctx.version, files)
+    folder = os.path.dirname(exe)
+    os.remove(exe)
+    for rf in files:
+        if os.path.isfile(os.path.join(folder, rf)):
+            os.remove(os.path.join(folder, rf))
+    if os.path.isdir(folder) and not os.listdir(folder):
+        os.rmdir(folder)
+    return os.path.join(app, "Contents", "MacOS", "wwhd")
+
+
+def remove_recomp_game(ctx, state):
+    """game_version "decomp": the recompiled version an earlier setup built here goes (its game binary, also the one
+    kept in bin.previous; a portable release's runtime files in bin/ stay, the decomp version uses them). A Mac app now
+    holds the decomp version."""
+    keep = {os.path.abspath(state["exe"]), os.path.abspath(state.get("decomp_exe") or state["exe"])}
+    previous = os.path.join(ctx.data_dir, PREVIOUS_DIR, os.path.basename(ctx.exe)) if ctx.exe else None
+    for path in (ctx.exe, previous):  # (bin.previous: the build before the last recompiled one, publish_build)
+        if path and os.path.isfile(path) and os.path.abspath(path) not in keep:
+            os.remove(path)
+            LOG.write("removed the recompiled version %s (the decomp version was chosen)" % path)
+    exe_dir = ctx.exe_dir
+    if not PORTABLE and exe_dir and os.path.isdir(exe_dir) and not any(
+            os.path.dirname(k) == os.path.abspath(exe_dir) for k in keep):
+        shutil.rmtree(longpath(exe_dir), ignore_errors=True)  # (its runtime files: the decomp version has its own)
 
 
 def install_story_notebook(state, data_dir, runner=subprocess.run):
@@ -3032,19 +3959,31 @@ def main():
     ap.add_argument("--game-dir", help="an extracted game folder (or its code/cking.rpx) of the game as it is; a randomized "
                     "folder is refused: add a seed from the official randomizer with --import-seed PATH")
     ap.add_argument("--gen-dir", help="use this generated code instead of recompiling (build checks)")
+    ap.add_argument("--source", metavar="PATH", help="your disc image, Cemu archive (.wua) or extracted game folder "
+                    "(as --image, --archive or --game-dir, told apart by what PATH is)")
+    # recomplauncher.json: Windows starts this through "Wind Waker HD.exe" --console-setup, which passes it on only
+    # to the setup.py it runs; the same arguments reach setup.py directly on macOS and Linux
+    ap.add_argument("--console-setup", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--data-dir", help="where the game is installed (default: %s)" % default_data_dir())
     ap.add_argument("--app-dir", help="macOS: where the app goes (default: ~/Applications)")
     ap.add_argument("--code-mods", choices=("0", "1"), help="build PowerPC mod support (new installs default off; skips the question; overrides WWHD_CODE_MODS)")
     ap.add_argument("--rebuild-code-mods", action="store_true", help="stage a cached game-code variant for the next restart")
-    ap.add_argument("--code-mods-status", help="atomic rebuild progress/result JSON")
-    ap.add_argument("--code-mods-cancel", help="cancel rebuild when this file exists")
+    ap.add_argument("--code-mods-status", help="atomic rebuild progress/result JSON (also of --randomize, --import-seed "
+                    "and --play-seed: the game's Settings > Randomizer follows it)")
+    ap.add_argument("--code-mods-cancel", help="cancel rebuild when this file exists (also --randomize, --import-seed, "
+                    "--play-seed)")
     ap.add_argument("--decomp", dest="decomp", action="store_const", const=True, default=None,
-                    help="development builds, macOS: also build the decomp version of the game (experimental; "
-                         "docs/decomp-build.md); remembered for repairs and updates")
-    ap.add_argument("--no-decomp", dest="decomp", action="store_const", const=False,
-                    help="do not build the decomp version (any more)")
+                    help="build and start the decomp version of the game instead of the recompiled version (its fast "
+                         "mode; docs/decomp-build.md); remembered for repairs and updates. On an "
+                         "installed game: switches to it (the recompiled version is removed)")
+    ap.add_argument("--decomp-plain", action="store_true",
+                    help="with --decomp (implied): the plain decomp build instead of fast mode (for testing; remembered)")
+    ap.add_argument("--recomp", "--no-decomp", dest="decomp", action="store_const", const=False,
+                    help="build and start the recompiled version (the default); on an installed game with the decomp "
+                         "version: switches to the recompiled version (the decomp version is removed)")
     ap.add_argument("--start-decomp", choices=("0", "1"),
-                    help="start the decomp version instead of the normal game from now on (1) or not (0)")
+                    help="an install an earlier setup built both versions for: start the decomp version from now on "
+                         "(1) or the recompiled version (0)")
     ap.add_argument("--repair-guest-python", action="store_true", help="upgrade local mod setup Python without rebuilding game code")
     # the in-app randomizer (tools/rando, randomizer_seeds.py): randomized games made from the installed USA game
     ap.add_argument("--randomize", action="store_true", help="make a randomized game (TWWHD Randomizer 1.2.0) and build it; "
@@ -3071,10 +4010,18 @@ def main():
                     help="do not prepare model shaders (the default)")
     ap.add_argument("--shader-prebuild-cancel", help="skip shader preparation when this file exists")
     ap.add_argument("--repair", action="store_true", help="rebuild the game code from the installed game files")
+    ap.add_argument("--update-from", metavar="FOLDER", help="portable release: update from this earlier release folder "
+                    "(its game files, saves, settings, mods, seeds and caches come here; built and checked first)")
+    ap.add_argument("--allow-move", action="store_true", help="--update-from where cloning is unavailable: move the "
+                    "earlier release's data here (that release does not start the game afterwards)")
     ap.add_argument("--jobs", type=int, help="parallel compiler processes")
     ap.add_argument("--yes", action="store_true", help="non-interactive (also WWHD_SETUP_NONINTERACTIVE=1)")
     ap.add_argument("--no-launch", action="store_true", help="do not start the game at the end")
     ap.add_argument("--no-shortcuts", action="store_true", help="no app bundle / menu entries")
+    ap.add_argument("--desktop-entry", dest="desktop_entry", action="store_const", const=True, default=None,
+                    help="Linux: add the applications menu entry (wwhd.desktop; the default, except from an AppImage)")
+    ap.add_argument("--no-desktop-entry", dest="desktop_entry", action="store_const", const=False,
+                    help="Linux: no applications menu entry (removes the one an earlier setup added); remembered")
     ap.add_argument("--shortcuts", action="store_true",
                     help="portable release: also add a shortcut (Applications / Start menu / applications menu)")
     ap.add_argument("--keep-work", action="store_true", help="keep the generated code and objects")
@@ -3091,12 +4038,22 @@ def main():
                     help="machine interface for the graphical installer (JSON lines; see tools/installer/README.md)")
     own, GAME_ARGS[:] = split_game_args(sys.argv[1:])
     args = ap.parse_args(own)
+    if args.source:
+        if os.path.isdir(args.source):
+            args.game_dir = args.source
+        else:
+            args.image = args.source
+    if args.decomp_plain:
+        if args.decomp is False:
+            ap.error("--decomp-plain and --no-decomp: one at a time")
+        args.decomp = True  # (--decomp-plain implies --decomp)
     try:
         sys.stdout.reconfigure(errors="replace")
     except AttributeError:
         pass
     if args.debug_info:
         os.environ["WWHD_SETUP_DEBUG_INFO"] = "1"
+    note_open_file_limit()  # (issue #178: the decomp version's link opens about 1500 files at once)
     if args.gui_protocol:
         return gui_main(args)
     interactive = not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE")) and sys.stdin.isatty()
@@ -3120,12 +4077,43 @@ def main():
     return rc
 
 
+CANCELLED = "Cancelled; the game the next start plays is unchanged"
+
+
 def run_randomizer(args, ctx):
-    """--randomize, --import-seed, --list-seeds, --play-seed, --delete-seed (randomizer_seeds.py)"""
+    """--randomize, --import-seed, --list-seeds, --play-seed, --delete-seed (randomizer_seeds.py)
+
+    With --code-mods-status, a randomized game made, imported or chosen reports its progress and its end in that file
+    (code_mods.rebuild's format: state "building" with stage/done/total, then "ready" with the build and the seed, or
+    "error" with the message): the game's Settings > Randomizer runs setup this way and follows it.
+    --code-mods-cancel stops it at the next step (a seed already made stays)."""
     import randomizer_seeds
     if args.list_seeds:
         print(json.dumps(randomizer_seeds.listing(ctx.data_dir), indent=1, sort_keys=True))
         return 0
+    status_file, cancel_file = getattr(args, "code_mods_status", None), getattr(args, "code_mods_cancel", None)
+
+    def progress(stage):
+        if status_file:
+            code_mods.atomic_json(status_file, {"state": "building", "stage": stage, "done": 0, "total": 0})
+
+    def check_cancel():
+        if cancel_file and os.path.exists(cancel_file):
+            raise SetupError(CANCELLED)
+
+    try:
+        return randomizer_steps(args, ctx, progress, check_cancel, status_file, cancel_file)
+    except BaseException as e:
+        if status_file:
+            message = str(e) if isinstance(e, Exception) else "Cancelled"
+            if cancel_file and os.path.exists(cancel_file):  # (also the build's own "Code-mod rebuild cancelled")
+                message = CANCELLED
+            code_mods.atomic_json(status_file, {"state": "error", "message": message or e.__class__.__name__})
+        raise
+
+
+def randomizer_steps(args, ctx, progress, check_cancel, status_file, cancel_file):
+    import randomizer_seeds
     if not ctx.installed():
         raise SetupError("No installed game: run setup with your game first")
     hooks = (code_mods.hooks_option(args.code_mods) if args.code_mods is not None
@@ -3133,13 +4121,14 @@ def run_randomizer(args, ctx):
     if args.delete_seed:
         if not (args.yes or os.environ.get("WWHD_SETUP_NONINTERACTIVE") == "1"):
             raise SetupError("--delete-seed removes that randomized game's files: add --yes to confirm (its saves stay)")
-        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed)
+        s = randomizer_seeds.delete(sys.modules[__name__], ctx, args.delete_seed, hooks)
         say("Removed randomized game %s (%s). Its saves stay in the save-randomizer-%s folders." % (
             s["id"], s.get("hash", ""), s["rpx_sha256"]))
         return 0
-    which = args.play_seed
+    which, entry = args.play_seed, None
     if args.randomize:
         say("Making a randomized game from %s" % ctx.game_dir)
+        progress("Making the randomized game (TWWHD Randomizer)")
         entry = randomizer_seeds.make(sys.modules[__name__], ctx, say, preset=args.rando_preset,
                                       permalink=args.rando_permalink, settings_file=args.rando_settings,
                                       seed=args.rando_seed, new_seed=args.rando_new_seed)
@@ -3149,15 +4138,23 @@ def run_randomizer(args, ctx):
         which = entry["id"]
     if getattr(args, "import_seed", None):
         say("Importing a seed made with the official TWWHD Randomizer")
+        progress("Importing the seed")
         entry = randomizer_seeds.import_seed(sys.modules[__name__], ctx, os.path.abspath(clean_path(args.import_seed)), say)
         if args.rando_no_build:
             return 0
         which = entry["id"]
+    check_cancel()
     say("Preparing %s (game code %s)" % ("the game as it is" if which == "vanilla" else "randomized game " + which,
                                          "with code-mod support" if hooks else "without code-mod support"))
-    result = randomizer_seeds.select(sys.modules[__name__], ctx, which, hooks)
+    result = randomizer_seeds.select(sys.modules[__name__], ctx, which, hooks, status_file, cancel_file)
     say("  Ready%s: the game plays it from its next start." % (" (built before)" if result.get("cached") else
                                                                " in %d s" % result.get("seconds", 0)))
+    if status_file:
+        if entry is None and which != "vanilla":
+            entry = randomizer_seeds.find(ctx.data_dir, which)
+        seed = {} if entry is None else {"seed": entry["id"], "hash": entry.get("hash", ""),
+                                         "imported": bool(entry.get("imported"))}
+        code_mods.atomic_json(status_file, dict(result, **seed))
     return 0
 
 
@@ -3166,6 +4163,13 @@ def run(args, ui):
     if getattr(args, "repair_guest_python", False):
         repair_guest_python(ctx.data_dir)
         return 0
+    if getattr(args, "rebuild_code_mods", False) or getattr(args, "randomize", False) or getattr(args, "play_seed", None):
+        try:
+            pending_python_retry(ctx.data_dir)  # issue #472: setup could not download it
+        except SetupError as e:
+            if getattr(args, "code_mods_status", None):
+                code_mods.atomic_json(args.code_mods_status, {"state": "error", "message": str(e)})
+            raise
     if getattr(args, "rebuild_code_mods", False):
         if not valid_game_folder(ctx.game_dir):
             raise SetupError("No installed game files to rebuild from; run setup first")
@@ -3187,9 +4191,12 @@ def run(args, ui):
     state = ctx.state()
     installed = ctx.installed()
     if getattr(args, "decomp", None) and not decomp_offered(ctx.manifest):
-        raise SetupError("the decomp version is offered on macOS in development builds only (docs/decomp-build.md)")
+        raise SetupError("this release has no decomp version parts (docs/decomp-build.md)")
     if getattr(args, "start_decomp", None) is not None:
         on = args.start_decomp == "1"
+        if installed and installed_version(state) != "both":
+            raise SetupError("this install has only the %s version: run setup with %s to switch"
+                             % (("decomp", "--recomp") if installed_version(state) == "decomp" else ("recompiled", "--decomp")))
         if on and not (state.get("decomp_exe") and os.path.isfile(state["decomp_exe"])):
             raise SetupError("the decomp version is not built: run setup with --decomp first")
         state["start_decomp"] = on
@@ -3197,9 +4204,11 @@ def run(args, ui):
         say("From now on the game starts %s." % ("the decomp version" if on else "the normal version"))
         if args.decomp is None:
             return 0
-    # --decomp / --no-decomp on an installed game: a repair that builds (or drops) the decomp version
+    # --decomp / --recomp on an installed game: a repair that switches to that version (or, for an install with both,
+    # keeps only that one; or builds the decomp version in another mode)
     decomp_change = (installed and getattr(args, "decomp", None) is not None
-                     and bool(args.decomp) != bool(state.get("decomp_exe")))
+                     and ((("decomp" if args.decomp else "recomp") != installed_version(state))
+                          or (args.decomp and decomp_mode(ctx) != (state.get("decomp_mode") or "plain"))))
     if args.remove_language_source:
         say("Removed %s" % remove_language_source(data_dir, args.remove_language_source))
         return 0
@@ -3208,7 +4217,22 @@ def run(args, ui):
         return 0
 
     source = None  # ("image", path) | ("archive", path) | ("folder", path) | ("installed", game_dir) | ("gen", dir)
-    if args.gen_dir:
+    update_from = None
+    unfinished = update_journal(ctx) if not installed else None
+    if unfinished:
+        say("Finishing the update from %s (%s)." % (unfinished["from"], unfinished["from_version"]))
+        state = finish_update(ctx, unfinished, ui)
+        return after_install(ctx, args, ui, state, ("installed", ctx.game_dir))
+    if isinstance(getattr(args, "update_from", None), str) and not installed:
+        update_from = earlier_release(ctx, args.update_from, getattr(args, "allow_move", False) is True)
+        source = ("installed", update_from["game_dir"])
+    elif not installed and PORTABLE and ui.interactive and not (args.gen_dir or args.image or args.archive or args.game_dir):
+        update_from = offer_earlier_release(ctx, ui)
+        if update_from:
+            source = ("installed", update_from["game_dir"])
+    if source:
+        pass
+    elif args.gen_dir:
         source = ("gen", os.path.abspath(args.gen_dir))
     elif args.archive or (args.image and args.image.lower().endswith(".wua")):
         source = ("archive", os.path.abspath(args.archive or args.image))
@@ -3283,17 +4307,98 @@ def run(args, ui):
                         continue
                     if valid_game_folder(p):
                         break
-                    say("  That folder does not contain code/cking.rpx, content and meta/meta.xml.")
+                    say("  " + not_a_game_folder(p))
                 source = ("folder", p)
 
-    state = install(ctx, source, ui=ui, check_keys=lambda image: get_disc_keys(image, ui, args))
+    state = install(ctx, source, ui=ui, check_keys=lambda image: get_disc_keys(image, ui, args), update_from=update_from)
+    if update_from:
+        say("  Updated from %s: your game files, saves, settings, mods and caches are here now." % update_from["root"])
+        if update_from["mode"] == "move":
+            say("  The earlier release in %s does not start the game any more; you can delete that folder." % update_from["root"])
+        else:
+            say("  The earlier release in %s still works on its own copy; you can delete it when you no longer need it."
+                % update_from["root"])
+        return after_install(ctx, args, ui, state, source)
+    return after_install(ctx, args, ui, state, source)
+
+
+def update_journal(ctx):
+    """An update from an earlier release that started here and has not finished (release_update.py): its journal."""
+    import release_update
+    journal = release_update._read_json(os.path.join(ctx.data_dir, release_update.JOURNAL))
+    if journal and (not journal.get("complete") or not ctx.installed()):
+        return journal
+    return None
+
+
+def finish_update(ctx, journal, ui=None):
+    """Finishes an interrupted update: the rest of the transfer, then the build here (its caches came over, so it
+    reuses what the interrupted run made)."""
+    import release_update
+    if not journal.get("complete"):
+        release_update.transfer(journal, ctx.data_dir, LOG.write)
+    finish_transfer_paths(ctx, journal)
+    ctx.defaults_dir = ctx.data_dir
+    return install(ctx, ("installed", ctx.game_dir), ui=ui)
+
+
+def earlier_release(ctx, folder, allow_move=False):
+    """The earlier release folder to update from (release_update.release_info) with its transfer mode; SetupError
+    when it has no prepared game, or when its data could only be moved and allow_move is not given."""
+    import release_update
+    folder = os.path.abspath(folder)
+    if os.path.basename(folder) == "data" and os.path.isfile(os.path.join(folder, "install.json")):
+        folder = os.path.dirname(folder)
+    if os.path.realpath(folder) == os.path.realpath(PKG):
+        raise SetupError("that is this release's own folder")
+    info = release_update.release_info(folder, ctx.manifest["platform"])
+    if not info:
+        raise SetupError("%s has no prepared game of an earlier release for %s (data/install.json)"
+                         % (folder, ctx.manifest["platform"]))
+    info["mode"] = release_update.transfer_mode(info["data"], ctx.data_dir)
+    if info["mode"] == "move" and not allow_move:
+        raise SetupError("this file system cannot clone, so updating moves the data of %s here and that release will "
+                         "not start the game any more: run setup again with --allow-move to do that" % folder)
+    ctx.defaults_dir = info["data"]
+    return info
+
+
+UPDATE_CLONE_TEXT = ("Your game files, saves, settings, controls, mods, randomized games, shader caches and the "
+                     "compiler are copied here as clones (no extra space). The earlier release keeps working.")
+UPDATE_MOVE_TEXT = ("Your game files, saves, settings, controls, mods, randomized games, shader caches and the "
+                    "compiler are moved here (this drive cannot clone them). The earlier release in %s will NOT start "
+                    "the game afterwards; its game binary is kept here as bin.previous.")
+
+
+def offer_earlier_release(ctx, ui):
+    """Interactive: offers to update from an earlier release folder next to this one. None when there is none or
+    the player prefers a new setup."""
+    import release_update
+    found = release_update.earlier_releases(PKG, ctx.manifest["platform"])
+    if not found:
+        return None
+    info = found[0]
+    info["mode"] = release_update.transfer_mode(info["data"], ctx.data_dir)
+    say("")
+    say("Found the earlier release %s in %s." % (info["version"], info["root"]))
+    say("  " + (UPDATE_CLONE_TEXT if info["mode"] == "clone" else UPDATE_MOVE_TEXT % info["root"]))
+    i = ui.choose("Update from it?", ["update from %s (keeps everything; builds only what changed)" % info["version"],
+                                      "set up from scratch instead"])
+    if i != 0:
+        return None
+    ctx.defaults_dir = info["data"]
+    return info
+
+
+def after_install(ctx, args, ui, state, source):
+    data_dir = ctx.data_dir
     if source[0] != "gen":
         maybe_import_save(ui, data_dir)
         write_code_mods_setting(data_dir, state["code_mods"])
     if PORTABLE and ui.interactive and source[0] != "gen":
         if not args.shortcuts and ui.yesno("Add a shortcut to %s?" % {"darwin": "your Applications folder", "win32": "the Start menu"}
                                            .get(sys.platform, "your applications menu"), False):
-            state["shortcut"] = create_shortcut()
+            state["shortcut"] = create_shortcut(data_dir, ctx.game_dir)
             write_state(data_dir, state)
         tdir = toolchain_dir(data_dir)
         if os.path.isdir(tdir) and ui.yesno("Remove the downloaded compiler (%s)? Repair and guest mod builds need it; "
@@ -3324,16 +4429,22 @@ def run(args, ui):
 #                                           archive: title, folder, bytes, message (which title, why)
 #   check_keys   {image, disc_key_file?, disc_key_hex?, common_key_file?, common_key_hex?}
 #                                        -> title_id, files, bytes  (keys stay in memory for install)
-#   install      {source: image|archive|folder|installed, path?, jobs?}  -> streams step/progress/log, then
-#                                           reply {app, exe, data_dir}
+#   install      {source: image|archive|folder|installed|update, path?, jobs?, allow_move?}  -> streams
+#                                           step/progress/log, then reply {app, exe, data_dir}. update: from the
+#                                           earlier release folder `path` (hello: earlier_releases, each with its
+#                                           mode clone|move and the text to show); a move needs allow_move. With
+#                                           hello's update_pending it finishes that interrupted update instead.
+#   probe_release {path}                 -> root, version, mode, text of an earlier release folder
 #   import_save  {kind: hd|gc, path, replace?}  -> message; problem "exists" if a save is there
 #   language_sources {}                  -> sources: [{region, title_id, source, packs: [{file, language, bytes}]}]
 #   add_language_source {path, disc_key_file?, disc_key_hex?, common_key_file?, common_key_hex?}
 #                                        -> sources (the added ones); experimental (docs/language-packs.md)
 #   remove_language_source {region}      -> removed (the folder)
 #   launch       {}                      -> starts the installed game (the decomp version when start_decomp)
-#   start_decomp {on}                    -> start the decomp version from now on (development builds, macOS;
-#                                           install {decomp: true} builds it; hello: decomp_offered, decomp)
+#   start_decomp {on}                    -> an install with both versions (an earlier setup): start the decomp version
+#                                           from now on, or not; problem one_version otherwise. install {decomp: bool}
+#                                           is setup's one choice (true: the decomp version only, false: the
+#                                           recompiled version only); hello: decomp_offered, decomp, game_version
 #   quit         {}
 # Keys never leave this process: they are not logged, not echoed, not written to disk.
 
@@ -3370,7 +4481,7 @@ def resolve_disc_keys(image, req, info_reader=None, file_reader=None):
     """Shared CLI/GUI/Android resolver. Returns keys, info, error, value-free notices.
 
     A common-key error proves the disc partition check passed. Find that disc
-    candidate once, then scan common candidates: O(disc + common), not O(n²).
+    candidate once, then scan common candidates: O(disc + common), not O(n^2).
     Explicit paste/single-key inputs take priority; multi-entry files can supply
     either missing key. Never return candidate values in diagnostics.
     """
@@ -3450,8 +4561,29 @@ def gui_main(args):
         return 1
     session = {"keys": None, "info": None, "image": None}
 
+    def release_reply(info):
+        return {"root": info["root"], "version": info["version"], "mode": info["mode"],
+                "text": UPDATE_CLONE_TEXT if info["mode"] == "clone" else UPDATE_MOVE_TEXT % info["root"]}
+
+    def earlier():
+        """hello's earlier_releases (portable, nothing prepared here yet) and update_pending (an interrupted update)"""
+        import release_update
+        if ctx.installed() or not PORTABLE:
+            return [], None
+        journal = update_journal(ctx)
+        if journal:
+            return [], {"root": journal["from"], "version": journal["from_version"], "mode": journal["mode"]}
+        out = []
+        for info in release_update.earlier_releases(PKG, ctx.manifest["platform"])[:3]:
+            info["mode"] = release_update.transfer_mode(info["data"], ctx.data_dir)
+            out.append(release_reply(info))
+        if out:
+            ctx.defaults_dir = release_update.release_info(out[0]["root"], ctx.manifest["platform"])["data"]
+        return out, None
+
     def hello():
         st = ctx.state()
+        releases, pending_update = earlier()
         legacy_save, legacy_items = import_sources() if PORTABLE else (None, [])
         GUI.emit({"event": "hello", "version": ctx.version, "platform": ctx.manifest["platform"],
                   "data_dir": ctx.data_dir, "app_dir": ctx.app_dir if IS_MAC else "",
@@ -3463,10 +4595,19 @@ def gui_main(args):
                   "code_mods": setup_code_mods(ctx),
                   # "Preparing shaders: models (experimental)": opt-in, off by default
                   "model_sweep": model_sweep_wanted(ctx), "model_sweep_text": MODEL_SWEEP_TEXT,
-                  # the decomp version (decomp_setup.py): offered on macOS in development builds only
-                  "decomp_offered": decomp_offered(ctx.manifest), "decomp": decomp_wanted(ctx),
+                  # Linux (not portable): "Add a menu entry" (issue #625; off by default in an AppImage)
+                  "desktop_entry_offered": desktop_entry_offered(ctx.args),
+                  "desktop_entry": desktop_entry_wanted(ctx), "desktop_entry_text": DESKTOP_ENTRY_TEXT,
+                  # the decomp version (decomp_setup.py): offered on macOS releases that bring its parts
+                  # setup's one choice (GAME_VERSIONS): "decomp" true = the decomp version is preselected;
+                  # game_version: what is installed ("recomp", "decomp" or "both" from an earlier setup), "" if nothing
+                  "decomp_offered": decomp_offered(ctx.manifest), "decomp": decomp_selected(ctx),
+                  "game_version": installed_version(st) if ctx.installed() else "",
+                  "recomp_text": decomp_setup.RECOMP_TEXT,
                   "decomp_text": decomp_setup.DECOMP_TEXT, "decomp_docs": decomp_setup.DOCS_URL,
-                  "toolchain": ctx.manifest["toolchain"]})
+                  "toolchain": ctx.manifest["toolchain"],
+                  # updating from an earlier release folder (release_update.py): offered, never automatic
+                  "earlier_releases": releases, "update_pending": pending_update})
 
     def reply(req, ok=True, **kw):
         kw.update({"event": "reply", "id": req.get("id"), "cmd": req.get("cmd"), "ok": ok})
@@ -3480,7 +4621,7 @@ def gui_main(args):
         if os.path.isdir(p) or os.path.basename(p).lower() == "cking.rpx":
             folder = selected_game_folder(p)
             if not folder:
-                return fail(req, "invalid", "This folder does not contain an extracted game (code, content and meta).")
+                return fail(req, "invalid", not_a_game_folder(p))
             tid = game_folder_title(folder)
             if tid and tid not in SUPPORTED_BUILDS and tid != RANDOMIZER_TITLE:
                 try:
@@ -3496,7 +4637,7 @@ def gui_main(args):
             return reply(req, kind="folder", path=folder, title=title_desc(tid) if tid else "The Wind Waker HD",
                          in_place=PORTABLE, bytes=folder_size(folder))
         if not os.path.isfile(p):
-            return fail(req, "invalid", "File not found.")
+            return fail(req, "invalid", "File not found: %s" % p)  # (the path as it arrived: issue #969)
         if p.lower().endswith(".wua"):
             problem, err, info = archive_info(p)
             if problem and problem != "wrong_title":
@@ -3583,6 +4724,10 @@ def gui_main(args):
             if not isinstance(req["model_sweep"], bool):
                 return fail(req, "bad_request", "model_sweep must be a boolean")
             ctx.args.model_sweep = req["model_sweep"]
+        if "desktop_entry" in req:
+            if not isinstance(req["desktop_entry"], bool):
+                return fail(req, "bad_request", "desktop_entry must be a boolean")
+            ctx.args.desktop_entry = req["desktop_entry"]
         if req.get("shader_prebuild_cancel"):
             # GUI marker is confined to this installation, not an arbitrary path.
             ctx.args.shader_prebuild_cancel = str(Path(ctx.data_dir) / "shader-prebuild-cancel")
@@ -3599,12 +4744,25 @@ def gui_main(args):
             source = ("folder", req.get("path") or "")
         elif kind == "installed":
             source = ("installed", ctx.game_dir)
+        elif kind == "update":
+            journal = update_journal(ctx)
+            try:
+                update_from = None if journal else earlier_release(ctx, req.get("path") or "", bool(req.get("allow_move")))
+            except SetupError as e:
+                return fail(req, "update", str(e))
+            source = ("installed", update_from["game_dir"] if update_from else ctx.game_dir)
         else:
             return fail(req, "bad_request", "unknown source")
-        steps = plan_steps(kind, decomp_wanted(ctx))
+        version = game_version(ctx)
+        steps = plan_steps(kind if kind != "update" or not journal else "installed", version in ("decomp", "both"),
+                           version != "decomp")
         GUI.emit({"event": "plan", "id": req.get("id"), "steps": [{"id": s, "title": STEP_TITLES[s]} for s in steps]})
         try:
-            state = install(ctx, source, session["keys"], session["info"])
+            if kind == "update" and journal:
+                state = finish_update(ctx, journal)
+            else:
+                state = install(ctx, source, session["keys"], session["info"],
+                                update_from=update_from if kind == "update" else None)
         except SetupError as e:
             LOG.write("setup stopped: %s" % e)
             return fail(req, "install", str(e))
@@ -3613,6 +4771,7 @@ def gui_main(args):
         tdir = toolchain_dir(ctx.data_dir)
         reply(req, app=state.get("app", ""), exe=state.get("exe", ""), data_dir=ctx.data_dir,
               decomp_exe=state.get("decomp_exe", ""), decomp_error=state.get("decomp_error", ""),
+              game_version=installed_version(state), start_decomp=bool(state.get("start_decomp")),
               game_dir=state.get("game_dir", ""), save_exists=have_save(ctx.data_dir),
               toolchain_bytes=folder_size(tdir) if os.path.isdir(tdir) else 0)
 
@@ -3640,7 +4799,12 @@ def gui_main(args):
 
     def do_shortcut(req):
         try:
-            reply(req, path=create_shortcut())
+            path = create_shortcut(ctx.data_dir, ctx.game_dir)
+            st = ctx.state()
+            if st:  # remembered: an update or repair writes it again (refresh_shortcut)
+                st["shortcut"] = path
+                write_state(ctx.data_dir, st)
+            reply(req, path=path)
         except (SetupError, OSError) as e:
             fail(req, "shortcut", str(e))
 
@@ -3657,6 +4821,8 @@ def gui_main(args):
         on = req.get("on")
         if not isinstance(on, bool):
             return fail(req, "bad_request", "on must be a boolean")
+        if installed_version(st) != "both":
+            return fail(req, "one_version", "This install has one version: choose the other in setup to switch.")
         if on and not (st.get("decomp_exe") and os.path.isfile(st["decomp_exe"])):
             return fail(req, "not_built", "The decomp version is not built.")
         st["start_decomp"] = on
@@ -3668,7 +4834,8 @@ def gui_main(args):
         import randomizer_seeds
         work = randomizer_seeds.settings_dir(ctx.data_dir)
         st = randomizer_seeds.call(sys.modules[__name__], work, "settings", log=False)
-        reply(req, settings=st["settings"], seed=st["seed"], permalink=st["permalink"],
+        reply(req, settings=st["settings"], starting_gear=st.get("starting_gear", []), locations=st.get("locations", []),
+              other_excluded=st.get("other_excluded", []), seed=st["seed"], permalink=st["permalink"],
               seeds=randomizer_seeds.listing(ctx.data_dir, bool(ctx.state().get("code_mods"))), **kw)
 
     def rando_guard(req):
@@ -3685,12 +4852,19 @@ def gui_main(args):
         return None
 
     def do_rando_state(req):
+        import randomizer_seeds
         if rando_guard(req):
             return
+        try:  # the settings summary the game's Settings > Randomizer shows, for seeds made before it existed
+            randomizer_seeds.describe_missing(sys.modules[__name__], ctx.data_dir)
+        except (SetupError, OSError, ValueError):
+            pass
         rando_reply(req)
 
     def do_rando_change(req):
-        """{set: {name: index}} | {preset} | {seed} | {new_seed: true} | {permalink} | {defaults: true}"""
+        """{set: {name: index}} | {gear: {item: count}} | {gear_reset: "default"|"none"} | {exclude: [location, ...]}
+        | {include: [location, ...]} | {exclusions: "default"|"none"} | {preset} | {seed} | {new_seed: true} |
+        {permalink} | {defaults: true}"""
         import randomizer_seeds
         if rando_guard(req):
             return
@@ -3699,6 +4873,15 @@ def gui_main(args):
         try:
             for name, value in (req.get("set") or {}).items():
                 randomizer_seeds.call(me, work, "set", name, int(value))
+            if req.get("gear_reset"):
+                randomizer_seeds.call(me, work, "gear", str(req["gear_reset"]))
+            for name, count in (req.get("gear") or {}).items():
+                randomizer_seeds.call(me, work, "set-gear", name, int(count))
+            if req.get("exclusions"):
+                randomizer_seeds.call(me, work, "exclusions", str(req["exclusions"]))
+            for flag, key in (("0", "include"), ("1", "exclude")):
+                if req.get(key):
+                    randomizer_seeds.call(me, work, "exclude", flag, *[str(n) for n in req[key]])
             if req.get("defaults"):
                 randomizer_seeds.call(me, work, "defaults")
             if req.get("preset"):
@@ -3756,12 +4939,21 @@ def gui_main(args):
         """{seed}: a seed's files go (its saves stay); the window asked the player first"""
         import randomizer_seeds
         try:
-            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "")
+            # (one whose files were deleted by hand can go while it is played: the normal game is chosen first)
+            randomizer_seeds.delete(sys.modules[__name__], ctx, req.get("seed") or "", bool(ctx.state().get("code_mods")))
         except SetupError as e:
             return fail(req, "refused", str(e))
         rando_reply(req)
 
+    def probe_release(req):
+        try:
+            info = earlier_release(ctx, req.get("path") or "", allow_move=True)
+        except SetupError as e:
+            return fail(req, "invalid", str(e))
+        reply(req, **release_reply(info))
+
     handlers = {"probe": probe, "check_keys": check, "install": do_install, "import_save": save,
+                "probe_release": probe_release,
                 "import_existing": do_import_existing, "remove_toolchain": do_remove_toolchain,
                 "shortcut": do_shortcut, "launch": do_launch, "hello": lambda req: hello(),
                 "start_decomp": do_start_decomp,

@@ -16,11 +16,15 @@ struct Icon {
     guestmods::hud::Handle handle = 0;
     uint64_t generation = 0;
     bool failed = false;
+    int frame = -1;  // the frame it was made from (a mode switch changes it: item_modes.h)
 };
+int (*g_override)(uint32_t item) = nullptr;
 std::map<uint8_t, Icon> g_icons;  // game thread
 }  // namespace
 
+void set_frame_override(int (*frame)(uint32_t item)) { g_override = frame; }
 int frame_of(uint8_t item) {
+    if (const int m = g_override ? g_override(item) : -1; m >= 0) return m;  // a mode's own icon (item_modes.h)
     const uint32_t table = GD(0x100E7AB8);
     for (uint32_t e = table; e < table + 57 * 16; e += 16)
         if (ld32(e) == item) {
@@ -34,6 +38,11 @@ guestmods::hud::Handle handle(Cpu*, uint8_t item, const char* owner) {
     auto& store = guestmods::hud::store();
     Icon& icon = g_icons[item];
     const uint64_t gen = store.state_generation();
+    const int now = frame_of(item);
+    if (icon.handle && icon.frame != now) {  // the item's mode changed: its picture with it
+        store.release(owner, icon.handle);
+        icon = Icon{};
+    }
     if (icon.failed) return 0;
     if (icon.handle && icon.generation == gen) return icon.handle;
     char spec[64];
@@ -56,7 +65,7 @@ guestmods::hud::Handle handle(Cpu*, uint8_t item, const char* owner) {
         return 0;
     }
     icon.handle = store.create_image(owner, img.width, img.height, img.width * 4, img.rgba.data(), img.rgba.size());
-    icon.generation = gen;
+    icon.generation = gen, icon.frame = now;
     return icon.handle;
 }
 void keep_only(const uint8_t* items, int n, const char* owner) {

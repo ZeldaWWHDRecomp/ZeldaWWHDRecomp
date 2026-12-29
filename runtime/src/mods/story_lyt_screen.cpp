@@ -53,7 +53,7 @@ constexpr uint32_t kItemScreen = 0x17C;
 // hdPartsLayout_c: vtable +0xE0 (vLoad +0x14), layout object +4, animation set +0xD4
 constexpr uint32_t kPartsVtable = 4, kVtDelete = 0x0C, kVtFinalize = 0x54, kPartsLayout = 0x44, kPartsAccessor = 0x34;
 constexpr uint32_t kLayoutVtable = 0xE0, kVtLoad = 0x14, kLayoutLyt = 4, kLayoutAnimSet = 0xD4;
-constexpr uint32_t kPaneTranslate = 0x1C, kPaneSize = 0x3C, kPaneFlags = 0x44, kPaneAlpha = 0x45;
+constexpr uint32_t kPaneTranslate = 0x1C, kPaneFlags = 0x44, kPaneAlpha = 0x45;
 
 
 bool guest_pointer(uint32_t a) {
@@ -593,12 +593,6 @@ void set_translate(uint32_t p, float x, float y) {
     if (!p) return;
     st32(p + kPaneTranslate, f32_as_u32(x));
     st32(p + kPaneTranslate + 4, f32_as_u32(y));
-    st8(p + kPaneFlags, uint8_t(ld8(p + kPaneFlags) | 0x10));
-}
-void set_size(uint32_t p, float w, float h) {
-    if (!p) return;
-    st32(p + kPaneSize, f32_as_u32(w));
-    st32(p + kPaneSize + 4, f32_as_u32(h));
     st8(p + kPaneFlags, uint8_t(ld8(p + kPaneFlags) | 0x10));
 }
 

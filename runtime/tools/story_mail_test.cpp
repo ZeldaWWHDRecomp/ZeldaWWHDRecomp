@@ -4,6 +4,7 @@
 #include "mods/story_mail.h"
 #include "mods/story_mail_book.h"
 #include "mods/story_store.h"
+#include "portable_mod_progress.h"
 #include "runtime.h"
 
 #include <cassert>
@@ -417,10 +418,114 @@ void test_owned_restore_text(){
     set_say_restore_record(record,128);std::memcpy(mem::ptr(record),saved.data(),saved.size());state_loaded();assert(resume_say(0x2CF3,&text,owner));unsay();assert(!restore_say_owner(0x2CF3,restored));
 }
 
+
+// Portable save states keep the mod progress (portable_mod_progress.h): a mod stage's save group record and a mod
+// item's count set in the loaded Quest Log's area, the state written, the area cleared (another Quest Log, a
+// restart), the state loaded: the area matches the moment of the save, and the saved copy (cking.sav) is not
+// written. A state without the file: the area is the Quest Log as last saved.
+void test_portable_mod_progress() {
+    using story_record_keys::Owner;
+    mods::json::Value manifest = mods::json::parse(
+        R"({"id":"rime-observatory","version":"0.10.1","items":[{"id":"rime-boomerang"}],"stages":[{"id":"rime"}]})");
+    const std::vector<Owner> owners{story_record_keys::owner("rime-observatory", manifest)};
+    const uint16_t group = mod_stages::save_key("rime-observatory", "group:rime"), stage = mod_stages::save_key("rime-observatory", "rime");
+    const uint16_t boomerang = story_items::item_key("rime-observatory", "rime-boomerang");
+    // Quest Log 1 as last saved: an empty dungeon, no boomerang, the save file's long name
+    memset(story_store::memory_block(), 0, story_store::kMemoryBytes);
+    uint8_t* saved = const_cast<uint8_t*>(story_store::saved_area(0));
+    Book(saved, story_block::kAreaRecords).set(kRecordLongName, 0x100, 9);
+    memcpy(story_store::area(), saved, story_block::kAreaSize);
+    const std::vector<uint8_t> saved_before(saved, saved + story_block::kAreaSize);
+    // played on without saving: chest 0 and switch 5 of save group rime (slot 1), a small key, the boomerang
+    Book live = story_store::book();
+    assert(live.set(kRecordStageGroup, group, 1));
+    assert(live.set(kRecordStageMemory, 1 << 8 | 0x03, 0x01) && live.set(kRecordStageMemory, 1 << 8 | 0x04, 0x20));
+    assert(live.set(kRecordStageMemory, 1 << 8 | 0x20, 1));
+    assert(live.set(story_items::kRecordItemCount, boomerang, 1) && live.set(story_items::kRecordItemPlace, boomerang, 3));
+    assert(live.set(kRecordStageResume, stage, 6) && live.set(kRecordStageResumePoint, stage, 21));
+    assert(live.set(kRecordQuest, letter_key("other-mod", "q"), 2));  // a package not installed
+    const std::vector<uint8_t> at_save(story_store::area(), story_store::area() + story_block::kAreaSize);
+    // the state is written
+    const pmods::Progress made = pmods::capture(story_store::area(), owners, 0x12345678);
+    assert(made.mods.size() == 1 && made.mods[0].id == "rime-observatory" && made.mods[0].version == "0.10.1");
+    assert(made.mods[0].records.size() == 8 && made.other.size() == 1 && made.records() == 9);  // (not the long name)
+    const std::string text = pmods::write(made);
+    // cleared, then loaded
+    memset(story_store::area(), 0, story_block::kAreaSize);
+    pmods::Progress read;
+    std::string why;
+    assert(pmods::read(text, read, why) && read.state_crc == 0x12345678);
+    std::vector<uint8_t> area(story_block::kAreaSize);
+    assert(pmods::build_area(read, story_store::saved_area(0), area.data(), why));
+    story_store::load_area(area.data());
+    Book back = story_store::book();
+    for (unsigned r = 0; r < story_block::kAreaRecords; ++r) {
+        const Book was(const_cast<uint8_t*>(at_save.data()), story_block::kAreaRecords);
+        if (was.record_kind(r) != kRecordFree)
+            assert(back.has(was.record_kind(r), was.record_key(r)) && back.get(was.record_kind(r), was.record_key(r)) == was.record_value(r));
+    }
+    assert(back.records() - back.free_records() == 10);
+    assert(back.get(kRecordStageMemory, 1 << 8 | 0x03) == 0x01 && back.get(story_items::kRecordItemCount, boomerang) == 1);
+    assert(back.get(kRecordLongName, 0x100) == 9);  // the save file's own record stays
+    assert(memcmp(story_store::saved_area(0), saved_before.data(), story_block::kAreaSize) == 0);  // cking.sav not written
+    assert(pmods::missing(read, {"rime-observatory"}).empty());
+    assert(pmods::missing(read, {}) == std::vector<std::string>{"rime-observatory"});
+    // a state without the file: the Quest Log as last saved
+    story_store::load_area(story_store::saved_area(0));
+    assert(memcmp(story_store::area(), saved_before.data(), story_block::kAreaSize) == 0);
+    assert(story_store::book().get(story_items::kRecordItemCount, boomerang) == 0 && !story_store::book().has(kRecordStageGroup, group));
+}
+
 }  // namespace
 
+// A carrier's attributes while it shows mod text: the game's speaker, opening sound and voice of the entry (MSBT
+// ATR1 bytes 0, 10, 13) give way to a system text's (0, 0, 0xFF) and come back when the mod text is gone; the
+// scene choice's carrier the same. A synthetic MSBT file: header, an LBL1 section, then ATR1 with 23-byte entries.
+void test_silent_carrier() {
+    using namespace story_mail;
+    constexpr uint32_t file = kMsbt + 0x100, atr = file + 0x40, entries = atr + 24, bytes = 23, count = 64;
+    std::memset(mem::ptr(kMsbt), 0, 0x2000);
+    std::memcpy(mem::ptr(file), "MsgStdBn", 8);
+    st32(file + 0x20, 0x4C424C31); st32(file + 0x24, 0x10);   // LBL1, 16 bytes
+    st32(atr, 0x41545231); st32(atr + 4, 8 + bytes * count);  // ATR1
+    st32(atr + 16, count); st32(atr + 20, bytes);
+    const uint32_t entry = entries + bytes * kIndex, other = entries + bytes * (kIndex + 1);
+    const uint8_t game[3] = {0x03, 0x5F, 0x79};  // Aryll, her "Hoy!", her voice (message 3113)
+    auto set = [&](uint32_t e) { st8(e, game[0]); st8(e + 10, game[1]); st8(e + 13, game[2]); };
+    auto is = [&](uint32_t e, uint8_t a, uint8_t b, uint8_t c) { return ld8(e) == a && ld8(e + 10) == b && ld8(e + 13) == c; };
+    set(entry); set(other);
+    st32(kMsbt, file); st32(kMsbt + 4, 0x2000 - 0x100);
+    st32(kSet, kMsbt);
+    // a mod line in the carrier: silent while it is shown
+    static const std::u16string line = u"A mod's line.";
+    say(0x2CF3, &line);
+    st32(kMsg + 0x11C, 0x2CF3);
+    Cpu c{}; c.r[3] = 0x101F4AE8; c.r[4] = kMsg;
+    hooks::get_message(&c);
+    assert(is(entry, 0, 0, 0xFF) && is(other, game[0], game[1], game[2]));  // only the carrier's own entry
+    // the line is gone: the game's own line has its voice again, also when the game looks it up next
+    unsay();
+    assert(is(entry, game[0], game[1], game[2]));
+    hooks::get_message(&c);
+    assert(is(entry, game[0], game[1], game[2]));
+    // the next mod line silences it again; the game's own lookup of the same message after it gets it back
+    say(0x2CF3, &line); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));
+    say(0x2CF3, nullptr); hooks::get_message(&c); assert(is(entry, game[0], game[1], game[2]));
+    // a scene's choice box in the carrier
+    choice_carrier(0x2CF3); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));
+    choice_carrier(0); assert(is(entry, game[0], game[1], game[2]));
+    // a line with a voice's opening sound: the entry opens with it while the line is shown, then its own again
+    say(0x2CF3, &line); say_opening(95); hooks::get_message(&c); assert(is(entry, 0, 95, 0xFF));
+    unsay(); assert(is(entry, game[0], game[1], game[2]));
+    say(0x2CF3, &line); hooks::get_message(&c); assert(is(entry, 0, 0, 0xFF));  // the next line: silent again
+    unsay();
+    // a loaded state with other values there: left as the state has them
+    say(0x2CF3, &line); hooks::get_message(&c); st8(entry, 0x13); unsay(); assert(ld8(entry) == 0x13);
+    st32(kMsbt, 0); st32(kSet, 0);
+}
+
 int main() {
-    assert(map(kData, 0x10000) && map(kGlobals, 0x10000) && map(kArena, 0x20000));
+    assert(map(kData, 0x10000) && map(kGlobals, 0x10000) && map(kArena, 0x20000) && map(kMsbt & ~0xFFFFu, 0x10000));
     story_store::set_memory(kArena + 0x1C000);
     st16(kGameText, 0x0E), st16(kGameText + 2, 1), st16(kGameText + 8, 'H'), st16(kGameText + 10, 'i');
     test_book();
@@ -429,6 +534,8 @@ int main() {
     test_hooks();
     test_bag_gate();
     test_owned_restore_text();
+    test_silent_carrier();
+    test_portable_mod_progress();
     std::puts("story_mail_test: ok");
     return 0;
 }

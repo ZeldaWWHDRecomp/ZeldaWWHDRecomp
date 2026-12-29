@@ -229,14 +229,14 @@ static bool plan_water(Host* host, const Value& manifest, const std::string& kin
                     if (users <= 1) count--;
                 }
             }
-    if (count > 8)
-        out.problems.push_back({"the mod would have " + std::to_string(count) + " models; a mod has at most 8 and a body of water takes two (remove one, or put it in another mod)", "models"});
+    if (count > story_notebook::kMaxModelsPerMod)
+        out.problems.push_back({"the mod would have " + std::to_string(count) + " models; a mod has at most 16 and a body of water takes two (remove one, or put it in another mod)", "models"});
     if (replacing.empty()) {
-        unsigned in_room = 0;
+        room_budget::Room room;
+        room.add("mod");  // the water
         for (const auto& a : manifest.get("actors").array)
-            if (a.get("stage").string() == out.stage && int(a.get("room").number) == out.room) in_room++;
-        if (in_room + 1 > story_notebook::kMaxActorsPerRoom)
-            out.problems.push_back({"the room has " + std::to_string(in_room) + " placed actors of this mod already; at most " + std::to_string(story_notebook::kMaxActorsPerRoom), "room"});
+            if (a.get("stage").string() == out.stage && int(a.get("room").number) == out.room) room.add(a.get("kind").string().empty() ? a.get("actor").string() : "mod");
+        if (room.over()) out.problems.push_back({"with the water, the mod's actors in the room take " + room.text(), "room"});
     }
     if (host && !has_error(out.problems)) {
         // the known limit: the game looks for water only within the height of the room's own ground

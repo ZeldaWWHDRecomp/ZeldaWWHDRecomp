@@ -90,9 +90,9 @@ VkPipeline grade_pipeline() {
     uint32_t ncolor = 0;
     VkFormat colorFormats[8]{};
     for (uint32_t i = 0; i < 8; i++)
-        if (R.passColors[i]) { colorFormats[i] = R.passColors[i]->fmt.pixel; ncolor = i + 1; }
+        if (pass_state().colors[i]) { colorFormats[i] = pass_state().colors[i]->fmt.pixel; ncolor = i + 1; }
     for (uint32_t i = 0; i < ncolor; i++) key += "/" + std::to_string(int(colorFormats[i]));
-    if (R.passDepth) key += "/d" + std::to_string(int(R.passDepth->fmt.pixel)) + (R.passDepth->fmt.stencil ? "s" : "");
+    if (pass_state().depth) key += "/d" + std::to_string(int(pass_state().depth->fmt.pixel)) + (pass_state().depth->fmt.stencil ? "s" : "");
     if (auto it = res.pipelines.find(key); it != res.pipelines.end()) return it->second;
     VkShaderModule vs = sky_module(kSkyVertex, true), fs = sky_module(kGradeFragment, false);
     VkPipelineShaderStageCreateInfo stages[2]{};
@@ -134,9 +134,9 @@ VkPipeline grade_pipeline() {
     VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     rendering.colorAttachmentCount = ncolor;
     rendering.pColorAttachmentFormats = colorFormats;
-    if (R.passDepth) {
-        rendering.depthAttachmentFormat = R.passDepth->fmt.pixel;
-        rendering.stencilAttachmentFormat = R.passDepth->fmt.stencil ? R.passDepth->fmt.pixel : VK_FORMAT_UNDEFINED;
+    if (pass_state().depth) {
+        rendering.depthAttachmentFormat = pass_state().depth->fmt.pixel;
+        rendering.stencilAttachmentFormat = pass_state().depth->fmt.stencil ? pass_state().depth->fmt.pixel : VK_FORMAT_UNDEFINED;
     }
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     pipeline_targets(ci, rendering);
@@ -174,24 +174,24 @@ void sky_clouds_begin(const uint32_t* regs, uint32_t seq) {
     (void)regs;
     static uint64_t begins = 0, opened = 0;
     begins++;
-    if (R.rendering && R.passColors[0]) g_skyAddr = R.passColors[0]->addr, g_skySeq = seq, g_skyFrame = R.frame, opened++;
+    if (pass_state().rendering && pass_state().colors[0]) g_skyAddr = pass_state().colors[0]->addr, g_skySeq = seq, g_skyFrame = R.frame, opened++;
     if (cloud_proto::mode() == cloud_proto::kSdf) g_cloudsWanted = seq;
     if (begins % 300 == 0 && render::cloud_shadows())
         LOG("[shadows] Vulkan: sky begins %llu, with an open pass %llu", (unsigned long long)begins, (unsigned long long)opened);
     const float reduce = 1.0f - render::horizon_haze();
     if (reduce <= 0.0f || stereo::frame.mode != stereo::Off) return;  // stereo 3D: the original sky (limitation)
     static uint64_t missed = 0;
-    if (!R.rendering || !R.passTracked || !R.passColors[0] || !R.passWidth || !R.passHeight) {
+    if (!pass_state().rendering || !pass_state().tracked || !pass_state().colors[0] || !pass_state().width || !pass_state().height) {
         if (missed++ % 600 == 0) LOG("[sky] horizon haze: no open sky pass (%llu times)", (unsigned long long)missed);
         return;
     }
     VkPipeline pipe = grade_pipeline();
     if (!pipe) return;
     cloud_proto::SkyFrame g;
-    cloud_proto::sky_frame(*cloud_proto::snapshot(seq), float(R.passWidth) / float(R.passHeight), reduce, g);
+    cloud_proto::sky_frame(*cloud_proto::snapshot(seq), float(pass_state().width) / float(pass_state().height), reduce, g);
     VkCommandBuffer cmd = command_buffer();
-    VkViewport viewport{0, 0, float(R.passWidth), float(R.passHeight), 0, 1};
-    VkRect2D area{{0, 0}, {R.passWidth, R.passHeight}};
+    VkViewport viewport{0, 0, float(pass_state().width), float(pass_state().height), 0, 1};
+    VkRect2D area{{0, 0}, {pass_state().width, pass_state().height}};
     record::vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
     record::vkCmdSetViewport(cmd, 0, 1, &viewport);
     record::vkCmdSetScissor(cmd, 0, 1, &area);
@@ -235,19 +235,34 @@ void main() {
     float t = (g.layer.x - wy) / max(L.y, 0.05);
     vec2 q = p.xz + L.xz * t;
     if (int(g.look.z + 0.5) == 13) { color = vec4(fract(q.x / 3000.0), fract(q.y / 3000.0), clamp(wy / 200.0, 0.0, 1.0), 1); return; }
+    // exact early out (not for debug 4, the coverage): k = 1 - look.x * shade * fade * sun.w with shade <= 1
+    // stays above the 0.999 of the discard below whenever look.x * fade * sun.w < 0.0009 (far ground, night)
+    float fade = 1.0 - smoothstep(12000.0, 22000.0, length(p.xz));
+    if (int(g.look.z + 0.5) != 4 && g.look.x * fade * g.sun.w < 0.0009) discard;
+    // the clouds in groups of 4 (shadows_now pads the list with clouds that never cover): a test without the
+    // division (a superset of r2 < 1: |q - c| < radius, 0.1 % of margin for the division's rounding) skips a
+    // group none of which is near; the others run the per-cloud code. cov is a max, so skipping clouds that
+    // add nothing leaves it bit for bit the same.
     float cov = 0.0;
-    for (int k = 0; k < int(g.layer.w); k++) {
-        vec4 c = cl.c[k];
-        vec2 dd = (q - c.xy) / c.z;
-        float r2 = dot(dd, dd);
-        if (r2 < 1.0) cov = max(cov, clamp(c.w * 1.3, 0.0, 1.0) * (1.0 - r2));
+    for (int k = 0; k < int(g.layer.w); k += 4) {
+        vec4 c0 = cl.c[k], c1 = cl.c[k + 1], c2 = cl.c[k + 2], c3 = cl.c[k + 3];
+        vec2 e0 = q - c0.xy, e1 = q - c1.xy, e2 = q - c2.xy, e3 = q - c3.xy;
+        bvec4 near = lessThan(vec4(dot(e0, e0), dot(e1, e1), dot(e2, e2), dot(e3, e3)),
+                              vec4(c0.z * c0.z, c1.z * c1.z, c2.z * c2.z, c3.z * c3.z) * 1.001);
+        if (any(near)) {
+            for (int j = 0; j < 4; j++) {
+                vec4 c = cl.c[k + j];
+                vec2 dd = (q - c.xy) / c.z;
+                float r2 = dot(dd, dd);
+                if (r2 < 1.0) cov = max(cov, clamp(c.w * 1.3, 0.0, 1.0) * (1.0 - r2));
+            }
+        }
     }
     float nz = vnoise(q * 0.0011) * 0.6 + vnoise(q * 0.0034) * 0.4;
     cov = clamp((cov - 0.18 - (0.55 - nz) * 0.45) * 3.0, 0.0, 1.0);
     if (int(g.look.z + 0.5) == 4) { color = vec4(1.0, 1.0 - 0.8 * cov, 1.0 - 0.8 * cov, 1.0); return; }  // debug: coverage
     float sw = g.look.y;
     float shade = 0.45 * smoothstep(0.25 - sw, 0.25 + sw, cov) + 0.55 * smoothstep(0.6 - sw, 0.6 + sw, cov);
-    float fade = 1.0 - smoothstep(12000.0, 22000.0, length(p.xz));
     float k = 1.0 - g.look.x * shade * fade * g.sun.w;
     if (k > 0.999) discard;
     color = vec4(k, k, k, 1.0);
@@ -371,8 +386,8 @@ void shadows_now() {
     Surface* color = g_picture;
     Surface* depth = g_pictureDepth;
     // several surfaces can share an address: take the last pass's, where the later scene draws went
-    if (R.passColors[0] && R.passColors[0]->addr == g_pictureAddr) color = R.passColors[0];
-    if (R.passDepth && R.passDepth->addr == g_pictureDepthAddr) depth = R.passDepth;
+    if (pass_state().colors[0] && pass_state().colors[0]->addr == g_pictureAddr) color = pass_state().colors[0];
+    if (pass_state().depth && pass_state().depth->addr == g_pictureDepthAddr) depth = pass_state().depth;
     if (!color || !depth || !depth->fmt.depth) return;
     VkPipeline pipe = shadow_pipeline(color->fmt.pixel);
     if (!pipe) return;
@@ -391,9 +406,9 @@ void shadows_now() {
     static const float dark = envf("WWHD_CLOUD_SHADOW_DARKNESS", 0.35f), debug = envf("WWHD_CLOUD_SHADOWS_DEBUG", 0.0f);
     g.look[0] = dark * (1.0f - 0.7f * sf.lit[3]) * std::clamp(1.0f - 0.6f * s.strength, 0.3f, 1.0f);
     g.look[1] = 0.04f, g.look[2] = debug;
+    if (debug == 0.0f && !cloud_scene::shadows_visible(g.look[0], g.sun[3])) return;  // it cannot change a pixel
     UploadSlice clouds = allocate_upload(sizeof(float) * 4 * 100, 256);
-    std::memset(clouds.mapped, 0, sizeof(float) * 4 * 100);
-    std::memcpy(clouds.mapped, s.shadow, sizeof(float) * 4 * size_t(std::max(0, s.nShadow)));
+    cloud_scene::shadow_clouds(s, static_cast<float(*)[4]>(clouds.mapped));
     end_encoder();
     transition_image(depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
     transition_image(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -404,7 +419,7 @@ void shadows_now() {
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &sres.set;
     check_vk(vkAllocateDescriptorSets(R.device, &alloc, &set), "allocate cloud shadow descriptors");
-    VkDescriptorImageInfo image{sres.sampler, depth_view(depth, R.passDepth == depth ? R.passDepthSlice : 0),
+    VkDescriptorImageInfo image{sres.sampler, depth_view(depth, pass_state().depth == depth ? pass_state().depthSlice : 0),
                                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorBufferInfo buffer{clouds.buffer, clouds.offset, sizeof(float) * 4 * 100};
     VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
@@ -472,6 +487,12 @@ void main() {
     vInst = gl_InstanceIndex;
 }
 )glsl";
+// The cloud fragment shader computes everything that depends only on the impostor, not on the pixel, once per
+// pixel before the march, with the same expressions (impostor()): the nine spheres of blobs() (centre, radius: 30
+// sin-hashes that used to be evaluated at every march step, normal tap and shadow step), the toon palette, the ray
+// origin, the per-impostor scalars and the early-out bounds; the march evaluates the same field. (Handing them
+// over from the vertex shader as 17 flat vec4 gives the same picture but was 1.05-1.5x slower on Apple GPUs, and
+// would need more varyings than the 64 components Vulkan guarantees.)
 const char* kCloudFragment = R"glsl(#version 450
 layout(set=0, binding=0) uniform Globals {
     vec4 view0, view1, view2, proj, sun, lit, sky, params, tune, extra;
@@ -479,16 +500,9 @@ layout(set=0, binding=0) uniform Globals {
 struct Inst { vec4 center, shape, base; };
 layout(set=0, binding=1) uniform Instances { Inst i[320]; } inst;
 layout(set=0, binding=2) uniform sampler3D noiseTex;
-layout(location=0) in vec3 vWorld;
-layout(location=1) flat in int vInst;
-layout(location=0) out vec4 outColor;
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
 vec3 saturate(vec3 x) { return clamp(x, 0.0, 1.0); }
 float hash1(float n) { return fract(sin(n) * 43758.5453); }
-float smin(float a, float b, float k) {
-    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-    return mix(b, a, h) - k * h * (1.0 - h);
-}
 
 // ---- shared toon shading: 3 hard bands, warm lit / cool shadow with a height-gradient ambient
 // (sky above, sea bounce below: Cumulus' ambient idea), sun-side rim and a forward-scatter silver lining
@@ -519,6 +533,69 @@ Shade palette(vec3 base, float far) {
     s.lit = mix(s.lit, haze, f), s.mid = mix(s.mid, haze, f), s.shadow = mix(s.shadow, haze, f), s.rim = mix(s.rim, haze, f * 0.5);
     return s;
 }
+
+// The per-impostor values. K[0]: ray origin (impostor space), height/width; K[1]: seed, erosion, fringe alpha
+// scale, hit alpha; K[2..4]: the palette (lit, mid, shadow, rim packed); K[5..13]: blobs()' spheres (centre,
+// radius; base row 4, middle 3, crown 2); K[14..16]: the early out (below).
+void impostor(Inst c, out vec4 K[17]) {
+    float hs = c.shape.x, seed = c.shape.y;
+    vec3 ro = -c.center.xyz / c.center.w;
+    float ero = (1.0 - saturate(c.shape.z * 1.25)) * 0.55;  // the game's fade erodes the shape
+    K[0] = vec4(ro, hs);
+    K[1] = vec4(seed, ero, saturate(c.shape.z * 4.0), saturate(c.shape.z * 6.0));
+    Shade s = palette(c.base.rgb, c.shape.w);
+    K[2] = vec4(s.lit, s.mid.r), K[3] = vec4(s.mid.gb, s.shadow.rg), K[4] = vec4(s.shadow.b, s.rim);
+    for (int i = 0; i < 4; i++) {  // base row
+        float fi = float(i);
+        float x = -0.85 + fi * 0.57 + (hash1(seed + fi) - 0.5) * 0.25;
+        float r = 0.42 + hash1(seed + fi + 7.0) * 0.16;
+        float z = (hash1(seed + fi + 13.0) - 0.5) * 0.35;
+        K[5 + i] = vec4(x, r * 0.75 * hs, z, r);
+    }
+    for (int i = 0; i < 3; i++) {  // middle
+        float fi = float(i);
+        float x = -0.5 + fi * 0.5 + (hash1(seed + fi + 21.0) - 0.5) * 0.3;
+        float r = 0.36 + hash1(seed + fi + 29.0) * 0.18;
+        float y = (0.55 + hash1(seed + fi + 37.0) * 0.25) * hs;
+        K[9 + i] = vec4(x, y, (hash1(seed + fi + 41.0) - 0.5) * 0.3, r);
+    }
+    for (int i = 0; i < 2; i++) {  // crown
+        float fi = float(i);
+        float cx = (hash1(seed + 53.0 + fi) - 0.5) * 0.7;
+        K[12 + i] = vec4(cx, (0.95 + hash1(seed + 59.0 + fi) * 0.25) * hs, 0.0, 0.26 + hash1(seed + 61.0 + fi) * 0.12);
+    }
+    // The early out. A pixel is drawn only if some marched point has sdf <= max(eps, fw) (a hit: d < eps =
+    // 0.0015 * t_entry; the fringe: dmin <= fw). Everywhere
+    //   sdf >= min_i(|p - c_i| - r_i) - 0.215 + ero - |amp| / 2
+    // (blobs' 8 smin steps are each at most k/4 below the min of their inputs: 3 x 0.12 + 5 x 0.1; the noise
+    // term (0.5 - n) * amp has n in 0..1; where the noise is skipped sdf > 0.35 anyway), and
+    //   sdf >= 0.06 - p.y + ero - |amp| / 2  (blobs' flat base)
+    // so a ray that passes outside every sphere (c_i, r_i + 0.215 + slack), or whose marched segment stays below
+    // y = 0.06 - slack, ends in the discard after the march, whatever the march does. t_entry <= |ro - bc|;
+    // 0.02 of margin for rounding. K[14..16]: |ro - c_i|^2 - R_i^2 for the line tests b^2 >= |oc|^2 - R^2, the
+    // cut height, and 1 = on (off for impostors farther than 100 of their own sizes: rounding of |oc|^2).
+    vec3 bc = vec3(0, 0.6 * hs, 0);
+    float ocb = length(ro - bc);
+    float thr = max(0.0015 * (ocb + 0.01), g.tune.x);
+    float slack = 0.5 * abs(g.params.y) + thr - ero + 0.02;
+    float w[9];
+    for (int i = 0; i < 9; i++) {
+        vec3 oc = ro - K[5 + i].xyz;
+        float R = max(K[5 + i].w + 0.215 + slack, 0.0);
+        w[i] = dot(oc, oc) - R * R;
+    }
+    K[14] = vec4(w[0], w[1], w[2], w[3]), K[15] = vec4(w[4], w[5], w[6], w[7]);
+    K[16] = vec4(w[8], 0.06 - slack, ocb < 100.0 ? 1.0 : 0.0, 0.0);
+}
+layout(location=0) in vec3 vWorld;
+layout(location=1) flat in int vInst;
+layout(location=0) out vec4 outColor;
+float smin(float a, float b, float k) {
+    // = mix(b, a, h) - k * h * (1 - h), with one difference b - a for both
+    float ba = b - a;
+    float h = clamp(0.5 + 0.5 * ba / k, 0.0, 1.0);
+    return fma(h, -ba, b) - k * h * (1.0 - h);
+}
 vec3 toon(Shade c, vec3 n, vec3 nDetail, vec3 rd, float height, float shadowTerm) {
     vec3 L = g.sun.xyz;
     float ndl = dot(n, L) * 0.5 + 0.5;
@@ -540,44 +617,31 @@ vec3 toon(Shade c, vec3 n, vec3 nDetail, vec3 rd, float height, float shadowTerm
     return col;
 }
 
-// ---- C: one impostor per cloud, raymarched against smooth-unioned spheres
-float blobs(vec3 p, float hs, float seed) {
-    float d = 1e9;
-    for (int i = 0; i < 4; i++) {  // base row
-        float fi = float(i);
-        float x = -0.85 + fi * 0.57 + (hash1(seed + fi) - 0.5) * 0.25;
-        float r = 0.42 + hash1(seed + fi + 7.0) * 0.16;
-        float z = (hash1(seed + fi + 13.0) - 0.5) * 0.35;
-        d = smin(d, length(p - vec3(x, r * 0.75 * hs, z)) - r, 0.12);
-    }
-    for (int i = 0; i < 3; i++) {  // middle
-        float fi = float(i);
-        float x = -0.5 + fi * 0.5 + (hash1(seed + fi + 21.0) - 0.5) * 0.3;
-        float r = 0.36 + hash1(seed + fi + 29.0) * 0.18;
-        float y = (0.55 + hash1(seed + fi + 37.0) * 0.25) * hs;
-        d = smin(d, length(p - vec3(x, y, (hash1(seed + fi + 41.0) - 0.5) * 0.3)) - r, 0.1);
-    }
-    for (int i = 0; i < 2; i++) {  // crown
-        float fi = float(i);
-        float cx = (hash1(seed + 53.0 + fi) - 0.5) * 0.7;
-        d = smin(d, length(p - vec3(cx, (0.95 + hash1(seed + 59.0 + fi) * 0.25) * hs, 0.0)) -
-                    (0.26 + hash1(seed + 61.0 + fi) * 0.12), 0.1);
-    }
+// ---- C: one impostor per cloud, raymarched against smooth-unioned spheres (impostor(): centre, radius)
+vec4 S[9];
+float blobs(vec3 p) {
+    // (from d = 1e9, the first smin returns the first sphere's distance exactly: h = 0)
+    float d = length(p - S[0].xyz) - S[0].w;
+    for (int i = 1; i < 4; i++) d = smin(d, length(p - S[i].xyz) - S[i].w, 0.12);  // base row
+    for (int i = 4; i < 9; i++) d = smin(d, length(p - S[i].xyz) - S[i].w, 0.1);   // middle, crown
     return max(d, -(p.y - 0.06));  // flat base
 }
-float sdf(vec3 p, float hs, float seed, float amp, float ero) {
-    float d = blobs(p, hs, seed) + ero;
+float sdf(vec3 p, vec3 noff, float amp, float ero) {
+    float d = blobs(p) + ero;
     if (d > 0.35) return d;
-    vec3 np = p * 0.8 + vec3(seed * 0.37, 0.0, seed * 0.11);
+    vec3 np = p * 0.8 + noff;
     float n = texture(noiseTex, np).g * 0.6 + texture(noiseTex, np * 2.7).r * 0.4;
     return d + (0.5 - n) * amp;
 }
 void main() {
-    Inst c = inst.i[vInst];
-    float hs = c.shape.x, seed = c.shape.y, amp = g.params.y;
-    float ero = (1.0 - saturate(c.shape.z * 1.25)) * 0.55;  // the game's fade erodes the shape
+    vec4 K[17];
+    impostor(inst.i[vInst], K);
+    for (int i = 0; i < 9; i++) S[i] = K[5 + i];
+    float hs = K[0].w, seed = K[1].x, amp = g.params.y;
+    float ero = K[1].y;
+    vec3 noff = vec3(seed * 0.37, 0.0, seed * 0.11);
     vec3 rd = normalize(vWorld);
-    vec3 ro = -c.center.xyz / c.center.w;
+    vec3 ro = K[0].xyz;
     vec3 bc = vec3(0, 0.6 * hs, 0);
     float br = 1.5 * max(1.0, hs);
     vec3 oc = ro - bc;
@@ -585,57 +649,68 @@ void main() {
     if (h < 0.0) discard;
     h = sqrt(h);
     float t = max(-b - h, 0.0), t1 = -b + h;
+    // exact early out (impostor(): the bound and why it holds): the segment stays below the flat base's cut, or
+    // the ray passes outside every grown sphere; such a ray could only end in the discard after the march
+    if (K[16].z > 0.5) {
+        if (max(ro.y + rd.y * t, ro.y + rd.y * t1) < K[16].y) discard;
+        float w[9] = float[9](K[14].x, K[14].y, K[14].z, K[14].w, K[15].x, K[15].y, K[15].z, K[15].w, K[16].x);
+        bool near = false;
+        for (int i = 0; i < 9; i++) {
+            float bi = dot(ro - S[i].xyz, rd);
+            near = near || bi * bi >= w[i];
+        }
+        if (!near) discard;
+    }
     float dmin = 1e9, tmin = t;
     bool hit = false;
     vec3 p;
     float eps = 0.0015 * t;
     for (int i = 0; i < int(g.extra.x) && t < t1; i++) {
         p = ro + rd * t;
-        float d = sdf(p, hs, seed, amp, ero);
+        float d = sdf(p, noff, amp, ero);
         if (d < dmin) { dmin = d; tmin = t; }
         if (d < eps) { hit = true; break; }
         t += max(d * 0.8, 0.008);
     }
-    Shade pal = palette(c.base.rgb, c.shape.w);
-        if (!hit) {  // frayed fringe just outside the surface
+    Shade pal = Shade(K[2].xyz, vec3(K[2].w, K[3].xy), vec3(K[3].zw, K[4].x), K[4].yzw);
+    if (!hit) {  // frayed fringe just outside the surface
         float fw = g.tune.x;
         if (dmin > fw) discard;
         vec3 q = ro + rd * tmin;
         float n = texture(noiseTex, q * 1.9 + seed).g;
         float a = (1.0 - dmin / fw) * smoothstep(0.4, 0.7, n);
         if (a < 0.05) discard;
-        a = saturate(a * 2.0) * saturate(c.shape.z * 4.0);
+        a = saturate(a * 2.0) * K[1].z;
         vec3 col = mix(pal.mid, pal.lit, saturate(q.y / (1.2 * hs)));
         outColor = vec4(col * a, a);
         return;
     }
-    vec3 nb = normalize(vec3( 1, -1, -1) * blobs(p + vec3( 1, -1, -1) * 0.06, hs, seed) +
-                          vec3(-1, -1,  1) * blobs(p + vec3(-1, -1,  1) * 0.06, hs, seed) +
-                          vec3(-1,  1, -1) * blobs(p + vec3(-1,  1, -1) * 0.06, hs, seed) +
-                          vec3( 1,  1,  1) * blobs(p + vec3( 1,  1,  1) * 0.06, hs, seed));
+    vec3 nb = normalize(vec3( 1, -1, -1) * blobs(p + vec3( 1, -1, -1) * 0.06) +
+                          vec3(-1, -1,  1) * blobs(p + vec3(-1, -1,  1) * 0.06) +
+                          vec3(-1,  1, -1) * blobs(p + vec3(-1,  1, -1) * 0.06) +
+                          vec3( 1,  1,  1) * blobs(p + vec3( 1,  1,  1) * 0.06));
     vec3 nd = nb;
     if (g.extra.y < 0.5) {
         const float e = 0.01;
-        nd = normalize(vec3( 1, -1, -1) * sdf(p + vec3( 1, -1, -1) * e, hs, seed, amp, ero) +
-                       vec3(-1, -1,  1) * sdf(p + vec3(-1, -1,  1) * e, hs, seed, amp, ero) +
-                       vec3(-1,  1, -1) * sdf(p + vec3(-1,  1, -1) * e, hs, seed, amp, ero) +
-                       vec3( 1,  1,  1) * sdf(p + vec3( 1,  1,  1) * e, hs, seed, amp, ero));
+        nd = normalize(vec3( 1, -1, -1) * sdf(p + vec3( 1, -1, -1) * e, noff, amp, ero) +
+                       vec3(-1, -1,  1) * sdf(p + vec3(-1, -1,  1) * e, noff, amp, ero) +
+                       vec3(-1,  1, -1) * sdf(p + vec3(-1,  1, -1) * e, noff, amp, ero) +
+                       vec3( 1,  1,  1) * sdf(p + vec3( 1,  1,  1) * e, noff, amp, ero));
     }
     vec3 n = normalize(mix(nb, nd, 0.15));
     float sh = 1.0;
     if (g.params.w > 0.0) {  // self-shadow: soft-shadow march toward the light through the blob field
         float ts = 0.06;
         for (int i = 0; i < int(g.params.w); i++) {
-            float dd = blobs(p + g.sun.xyz * ts, hs, seed);
+            float dd = blobs(p + g.sun.xyz * ts);
             sh = min(sh, saturate(6.0 * dd / ts + 0.5));
             ts += max(dd, 0.08);
         }
     }
     vec3 col = toon(pal, n, nd, rd, saturate(p.y / (1.1 * hs)), sh);
-    float a = saturate(c.shape.z * 6.0);
+    float a = K[1].w;
     outColor = vec4(col * a, a);
 }
-
 )glsl";
 constexpr uint32_t kMaxInstances = 320;  // a 16 KiB uniform block
 struct CloudResources {
@@ -735,9 +810,9 @@ VkPipeline cloud_pipeline(bool depthTested) {
     uint32_t ncolor = 0;
     VkFormat colorFormats[8]{};
     for (uint32_t i = 0; i < 8; i++)
-        if (R.passColors[i]) { colorFormats[i] = R.passColors[i]->fmt.pixel; ncolor = i + 1; }
+        if (pass_state().colors[i]) { colorFormats[i] = pass_state().colors[i]->fmt.pixel; ncolor = i + 1; }
     for (uint32_t i = 0; i < ncolor; i++) key += "/" + std::to_string(int(colorFormats[i]));
-    Surface* depth = R.passDepth;
+    Surface* depth = pass_state().depth;
     if (depth) key += "/d" + std::to_string(int(depth->fmt.pixel)) + (depth->fmt.stencil ? "s" : "");
     if (auto it = cres.pipelines.find(key); it != cres.pipelines.end()) return it->second;
     VkShaderModule vs = sky_module(kCloudVertex, true), fs = sky_module(kCloudFragment, false);
@@ -814,17 +889,17 @@ VkPipeline cloud_pipeline(bool depthTested) {
 // (sky-only test) rather than the half-resolution sky buffer (Lite)
 void draw_clouds(uint32_t seq, uint32_t target, bool depthTested) {
     cloud_resources();  // may end the pass for the one-time noise upload
-    if (!R.rendering || !R.passTracked || !R.passColors[0] || R.passColors[0]->addr != target) {
+    if (!pass_state().rendering || !pass_state().tracked || !pass_state().colors[0] || pass_state().colors[0]->addr != target) {
         static uint64_t missed = 0;
         if (missed++ % 600 == 0) LOG("[clouds] Vulkan: the composite pass is closed (%llu times)", (unsigned long long)missed);
         return;
     }
     VkPipeline pipe = cloud_pipeline(depthTested);
     if (!pipe) return;
-    const uint32_t w = R.passWidth, h = R.passHeight;
+    const uint32_t w = pass_state().width, h = pass_state().height;
     cloud_scene::Globals g;
     std::vector<cloud_scene::Inst> inst;
-    cloud_scene::build(*cloud_proto::snapshot(seq), float(w) / float(h), cloud_proto::mode(), depthTested && R.passDepth, R.frame, g, inst);
+    cloud_scene::build(*cloud_proto::snapshot(seq), float(w) / float(h), cloud_proto::mode(), depthTested && pass_state().depth, R.frame, g, inst);
     if (inst.empty()) return;
     if (inst.size() > kMaxInstances) inst.erase(inst.begin(), inst.end() - kMaxInstances);  // keep the nearest
     UploadSlice gu = allocate_upload(sizeof g, 256), iu = allocate_upload(sizeof(cloud_scene::Inst) * kMaxInstances, 256);
@@ -864,7 +939,7 @@ bool clouds_skip_card() {
     if (!cloud_proto::g_active_seq || (m != cloud_proto::kSdf && m != cloud_proto::kHide)) return false;
     // Lite: the clouds go into the half-resolution sky buffer in place of the cards (a quarter of the pixels);
     // High: into the full-resolution picture after the composite (clouds_before_draw)
-    if (m == cloud_proto::kSdf && cloud_proto::tier() == 1 && g_cloudsWanted && R.passColors[0] && R.passColors[0]->addr == g_skyAddr) {
+    if (m == cloud_proto::kSdf && cloud_proto::tier() == 1 && g_cloudsWanted && pass_state().colors[0] && pass_state().colors[0]->addr == g_skyAddr) {
         const uint32_t seq = g_cloudsWanted;
         g_cloudsWanted = 0;
         draw_clouds(seq, g_skyAddr, false);
@@ -909,6 +984,53 @@ void clouds_before_draw(const uint32_t* r, const vk::Shader* ps, Surface* color0
         g_shadowSeq = g_skySeq, g_shadowFrame = R.frame;
         g_skySeq = 0;
     }
+}
+
+// draw.cpp, pass subset (pass_reuse.h): may a draw keep the open pass with the wider colour set `colors`
+// (the pass's) instead of its own? The horizon haze (grade_pipeline) and the toon clouds (cloud_pipeline)
+// are drawn into the open pass with a pipeline made for its exact target set, on the render thread. Not
+// when they may be drawn into this pass next (the sky buffer, the composite's picture, or either while
+// not seen yet) and their pipeline for this set isn't made yet: the subset must never be the reason a
+// pipeline is compiled on the render thread.
+bool clouds_pass_subset_ok(const std::array<Surface*, 8>& colors, const Surface* depth) {
+    const bool haze = 1.0f - render::horizon_haze() > 0.0f;
+    const bool toon = cloud_proto::mode() == cloud_proto::kSdf;
+    if (!haze && !toon) return true;
+    const uint32_t addr = colors[0] ? colors[0]->addr : 0;
+    const bool intoSky = !g_skyAddr || addr == g_skyAddr;
+    const bool intoPicture = toon && (!g_cloudsPicture || addr == g_cloudsPicture);
+    if (!intoSky && !intoPicture) return true;
+    // the same question as last time (a pass's draws ask it one after another): the same answer while
+    // no pipeline was made since; by the attachments' formats, as the pipelines are keyed
+    std::array<int, 10> shape{};
+    for (int i = 0; i < 8; i++) shape[i] = colors[i] ? int(colors[i]->fmt.pixel) : -1;
+    shape[8] = depth ? int(depth->fmt.pixel) : -1;
+    shape[9] = depth && depth->fmt.stencil;
+    static struct {
+        std::array<int, 10> shape{};
+        VkDevice device = VK_NULL_HANDLE;
+        size_t made = ~size_t(0);
+        bool haze = false, toon = false, intoSky = false, intoPicture = false, ok = false;
+    } last;
+    const size_t made = res.pipelines.size() + cres.pipelines.size();
+    if (last.shape == shape && last.device == R.device && last.made == made &&
+        last.haze == haze && last.toon == toon && last.intoSky == intoSky && last.intoPicture == intoPicture)
+        return last.ok;
+    std::string formats;  // as grade_pipeline / cloud_pipeline build their keys
+    uint32_t ncolor = 0;
+    for (uint32_t i = 0; i < 8; i++)
+        if (colors[i]) ncolor = i + 1;
+    for (uint32_t i = 0; i < ncolor; i++) formats += "/" + std::to_string(colors[i] ? int(colors[i]->fmt.pixel) : 0);
+    if (depth) formats += "/d" + std::to_string(int(depth->fmt.pixel)) + (depth->fmt.stencil ? "s" : "");
+    auto cached = [&](const auto& cache, const std::string& key) {
+        return cache.device == R.device && cache.pipelines.count(key) != 0;
+    };
+    const bool ok = !(intoSky && haze && !cached(res, "grade" + formats)) &&
+                    !(intoSky && toon && !cached(cres, "cs" + formats)) &&
+                    !(intoPicture && !cached(cres, "c" + formats));
+    last.shape = shape, last.device = R.device, last.made = made;
+    last.haze = haze, last.toon = toon, last.intoSky = intoSky, last.intoPicture = intoPicture, last.ok = ok;
+    return ok;
 }
 
 }  // namespace gfxvk

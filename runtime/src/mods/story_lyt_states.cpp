@@ -89,13 +89,6 @@ bool active() { parse(); return !g_entries.empty(); }
 
 uint32_t entry_count() { parse(); return uint32_t(g_entries.size()); }
 
-uint32_t slot_count() {
-    parse();
-    uint32_t n = 1;
-    for (const auto& e : g_entries) n = e.slot + 1 > n ? e.slot + 1 : n;
-    return n;
-}
-
 int entry_of(const char* anim) {
     parse();
     for (uint32_t i = 0; i < g_entries.size(); i++)
@@ -114,11 +107,6 @@ void bind(Cpu* c, Call call, uint32_t set, uint32_t (*safe_string)(const char*))
         LOG("[story-lyt] animation entry %u: %s on %s, slot %u", i, g_entries[i].anim.c_str(), g_entries[i].group.c_str(),
             g_entries[i].slot);
     }
-}
-
-void play_named(Cpu* c, Call call, uint32_t set, const char* anim) {
-    const int e = entry_of(anim);
-    if (e >= 0) play(c, call, set, uint32_t(e));
 }
 
 void tick(Cpu* c, Call call, uint32_t set, uint32_t draw) {

@@ -69,5 +69,20 @@ int main() {
     perf::game_frame(); perf::render_frame(); assert(perf::gpu_begin(80) == 0);
     assert(perf::counters().cpu_reads == before.cpu_reads);
     assert(perf::counters().gpu_submissions == before.gpu_submissions);
-    std::cout << "perf_metrics: formatting, rolling averages, deferred GPU sums, reactivation, hidden counters PASS\n";
+    // the minimal overlay (overlay_gpu false): CPU times sampled, no GPU timestamps
+    perf::set_demand(true, false, false);
+    assert(perf::enabled() && perf::gpu_begin(81) == 0);
+    perf::game_frame(); cpu += 2000000; perf::game_frame();
+    assert(perf::snapshot().game.current == 2);
+    perf::set_demand(true, true, false);  // the report still gets the GPU interval
+    assert(perf::gpu_begin(82) != 0);
+    // with frame interpolation: game-step and in-between passes also on their own
+    perf::reset();
+    perf::game_frame(false, true); cpu += 9000000; perf::game_frame(false, true); cpu += 3000000;
+    perf::game_frame(true, true); cpu += 11000000; perf::game_frame(false, true);
+    assert(perf::snapshot().gameStep.count == 2 && perf::snapshot().gameBetween.count == 1);
+    assert(perf::summary().find("Game CPU: 11.00 ms (avg 7.67); game steps 10.00 ms (worst 11.00), in-between frames 3.00 ms") !=
+           std::string::npos);
+    perf::set_demand(false, false);
+    std::cout << "perf_metrics: formatting, rolling averages, deferred GPU sums, reactivation, hidden counters, CPU-only demand PASS\n";
 }

@@ -23,7 +23,7 @@ def main():
     parser.add_argument("--case", choices=("on", "off", "confirm", "quit", "mouse", "cancel", "copy", "erase"), default="on")
     parser.add_argument("--renderer", choices=("metal", "vulkan"), default="metal")
     parser.add_argument("--size", choices=("1920x1080", "1280x720", "1280x960", "2560x1080", "1080x1920"), default="1920x1080")
-    parser.add_argument("--prompts", choices=("original", "xbox", "playstation"), default="original")
+    parser.add_argument("--prompts", choices=("original", "nintendo", "xbox", "playstation"), default="original")
     parser.add_argument("--layout", choices=("position", "labels"), default="position")
     parser.add_argument("--slot-timeout", type=int, default=180, help="seconds to wait for a game-session slot")
     args = parser.parse_args()

@@ -37,7 +37,7 @@ build-server/wwhd-online-server --config server.toml
 ```
 
 The server needs only `server/` and `runtime/src/online/proto/`. From the port's own build, the
-`WWHD_ONLINE=ON` option builds it too.
+`WWHD_ONLINE=ON` option builds it too (with the game, which then needs `recomp.py --online-hooks`: docs/online-coop.md).
 
 ### Configure
 

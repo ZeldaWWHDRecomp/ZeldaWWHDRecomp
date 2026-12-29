@@ -51,7 +51,6 @@ bool load(const std::string& mod,const std::vector<story_notebook::ManifestActor
 // Scene flags commit or roll back with the complete actor declaration batch.
 bool load(const std::string& mod,const std::vector<story_notebook::ManifestActor>& actors,std::string& why,const std::vector<std::string>& scene_flags);
 bool declared();
-bool mod_declared();
 // Prepared player-local model archive; register before install.
 bool register_model(const std::string& mod,const std::string& model,const std::string& archive,int resource_index,std::string& why,
                     story_notebook::WorldPoint minimum={-50,0,-50},story_notebook::WorldPoint maximum={50,200,50},
@@ -66,6 +65,10 @@ void set_scratch_memory(uint32_t guest);
 void set_scene_start(std::function<bool(const std::string&,const std::string&)> start);
 // the "stage" action: into one of the mod's own stages (mod_stages::enter_stage)
 void set_stage_enter(std::function<bool(const std::string&,const std::string&,unsigned,unsigned)> enter);
+// "stage": "stage:<id>" in an actor declaration: the package's own mod stage -> its game name ("" when not built)
+void set_stage_names(std::function<std::string(const std::string&)> resolve);
+// a built mod stage's rooms by its game name (false: not a mod stage): an actor in a room it lacks is logged
+void set_stage_rooms(std::function<bool(const std::string&,std::vector<unsigned>&)> rooms);
 // the "appearance" action: the port's colour page of Link's look (link_appearance::request_page)
 void set_appearance_open(std::function<bool(const std::string&)> open);
 void install(const std::function<std::string(uint32_t)>& replaced_by,const std::function<void(uint32_t,void(*)(Cpu*))>& replace);
@@ -103,6 +106,12 @@ bool editor_restart_only(const story_notebook::ManifestActor&);
 // needed), and one's state for the editor (declared: it has a route; live: its copy in the game
 // follows it; status: walking, skipped a blocked point, stopped, finished)
 bool resident_routes_declared();
+// a mod actor works as a searchlight from data ("searchlight": its catch needs wwhd_search_find's scratch)
+bool searchlights_declared();
+// a data searchlight's state now (wwhd_searchlight_state): its spot, what it does (mod_searchlight::Mode), its light 0..1
+struct SearchlightState{std::array<float,3> spot{};int mode=0;float light=0;bool eye_inside=false;};
+bool searchlight_state(const std::string& mod,const std::string& id,SearchlightState& out);
+std::vector<std::pair<std::string,SearchlightState>> searchlight_states(const std::string& mod);  // the mod's, by actor id
 // a walking resident needs borrowed walk `kind` (story_resident_types::kBorrowedWalks)
 bool borrowed_walk_declared(unsigned kind);
 struct ResidentRoute {bool declared=false,live=false;std::string status;};

@@ -342,7 +342,7 @@ void step_in(Cpu* c, uint32_t link, bool settled) {
             } else if (t == Take::kKnockout) {
                 const int wallet = (int)ld16(status(layout::sv::kRupee));
                 st16(status(layout::sv::kLife), ld16(status(layout::sv::kMaxLife)));
-                g_ko = true, g_ko_at = now, g_ko_by = net::name(e.from), g_ko_ship = in_mem2(ld32(kPlay + 0x5B3C));  // (play's ship)
+                g_ko = true, g_ko_at = now, g_ko_by = net::name(e.from), g_ko_ship = in_mem2(ld32(kPlay + GI(0x5B3C)));  // (play's ship)
                 net::pvp_ko(e.from, (uint16_t)std::clamp(wallet, 0, 65535));
                 note("Knocked out by " + g_ko_by);
             }
@@ -407,7 +407,7 @@ void step_in(Cpu* c, uint32_t link, bool settled) {
                 p.done = true;
                 const float to[3] = {my_pos(link, 0) + dx, my_pos(link, 1), my_pos(link, 2) + dz};
                 world::put_link_at(link, to);
-                if (const uint32_t ship = ld32(kPlay + 0x5B3C); in_mem2(ship))  // (his boat with him: riding, it carries him)
+                if (const uint32_t ship = ld32(kPlay + GI(0x5B3C)); in_mem2(ship))  // (his boat with him: riding, it carries him)
                     for (const uint32_t o : {ac::kPos, ac::kOldPos})
                         put_f(ship + o, (float)ldf32(ship + o) + dx), put_f(ship + o + 8, (float)ldf32(ship + o + 8) + dz);
                 mods::trace("coop: PvP test: moved to %.0f %.0f", to[0], to[2]);
@@ -422,7 +422,7 @@ void step_in(Cpu* c, uint32_t link, bool settled) {
             st8(status(layout::sv::kSelectItem) + i, (uint8_t)v[i]);
             // (and play's copy of the buttons' items, play.mSelectItem, game info +0x5BBB (item_ring's kPlaySelect), which Link uses: the save's
             // alone moved only the pictures, c28l)
-            st8(kPlay + 0x5BBB + i, v[i] < 21 ? ld8(save() + layout::sv::kItem + v[i]) : 0xFF);
+            st8(kPlay + GI(0x5BBB) + i, v[i] < 21 ? ld8(save() + layout::sv::kItem + v[i]) : 0xFF);
             mods::trace("coop: PvP test: button %d: slot %02X (item %02X)", i, v[i], v[i] < 21 ? ld8(save() + layout::sv::kItem + v[i]) : 0xFF);
         }
         if (n > 0) guest_call(c, GC(0x02721880), {0});

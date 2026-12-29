@@ -11,7 +11,8 @@ struct Fake final:Driver {
     bool acquire()override{++acquired;return acquire_ok;}
     bool enter(size_t n)override{++entered;visits.push_back(n);return enter_ok;}
     size_t successor(size_t n)override{return choose?(n==0?chosen:size_t(3)):n+1;}
-    StepResult update(size_t,unsigned elapsed)override{++updated;return !update_ok?StepResult::Failed:elapsed>=complete_at?StepResult::Complete:StepResult::Running;}
+    unsigned waiting=0;  // steps a message box stays open (the player reads)
+    StepResult update(size_t,unsigned elapsed)override{++updated;if(waiting){--waiting;return StepResult::Waiting;}return !update_ok?StepResult::Failed:elapsed>=complete_at?StepResult::Complete:StepResult::Running;}
     bool finish()override{++finished;return finish_ok;}
     void release(StopReason r)override{++released;reason=r;}
 };
@@ -26,6 +27,13 @@ int main(){
     {Player p;Fake f;f.enter_ok=false;assert(!p.start({{2,false},{0,true}},f,1,false));assert(f.released==1&&f.finished==0&&f.reason==StopReason::Failed);}
     {Player p;Fake f;f.update_ok=false;assert(p.start({{2,false},{0,true}},f,1,false));p.tick(1);assert(f.released==1&&f.finished==0&&f.reason==StopReason::Failed);}
     {Player p;Fake f;f.complete_at=3;assert(p.start({{2,false},{0,true}},f,1,false));p.tick(1);p.tick(1);assert(f.released==1&&f.finished==0&&f.reason==StopReason::TimedOut);}
+    // a message box the player reads for 45 s: the step's clock stands still, the scene goes on afterwards (no TimedOut)
+    {Player p;Fake f;f.complete_at=3;f.waiting=1350;assert(p.start({{3,false},{0,true}},f,1,false));
+     for(unsigned n=0;n<1350;++n){p.tick(1);assert(p.active()&&p.elapsed()==0);}
+     p.tick(1);p.tick(1);p.tick(1);assert(p.step()==1&&p.active());p.tick(1);assert(!p.active()&&f.finished==1&&f.reason==StopReason::Finished);}
+    // longer than the scene's whole limit (18000 steps) reading: still no TimedOut
+    {Player p;Fake f;f.complete_at=2;f.waiting=20000;assert(p.start({{2,false},{0,true}},f,1,false));for(unsigned n=0;n<20000;++n)p.tick(1);assert(p.active());
+     p.tick(1);p.tick(1);p.tick(1);assert(!p.active()&&f.reason==StopReason::Finished);}
     for(auto reason:{StopReason::Skipped,StopReason::Aborted,StopReason::StateLoaded,StopReason::Interrupted}){
         Player p;Fake f;assert(p.start({{0,true}},f,7,false));
         if(reason==StopReason::Skipped)p.tick(7,false,true);

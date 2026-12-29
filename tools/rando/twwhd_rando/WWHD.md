@@ -23,6 +23,11 @@ Changes (all marked "WWHD"):
 - libs/zlib-ng.hpp: zng_* calls mapped to zlib.
 - seedgen/config.hpp: PermalinkErrorGetName declared with the type its definition has.
 
+Rock Spire Beedle fix (2026-12-05): upstream PR #180 (merged after 1.2.0) in asm/patches/flexible_item_locations.asm,
+asm/patch_diffs/flexible_item_locations_diff.yaml and logic/data/location_data.yaml as upstream has them; the same
+words in asm_eur/ and asm_jpn/ at the release's addresses of daNpc_Bs1_c::next_msgStatus (asm_*/address_map.txt:
+EUR +4, JPN +8), isEventBit and gameInfo_ptr (port_report.txt), checked by tools/rando/test_ported_patches.py.
+
 EUR and JPN releases (2026-10-30):
 - asm_eur/, asm_jpn/: the patches ported by tools/rando/port_rando.py (patch_diffs, custom_symbols.yaml,
   address_map.txt for the C++ addresses; port_report.txt: every mapped site). The tool maps `.org`

@@ -56,6 +56,8 @@ bool written_since(uint32_t addr, uint32_t size, uint64_t stamp);
 // written_since, or a hint for one of the pages newer than stamp
 bool changed_since(uint32_t addr, uint32_t size, uint64_t stamp);
 uint64_t write_seq();
+// Advances only on write faults, host writes, and protect failures (not hint()); pairs with written_since().
+uint64_t fault_seq();
 
 // Explicit guest signals (see above). hint() is a no-op until enable_hints(); any thread. Ranges of
 // 256 MiB or more ("everything") are ignored, as GX2Invalidate's texture handling does.
@@ -74,7 +76,7 @@ struct HostWrite {
 
 // statistics for the renderers' periodic report: write faults and pages protected since the last call
 void take_stats(uint64_t& faults, uint64_t& protectedPages);
-// hints since the last call: calls and bytes covered
+// hints since the last call: calls and bytes covered (counted from the first call on; WWHD_WWATCH_HINT_STATS=1: always)
 void take_hint_stats(uint64_t& calls, uint64_t& bytes);
 // pages arm() failed to protect so far (they are reported as written on every check instead)
 uint64_t protect_failures();

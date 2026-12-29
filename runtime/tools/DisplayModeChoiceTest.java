@@ -30,6 +30,13 @@ public final class DisplayModeChoiceTest {
         check(DisplayModeChoice.pick(sixty, 1080, 2400, 40) == 0, "40 fps on 60/90/144 Hz: none (system choice)");
         check(DisplayModeChoice.pick(new int[][] {{7, 1200, 2670, 119}}, 1200, 2670, 40) == 7, "119.88 Hz counts for 40");
         check(DisplayModeChoice.pick(phone, 1200, 2670, 30) == 0, "30: system choice");
+        // 90 fps: a whole multiple of 90 first (each frame equally long on screen), else the lowest rate above
+        int[][] ninety180 = {{1, 1080, 2400, 60}, {2, 1080, 2400, 120}, {3, 1080, 2400, 180}};
+        check(DisplayModeChoice.pick(ninety180, 1080, 2400, 90) == 3, "90 fps: 180 Hz before 120");
+        int[][] ltpo = {{1, 1080, 2400, 60}, {2, 1080, 2400, 120}};
+        check(DisplayModeChoice.pick(ltpo, 1080, 2400, 90) == 2, "90 fps without a 90/180 Hz mode: 120 Hz (even with ARR)");
+        check(DisplayModeChoice.pick(sixty, 1080, 2400, 90) == 2, "90 fps: the 90 Hz mode, not 144");
+        check(DisplayModeChoice.pick(new int[][] {{1, 1080, 2400, 60}}, 1080, 2400, 90) == 0, "90 fps on a 60 Hz phone: none");
         System.out.println("display mode choice: ok");
     }
 }

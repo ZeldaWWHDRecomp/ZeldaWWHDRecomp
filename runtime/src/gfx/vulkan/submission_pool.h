@@ -5,6 +5,8 @@
 //
 //   WWHD_VK_SUBMISSION_POOL=N      N slots at start, 4..16 (default 4)
 //   WWHD_VK_SUBMISSION_POOL8=1/0   the older name: 1 = 8 slots, 0 = 4; WWHD_VK_SUBMISSION_POOL wins
+// The count is the slots in rotation: while "Faster rendering" holds the logic pass's slot out of it (with_held), one
+// more is created (at most kMaxSlots), and the default rotates 5 instead of 4 (6 slots in all).
 //
 // The ring grows past its start size (up to kMaxSlots in all) only while a captured, not yet
 // submitted command tail holds the next slot. Pure functions, tested by submission_pool_test.cpp.
@@ -52,6 +54,18 @@ inline Choice choose(const char* value, const char* alias) {
         }
     }
     return c;
+}
+
+// The slots created at start for a ring of SLOTS rotating ones (choose()) while a slot is held out of the rotation (the
+// decomp build's "Faster rendering", cheapib b1 with WWHD_CHEAPIB_B1_SKIP: the logic pass's slot stays held for its
+// in-between frames, issue #721): one more for the held slot, and a default size (EXPLICIT false: no variable chose it)
+// rotates at least kHeldRotation, since the cheap in-between frames run further ahead of the GPU than full ones (Mac,
+// 240 fps: 0.07-0.09 ms of slot waits per frame with 4 rotating, 0.005 with 5). At most kMaxSlots in all.
+constexpr unsigned kHeldRotation = 5;
+inline unsigned with_held(unsigned slots, bool held, bool explicitSize) {
+    if (!held) return slots;
+    const unsigned rotating = explicitSize || slots >= kHeldRotation ? slots : kHeldRotation;
+    return rotating < kMaxSlots ? rotating + 1 : kMaxSlots;
 }
 
 // The ring step after an asynchronous submission: the slot after `active`, or, when that slot still

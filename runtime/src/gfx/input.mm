@@ -1,3 +1,4 @@
+#include "../test_input.h"
 #include "file_select_quit.h"
 #include "platform/process_peak_rss.h"
 #include "platform/present_observer.h"
@@ -22,6 +23,8 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include <Carbon/Carbon.h>  // kVK_* key codes
 
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <atomic>
 #include <cstdlib>
 #include <mutex>
@@ -37,6 +40,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "../game_hooks.h"
 #include "../rumble.h"
 #include "../motion/motion.h"
+#include "../remote_pad/remote_pad.h"
 #include "../overlay/overlay.h"
 #include "../overlay/release_gate.h"
 #include "../fixed_seed.h"
@@ -51,11 +55,12 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #ifdef WWHD_HAS_IOKIT
 #import <IOKit/hid/IOHIDManager.h>
 #import <IOKit/hid/IOHIDKeys.h>
+#include "platform/gc_adapter_hid.h"
 #include "platform/hid_gamepad.h"
 #endif
 
 namespace gfx { void request_capture(); bool menu_hotkey(uint16_t keyCode); bool controls_window_is_key(); bool text_input_key(void* event); }
-namespace mods { void filter_pad(input::PadState& s); bool host_key_down(uint16_t code); void update_gyro_mouse(); }  // mods/
+namespace mods { void filter_pad(input::PadState& s); bool host_key_down(uint16_t code); void update_mouse(); void note_controller_input(bool active); }  // mods/
 
 namespace input {
 
@@ -74,8 +79,9 @@ bool gameplay_focused() { return g_gameplay_focus.load(std::memory_order_relaxed
 bool window_focused() { return g_window_focus.load(std::memory_order_relaxed); }
 // ---- controllers in the background (issue #267)
 // GameController.framework stops sending controller input to an app that is not in front unless
-// GCController.shouldMonitorBackgroundEvents is set (macOS 11.3+); Controls > "Controller input when
-// the game isn't focused" sets it. Keyboard and mouse are released on focus loss either way.
+// GCController.shouldMonitorBackgroundEvents is set (macOS 11.3+); Controls > "Controller input in the
+// background" sets it. Keyboard and mouse are released on focus loss either way. Any window of the app in
+// front counts as focused (the TV window, the GamePad window, the controls window: issue #406).
 bool background_controllers() { return input_map::background_controllers(); }
 static void apply_background_controllers() {  // main thread
     static int applied = -1;
@@ -83,7 +89,7 @@ static void apply_background_controllers() {  // main thread
     if (applied == (int)on) return;
     if (@available(macOS 11.3, *)) GCController.shouldMonitorBackgroundEvents = on;
     else if (on) LOG("[input] controller input in the background needs macOS 11.3 or later");
-    if (applied >= 0 || on) LOG("[input] controller input while the game isn't focused: %s", on ? "on" : "off");
+    if (applied >= 0 || on) LOG("[input] controller input in the background: %s", on ? "on" : "off");
     applied = on;
 }
 static PadState g_pad;  // controller part, refreshed on the main thread
@@ -112,7 +118,9 @@ static bool g_script_keys[256];
 static PadState keyboard_state(bool use_host) {
     bool keys[256];
     for (int i = 0; i < 256; i++) keys[i] = (use_host && g_keys[i]) || g_script_keys[i];
-    return g_mouse_bindings.read(input_map::current(), use_host && mods::mouse_captured() && !overlay::captures(), keys, screenshot::key_down, !mods::first_person_wheel());
+    // (a test run's posted mouse events, WWHD_TEST_POST_MOUSE, take the real path: their bound buttons press too)
+    static const bool posted_mouse = getenv("WWHD_TEST_POST_MOUSE") != nullptr;
+    return g_mouse_bindings.read(input_map::current(), (use_host || posted_mouse) && mods::mouse_bindings_on() && !overlay::captures(), keys, screenshot::key_down, !mods::mouse_wheel_owned());
 }
 
 static input_map::AppleFaceLayout controller_face_layout(GCController* c) {
@@ -120,9 +128,66 @@ static input_map::AppleFaceLayout controller_face_layout(GCController* c) {
 }
 
 static bool gamecube_controller(GCController* c) {
-    NSString* category = c.productCategory.lowercaseString;
-    NSString* vendor = c.vendorName.lowercaseString;
-    return [category containsString:@"gamecube"] || [vendor containsString:@"gamecube"];
+    return input_map::gamecube_named(c.vendorName.UTF8String, c.productCategory.UTF8String);
+}
+
+// A pad macOS lists without the extended gamepad profile (issue #556: a GameCube adapter showed in the
+// Controls window, which lists every GCController, but not in the settings overlay or the game). Its
+// inputs are read by element name from the physical input profile every GCController has (macOS 11),
+// else from the micro gamepad profile. Elements with names we don't know stay unread; the connect log
+// (log_controller) lists them.
+static bool profile_values(GCController* c, float* v) {
+    using namespace input_map;
+    auto put = [&](int p, float x) { if (p != kPadNone && x > v[p]) v[p] = x; };
+    auto press = [](GCControllerButtonInput* in) { return in.isPressed ? std::max(in.value, 0.51f) : std::min(in.value, 0.5f); };
+    auto pad4 = [&](GCControllerDirectionPad* d, int up, int down, int left, int right) {
+        const float x = d.xAxis.value, y = d.yAxis.value;
+        put(right, std::max(x, 0.f)); put(left, std::max(-x, 0.f));
+        put(up, std::max(y, 0.f)); put(down, std::max(-y, 0.f));
+    };
+    if (@available(macOS 11.0, *)) {
+        GCPhysicalInputProfile* prof = c.physicalInputProfile;
+        if (!prof) return false;
+        const auto layout = controller_face_layout(c);
+        for (NSString* name in prof.buttons) {
+            const int p = apple_button_input(name.UTF8String);
+            if (p != kPadNone) put(apple_face_input(layout, p), press(prof.buttons[name]));
+        }
+        for (NSString* name in prof.dpads) {
+            GCControllerDirectionPad* d = prof.dpads[name];
+            switch (apple_dpad_kind(name.UTF8String)) {
+                case AppleDpad::kDpad: pad4(d, kPadDUp, kPadDDown, kPadDLeft, kPadDRight); break;
+                case AppleDpad::kLeftStick: pad4(d, kPadLSUp, kPadLSDown, kPadLSLeft, kPadLSRight); break;
+                case AppleDpad::kRightStick: pad4(d, kPadRSUp, kPadRSDown, kPadRSLeft, kPadRSRight); break;
+                case AppleDpad::kNone: break;
+            }
+        }
+        return true;
+    }
+    GCMicroGamepad* m = c.microGamepad;
+    if (!m) return false;
+    put(kPadA, press(m.buttonA)); put(kPadX, press(m.buttonX));
+    if (m.buttonMenu) put(kPadMenu, press(m.buttonMenu));
+    pad4(m.dpad, kPadDUp, kPadDDown, kPadDLeft, kPadDRight);
+    return true;
+}
+
+// once per connect: what macOS reports about a controller, for bug reports (which profile it has, and
+// the element names of one without the extended gamepad profile)
+static void log_controller(GCController* c) {
+    if (!c) return;
+    NSString* kind = c.extendedGamepad ? @"extended gamepad" : c.microGamepad ? @"micro gamepad" : @"physical input profile only";
+    NSMutableArray* names = [NSMutableArray array];
+    if (@available(macOS 11.0, *)) {
+        if (!c.extendedGamepad && c.physicalInputProfile) {
+            for (NSString* n in c.physicalInputProfile.buttons) [names addObject:n];
+            for (NSString* n in c.physicalInputProfile.dpads) [names addObject:n];
+            for (NSString* n in c.physicalInputProfile.axes) [names addObject:n];
+        }
+    }
+    LOG("[input] controller connected: \"%s\" (category \"%s\", %s)%s%s", c.vendorName.UTF8String ?: "",
+        c.productCategory.UTF8String ?: "", kind.UTF8String, names.count ? ", elements: " : "",
+        names.count ? [names componentsJoinedByString:@", "].UTF8String : "");
 }
 
 // every mappable controller input of one controller, 0..1; false: not a gamepad
@@ -131,7 +196,7 @@ static bool device_values(GCController* c, float* v) {
     for (int i = 0; i < kPadCount; i++) v[i] = 0;
     auto put = [&](int p, float x) { if (x > v[p]) v[p] = x; };
     GCExtendedGamepad* g = c.extendedGamepad;
-    if (!g) return false;
+    if (!g) return profile_values(c, v);
     {
         const auto layout = controller_face_layout(c);
         auto b = [&](GCControllerButtonInput* in, int p) {
@@ -140,7 +205,7 @@ static bool device_values(GCController* c, float* v) {
         b(g.buttonA, kPadA); b(g.buttonB, kPadB); b(g.buttonX, kPadX); b(g.buttonY, kPadY);
         b(g.leftShoulder, kPadLB); b(g.rightShoulder, kPadRB);
         b(g.leftTrigger, kPadLT); b(g.rightTrigger, kPadRT);
-        b(g.buttonMenu, kPadMenu); b(g.buttonOptions, kPadOptions); b(g.buttonHome, kPadHome);
+        b(g.buttonMenu, kPadMenu); b(g.buttonOptions, kPadOptions); if (input_map::home_button() != input_map::Mapping::HomeButton::kOff) b(g.buttonHome, kPadHome);  // #757: no Gaming Mode here
         if (@available(macOS 12.0, *)) b(c.physicalInputProfile.buttons[GCInputButtonShare], kPadCapture);
         if (@available(macOS 11.0, *)) {
             b(c.physicalInputProfile.buttons[GCInputXboxPaddleOne], kPadRightPaddle1);
@@ -173,6 +238,12 @@ static std::string pad_name(GCController* c);
 // per-device pad positions as the GCController pads; a pad GameController supports is skipped (see
 // io_add), so nothing is read twice. The mapping lives in platform/hid_gamepad.h so it is testable.
 //
+// PC-mode GameCube adapters (0079:1843/1844/1846, issue #556) are read here too, from their raw input
+// reports in SDL's layout (platform/gc_adapter_hid.h), one pad per adapter port: GameController
+// supports them only as a bare HID pad with the wrong buttons and stick ranges, so that GCController
+// is left out (io_shadowed) and the adapter is not read twice. WWHD_HID_DUMP=1 logs each matched
+// device's HID elements once and its raw values on change, for reports from hardware we don't have.
+//
 // Values arrive through the input-value callback, and the whole reader runs on the main run loop
 // (the manager is scheduled there, the pad is polled from the main-thread timer), so no lock is
 // needed for the pads.
@@ -187,6 +258,16 @@ struct IokitPad {
     hid_gamepad::Hat hat;
     bool input_seen = false;
     bool virtualPad = false;               // "HIDVirtualDevice": a software pad that may duplicate a real one
+    // PC-mode GameCube adapter (issue #556): read from its input reports, one pad per port
+    bool gc_adapter = false;
+    std::string product_name;              // the HID product string as it is (GameController names its pad so)
+    gc_adapter_hid::Adapter gc;
+    std::vector<uint8_t> report;           // the input report buffer IOKit fills
+    bool odd_report_logged = false;
+    // WWHD_HID_DUMP
+    std::vector<uint8_t> dumped;           // the report last logged
+    gc_adapter_hid::DumpLimiter dump_reports, dump_values{0, 3000};
+    std::map<uint32_t, long> dumped_values;  // per element cookie: the value last logged
 };
 static std::vector<IokitPad*> g_io_pads;
 static IOHIDManagerRef g_io_manager = nullptr;  // process lifetime: the reader lives until the app exits
@@ -198,8 +279,65 @@ static bool steam_controller(GCController* c) {
     return [name containsString:@"steam controller"];
 }
 
+static bool hid_dump() {
+    static const bool on = [] { const char* v = getenv("WWHD_HID_DUMP"); return v && *v && strcmp(v, "0"); }();
+    return on;
+}
+static uint64_t now_ms() { return uint64_t(CACurrentMediaTime() * 1000.0); }
+static const char* element_type(IOHIDElementType t) {
+    switch (t) {
+        case kIOHIDElementTypeInput_Misc: return "misc";
+        case kIOHIDElementTypeInput_Button: return "button";
+        case kIOHIDElementTypeInput_Axis: return "axis";
+        case kIOHIDElementTypeInput_ScanCodes: return "scancodes";
+        case kIOHIDElementTypeOutput: return "output";
+        case kIOHIDElementTypeFeature: return "feature";
+        case kIOHIDElementTypeCollection: return "collection";
+        default: return "other";
+    }
+}
+// WWHD_HID_DUMP: every element of one matched device, once (usage page/usage, logical range, which report)
+static void io_dump_elements(IOHIDDeviceRef dev, const std::string& name, int vendor, int product) {
+    long max_report = 0;
+    if (CFNumberRef n = (CFNumberRef)IOHIDDeviceGetProperty(dev, CFSTR(kIOHIDMaxInputReportSizeKey))) CFNumberGetValue(n, kCFNumberLongType, &max_report);
+    CFArrayRef els = IOHIDDeviceCopyMatchingElements(dev, nullptr, 0);
+    LOG("[input] HID dump: \"%s\" vendor %04X product %04X, max input report %ld bytes, %ld elements", name.c_str(),
+        vendor, product, max_report, els ? (long)CFArrayGetCount(els) : 0L);
+    if (!els) return;
+    for (CFIndex i = 0; i < CFArrayGetCount(els); i++) {
+        IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(els, i);
+        LOG("[input] HID dump element %ld: %s page 0x%02X usage 0x%02X logical %ld..%ld report ID %u, %u x %u bits, cookie %u",
+            (long)i, element_type(IOHIDElementGetType(e)), (unsigned)IOHIDElementGetUsagePage(e), (unsigned)IOHIDElementGetUsage(e),
+            (long)IOHIDElementGetLogicalMin(e), (long)IOHIDElementGetLogicalMax(e), (unsigned)IOHIDElementGetReportID(e),
+            (unsigned)IOHIDElementGetReportCount(e), (unsigned)IOHIDElementGetReportSize(e), (unsigned)IOHIDElementGetCookie(e));
+    }
+    CFRelease(els);
+}
+// WWHD_HID_DUMP: one element's new value (IOKit reports changes only): every button change, an axis
+// once it moved 8 counts from the value last logged or reached an end of its range; 3000 lines at most
+static void io_dump_value(IokitPad* p, IOHIDValueRef value) {
+    if (!hid_dump()) return;
+    IOHIDElementRef e = IOHIDValueGetElement(value);
+    const long v = (long)IOHIDValueGetIntegerValue(value);
+    const long mn = (long)IOHIDElementGetLogicalMin(e), mx = (long)IOHIDElementGetLogicalMax(e);
+    const auto [it, first] = p->dumped_values.try_emplace((uint32_t)IOHIDElementGetCookie(e), v);
+    if (!first) {
+        const bool small = mx - mn > 1 && std::labs(v - it->second) < 8 && v != mn && v != mx;
+        if (v == it->second || small) return;
+        it->second = v;
+    }
+    if (!p->dump_values.allow(now_ms())) return;
+    LOG("[input] HID dump value: %s page 0x%02X usage 0x%02X (cookie %u) = %ld (logical %ld..%ld)%s", p->name.c_str(),
+        (unsigned)IOHIDElementGetUsagePage(e), (unsigned)IOHIDElementGetUsage(e), (unsigned)IOHIDElementGetCookie(e), v, mn, mx,
+        p->dump_values.exhausted() ? " (dump limit reached)" : "");
+}
+static void io_dump_value_cb(void* ctx, IOReturn r, void*, IOHIDValueRef value) {
+    if (r == kIOReturnSuccess && value) io_dump_value((IokitPad*)ctx, value);
+}
+
 static void io_value(void* ctx, IOReturn r, void* sender, IOHIDValueRef value) {
     if (r != kIOReturnSuccess || !value) return;
+    io_dump_value((IokitPad*)ctx, value);
     IOHIDElementRef e = IOHIDValueGetElement(value);
     const IOHIDElementType type = IOHIDElementGetType(e);
     if (type < kIOHIDElementTypeInput_Misc || type > kIOHIDElementTypeInput_ScanCodes) return;
@@ -234,6 +372,72 @@ static std::string io_string(IOHIDDeviceRef dev, CFStringRef key) {
         CFStringGetCString((CFStringRef)s, buf, sizeof buf, kCFStringEncodingUTF8);
     return buf;
 }
+static std::string io_port_name(const IokitPad* p, int port) {
+    return p->name + " (port " + std::to_string(port + 1) + ")";
+}
+// one adapter report (the report ID byte first when the descriptor numbers them): the port it is for
+static void io_report(void* ctx, IOReturn r, void*, IOHIDReportType, uint32_t report_id, uint8_t* report, CFIndex len) {
+    if (r != kIOReturnSuccess || !report || len <= 0) return;
+    IokitPad* p = (IokitPad*)ctx;
+    bool changed = false;
+    const int port = p->gc.feed(report, (size_t)len, &changed);
+    if (hid_dump() && !(p->dumped.size() == (size_t)len && std::equal(p->dumped.begin(), p->dumped.end(), report)) &&
+        p->dump_reports.allow(now_ms())) {
+        p->dumped.assign(report, report + len);
+        LOG("[input] HID dump report: %s ID %u, %ld bytes: %s -> %s%s", p->name.c_str(), (unsigned)report_id, (long)len,
+            gc_adapter_hid::hex(report, (size_t)len).c_str(),
+            port < 0 ? "not a pad report" : ("port " + std::to_string(port + 1) + ": " + gc_adapter_hid::describe(p->gc.ports[port].raw)).c_str(),
+            p->dump_reports.exhausted() ? " (dump limit reached)" : "");
+    }
+    if (port < 0) {
+        if (!p->odd_report_logged)
+            LOG("[input] GameCube adapter: a %ld-byte report (ID %u) is not a pad report this reader knows; "
+                "WWHD_HID_DUMP=1 logs it", (long)len, (unsigned)report_id);
+        p->odd_report_logged = true;
+        return;
+    }
+    if (changed) {
+        LOG("[input] GameCube adapter %s: %s", p->gc.ports[port].listed(port) ? "controller connected" : "controller disconnected",
+            io_port_name(p, port).c_str());
+        note_dominant_labels();
+    }
+}
+// A PC-mode GameCube adapter (issue #556): read from its reports, in the layout SDL reads it with
+static void io_add_gc_adapter(IOHIDDeviceRef dev, const std::string& name, const std::string& maker, int v, int pr) {
+    // the axes' byte encoding from the descriptor's stick X element (0..255 on the adapters SDL knows)
+    gc_adapter_hid::AxisRange range;
+    if (CFArrayRef els = IOHIDDeviceCopyMatchingElements(dev, nullptr, 0)) {
+        for (CFIndex i = 0; i < CFArrayGetCount(els); i++) {
+            IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(els, i);
+            if (IOHIDElementGetUsagePage(e) == 0x01 && IOHIDElementGetUsage(e) == 0x30) {
+                range = gc_adapter_hid::axis_range((long)IOHIDElementGetLogicalMin(e), (long)IOHIDElementGetLogicalMax(e));
+                break;
+            }
+        }
+        CFRelease(els);
+    }
+    if (const IOReturn o = IOHIDDeviceOpen(dev, kIOHIDOptionsTypeNone); o != kIOReturnSuccess) {
+        LOG("[input] IOKit HID device open failed: \"%s\" (vendor %04X product %04X): 0x%X", name.c_str(), v, pr, (unsigned)o);
+        return;
+    }
+    long max_report = 0;
+    if (CFNumberRef n = (CFNumberRef)IOHIDDeviceGetProperty(dev, CFSTR(kIOHIDMaxInputReportSizeKey))) CFNumberGetValue(n, kCFNumberLongType, &max_report);
+    auto* p = new IokitPad();
+    p->dev = (IOHIDDeviceRef)CFRetain(dev);
+    p->vendor = (uint16_t)v; p->product = (uint16_t)pr;
+    p->gc_adapter = true;
+    p->product_name = name;
+    p->name = name.empty() ? "GameCube Controller Adapter" : name;
+    p->gc.range = range;
+    p->report.assign((size_t)std::clamp(max_report, 64L, 4096L), 0);
+    IOHIDDeviceRegisterInputReportCallback(dev, p->report.data(), (CFIndex)p->report.size(), io_report, p);
+    if (hid_dump()) IOHIDDeviceRegisterInputValueCallback(dev, io_dump_value_cb, p);
+    LOG("[input] IOKit HID GameCube adapter connected: \"%s\" (manufacturer \"%s\", vendor %04X product %04X, PC mode, "
+        "axes %d..%d): read from its reports, GameController's copy set aside", name.c_str(), maker.c_str(), v, pr,
+        range.min, range.max);
+    g_io_pads.push_back(p);
+    note_dominant_labels();
+}
 static void io_add(IOHIDDeviceRef dev) {
     for (const auto* p : g_io_pads) if (p->dev == dev) return;
     int v = 0, pr = 0;
@@ -256,6 +460,11 @@ static void io_add(IOHIDDeviceRef dev) {
     // A joystick's Z/Rz axes can rest at their midpoint. Reading those as Xbox triggers would
     // press LT/RT at rest. No mapping is inferred for unknown physical or software devices.
     const hid_gamepad::Admission adm = hid_gamepad::admit(id);
+    if (hid_dump()) io_dump_elements(dev, name, v, pr);
+    if (adm == hid_gamepad::Admission::kGameCubeAdapter) {
+        io_add_gc_adapter(dev, name, maker, v, pr);
+        return;
+    }
     if (adm != hid_gamepad::Admission::kSteamVirtual) {
         LOG("[input] IOKit HID device ignored: \"%s\" (manufacturer \"%s\", vendor %04X product %04X, %s): %s",
             name.c_str(), maker.c_str(), v, pr, virtualPad ? "virtual" : "physical", hid_gamepad::ignore_reason(adm));
@@ -295,6 +504,8 @@ static void io_remove(IOHIDDeviceRef dev) {
     for (auto it = g_io_pads.begin(); it != g_io_pads.end(); ++it) {
         if ((*it)->dev != dev) continue;
         IOHIDDeviceRegisterInputValueCallback(dev, nullptr, nullptr);
+        if ((*it)->gc_adapter)
+            IOHIDDeviceRegisterInputReportCallback(dev, (*it)->report.data(), (CFIndex)(*it)->report.size(), nullptr, nullptr);
         IOHIDDeviceClose(dev, kIOHIDOptionsTypeNone);
         LOG("[input] IOKit HID controller disconnected: %s", (*it)->name.c_str());
         CFRelease((*it)->dev);
@@ -304,15 +515,47 @@ static void io_remove(IOHIDDeviceRef dev) {
         break;
     }
 }
+// the IOKit pad behind a device id; port: the adapter port (GameCube adapters, whose ports are
+// dev + 0..3: the device pointer is aligned, so these never meet another device's), else -1
+static IokitPad* io_pad_for(uintptr_t id, int* port = nullptr) {
+    for (IokitPad* p : g_io_pads) {
+        const uintptr_t base = (uintptr_t)p->dev;
+        if (!p->gc_adapter ? id == base : (id >= base && id < base + gc_adapter_hid::kPorts)) {
+            if (port) *port = p->gc_adapter ? int(id - base) : -1;
+            return p;
+        }
+    }
+    return nullptr;
+}
 static std::string io_device_name(uintptr_t id) {
-    for (IokitPad* p : g_io_pads) if ((uintptr_t)p->dev == id) return p->name;
+    int port = -1;
+    if (IokitPad* p = io_pad_for(id, &port)) return port >= 0 ? io_port_name(p, port) : p->name;
     return "HID controller";
+}
+// GameController's copy of an adapter read here (issue #556), left out so it is not read twice
+static bool io_shadowed(GCController* c) {
+    for (const IokitPad* p : g_io_pads)
+        if (p->gc_adapter && gc_adapter_hid::shadows(c.vendorName.UTF8String ?: "", c.productCategory.UTF8String ?: "",
+                                                     c.extendedGamepad != nil, p->product_name))
+            return true;
+    return false;
 }
 // every IOKit pad's values, keyed by the device pointer (distinct from a GCController's pointer); a
 // null goes into pads for each, so the per-device loops stay parallel with the GCController ones
 static void io_devices_values(std::vector<std::pair<uintptr_t, overlay::PadValues>>& out, std::vector<GCController*>* pads) {
     using namespace input_map;
     for (IokitPad* p : g_io_pads) {
+        if (p->gc_adapter) {  // one pad per adapter port in use
+            for (int port = 0; port < gc_adapter_hid::kPorts; port++) {
+                if (!p->gc.ports[port].listed(port)) continue;
+                overlay::PadValues d;
+                gc_adapter_hid::port_values(p->gc.ports[port], d.data());
+                if (!NSApp.isActive && !background_controllers()) d.fill(0.f);
+                out.emplace_back((uintptr_t)p->dev + port, d);
+                if (pads) pads->push_back(nil);
+            }
+            continue;
+        }
         overlay::PadValues d;
         float* v = d.data();
         for (int i = 0; i < kPadCount; i++) v[i] = 0;
@@ -372,6 +615,7 @@ static std::vector<std::pair<uintptr_t, overlay::PadValues>> devices_values(std:
     for (GCController* c in [GCController controllers]) {
 #ifdef WWHD_HAS_IOKIT
         if (hid_gamepad::replace_steam_source(steam_controller(c), steam_count, virtual_count, virtual_input)) continue;
+        if (io_shadowed(c)) continue;  // a GameCube adapter read through IOKit (issue #556)
 #endif
         overlay::PadValues d;
         if (device_values(c, d.data())) {
@@ -385,11 +629,30 @@ static std::vector<std::pair<uintptr_t, overlay::PadValues>> devices_values(std:
 #ifdef WWHD_HAS_IOKIT
     io_devices_values(out, pads);
 #endif
+    // the iPhone GamePad's controller (remote_pad.h): kept while the game is in the background, since
+    // the phone is played away from this computer's keyboard and window
+    if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.controller) {
+        overlay::PadValues d;
+        remote_pad::pad_values(r.input, d.data());
+        // the phone sends GameController's buttonA..Y as they are; positions as for a pad on this computer
+        if (const auto layout = input_map::apple_face_layout(r.info.category.c_str(), r.info.vendor.c_str());
+            layout != input_map::AppleFaceLayout::kStandard) {
+            const overlay::PadValues raw = d;
+            for (int p = input_map::kPadA; p <= input_map::kPadY; p++) d[input_map::apple_face_input(layout, p)] = raw[p];
+        }
+        out.emplace_back((uintptr_t)remote_pad::kDeviceId, d);
+        if (pads) pads->push_back(nil);
+    }
     return out;
 }
+// the name a controller's bindings are kept under (Controls), for the pads without a GCController
+static std::string other_device_name(uintptr_t id) {
+    return id == (uintptr_t)remote_pad::kDeviceId ? std::string(remote_pad::kControllerName) : io_device_name(id);
+}
 static std::string pad_name(GCController* c) {
-    NSString* n = c.vendorName ?: c.productCategory;
-    return n ? std::string(n.UTF8String) : std::string();
+    NSString* n = c.vendorName.length ? c.vendorName : c.productCategory;
+    // as the Controls window names it (a pad that names nothing would otherwise be listed blank)
+    return n.length ? std::string(n.UTF8String) : std::string("Controller");
 }
 
 // every mappable controller input, 0..1, the strongest over all connected controllers
@@ -414,28 +677,24 @@ static input_map::FaceLabel button_letter(GCControllerButtonInput* in) {
     return input_map::face_label_from_text(s.UTF8String);
 }
 
-// A pad whose buttons do not name themselves (older MFi, some HID): guess the family from what it
-// says it is. Xbox/PlayStation letters sit where the letters are; Nintendo's are the other way.
-static void family_letters(GCController* c, input_map::FaceLabel out[4]) {
-    using FL = input_map::FaceLabel;
-    NSString* who = [NSString stringWithFormat:@"%@ %@", c.vendorName ?: @"", c.productCategory ?: @""].lowercaseString;
-    const bool nintendo = controller_face_layout(c) == input_map::AppleFaceLayout::kNintendo;
-    BOOL playstation = [who containsString:@"sony"] || [who containsString:@"dualsense"] ||
-                       [who containsString:@"dualshock"] || [who containsString:@"playstation"];
-    BOOL xboxish = [who containsString:@"xbox"] || [who containsString:@"microsoft"] ||
-                   [who containsString:@"steam"] || [who containsString:@"stadia"] || [who containsString:@"luna"];
-    if (nintendo) {
-        out[0] = FL::kB; out[1] = FL::kA; out[2] = FL::kY; out[3] = FL::kX;  // south, east, west, north
-    } else if (playstation) {  // the Xbox letters' places; the in-game prompts show the shapes (#143)
-        out[0] = FL::kCross; out[1] = FL::kCircle; out[2] = FL::kSquare; out[3] = FL::kTriangle;
-    } else if (xboxish) {
-        out[0] = FL::kA; out[1] = FL::kB; out[2] = FL::kX; out[3] = FL::kY;
-    }
-}
-
 // Connect order of the pads we have seen: GameController's own list is not that order, and the
 // Automatic preset follows the first pad still connected.
 static NSMutableArray<GCController*>* g_connect_order;
+
+// What a controller has printed on its face buttons, in the order kPadA, kPadB, kPadX, kPadY
+static void controller_labels(GCController* c, input_map::FaceLabel labels[4]) {
+    using FL = input_map::FaceLabel;
+    GCExtendedGamepad* g = c.extendedGamepad;
+    GCControllerButtonInput* face[4] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY};  // framework element order
+    bool any = false;
+    for (int i = 0; i < 4; i++) {
+        labels[i] = button_letter(face[i]);
+        any |= labels[i] != FL::kUnknown;
+    }
+    input_map::apple_face_labels(controller_face_layout(c), labels);
+    // nothing printed we can read: guess the family
+    if (!any) input_map::family_face_labels(c.vendorName.UTF8String, c.productCategory.UTF8String, labels);
+}
 
 static void note_dominant_labels() {
     using FL = input_map::FaceLabel;
@@ -444,17 +703,7 @@ static void note_dominant_labels() {
     for (GCController* c in [g_connect_order copy]) {
         if (c.extendedGamepad) { dominant = c; break; }
     }
-    if (dominant) {
-        GCExtendedGamepad* g = dominant.extendedGamepad;
-        GCControllerButtonInput* face[4] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY};  // framework element order
-        bool any = false;
-        for (int i = 0; i < 4; i++) {
-            labels[i] = button_letter(face[i]);
-            any |= labels[i] != FL::kUnknown;
-        }
-        input_map::apple_face_labels(controller_face_layout(dominant), labels);
-        if (!any) family_letters(dominant, labels);  // nothing printed we can read: guess the family
-    }
+    if (dominant) controller_labels(dominant, labels);
 #ifdef WWHD_HAS_IOKIT
     // no GameController pad: claim Xbox labels for the pad we know is Xbox-labelled (Steam's)
     else if (io_xbox_labels()) {
@@ -462,9 +711,21 @@ static void note_dominant_labels() {
     }
 #endif
     input_map::note_face_labels(labels);
-    input_map::note_gamecube(gamecube_controller(dominant));
     auto mapping = input_map::current();
     bool changed = false;
+    bool io_gamecube = false;
+#ifdef WWHD_HAS_IOKIT
+    // PC-mode GameCube adapter ports (issue #556): the GameCube layout for each, as for a GameCube GCController
+    for (const IokitPad* p : g_io_pads) {
+        if (!p->gc_adapter) continue;
+        for (int port = 0; port < gc_adapter_hid::kPorts; port++) {
+            if (!p->gc.ports[port].listed(port)) continue;
+            io_gamecube = true;
+            changed |= input_map::auto_gamecube(mapping, "", io_port_name(p, port), true, true);
+        }
+    }
+#endif
+    input_map::note_gamecube(dominant ? gamecube_controller(dominant) : io_gamecube);
     for (GCController* c in [g_connect_order copy])
         if (c.extendedGamepad)
             changed |= input_map::auto_gamecube(mapping, "", pad_name(c), gamecube_controller(c), true);
@@ -504,7 +765,7 @@ void release_keys() {
 struct HapticPad {
     __strong GCController* controller = nil;
     __strong CHHapticEngine* engine = nil;
-    __strong id<CHHapticAdvancedPatternPlayer> player = nil;
+    __strong id<CHHapticPatternPlayer> player = nil;
     float last = 0.f;
     bool ready = false;
     double retry_after = 0;
@@ -567,8 +828,11 @@ static void haptic_stop(GCController* c) {
         return;
     }
 }
-// Keep one looping player while rumble is nonzero, and update its intensity in place. Zero
-// always stops immediately, including a final strength change smaller than the update epsilon.
+// Keep one player while rumble is nonzero, and update its intensity in place. Zero always stops
+// immediately, including a final strength change smaller than the update epsilon.
+// N.B. A controller's haptics rejects the loopable advanced player
+// (createAdvancedPlayerWithPattern fails with ServerInitFailed), so a long continuous event
+// stands in for its loop and the plain player is used.
 static void haptic_apply(HapticPad& h, float level) {
     if (!std::isfinite(level) || level <= 0.f) {
         NSError* error = nil;
@@ -598,14 +862,12 @@ static void haptic_apply(HapticPad& h, float level) {
     if (!h.player) {
         CHHapticEventParameter* intensity = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:1.f];
         CHHapticEventParameter* sharpness = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:0.5];
-        CHHapticEvent* event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[intensity, sharpness] relativeTime:0 duration:1.0];
+        CHHapticEvent* event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[intensity, sharpness] relativeTime:0 duration:3600.0];
         CHHapticPattern* pattern = [[CHHapticPattern alloc] initWithEvents:@[event] parameters:@[] error:&err];
         if (pattern) {
-            operation = "create advanced player";
-            h.player = [h.engine createAdvancedPlayerWithPattern:pattern error:&err];
+            operation = "create player";
+            h.player = [h.engine createPlayerWithPattern:pattern error:&err];
         }
-        h.player.loopEnabled = YES;
-        h.player.loopEnd = 1.0;
         created = true;
     }
     if (h.player && (created || std::fabs(level - h.last) >= 0.001f)) {
@@ -635,7 +897,7 @@ static void haptic_tick() {
     float level = std::max(0.f, std::min(1.f, rumble::host_level(1000000 / 60)));
     // as on the SDL hosts (input_sdl.cpp): the game cannot stop the motors from there while the
     // settings overlay holds the input, and they stay still while the app is not focused, unless
-    // "Controller input when the game isn't focused" is on
+    // "Controller input in the background" is on
     if (overlay::is_open() || !(window_focused() || background_controllers())) level = 0.f;
     for (auto& h : g_haptics) haptic_apply(h, level);
 }
@@ -829,6 +1091,8 @@ void init() {
 #ifdef WWHD_HAS_IOKIT
     iokit_input_init();  // HID gamepads GameController.framework does not surface (Steam Input's pad)
 #endif
+    remote_pad::set_host_supported();  // Settings > Controls offers the iPhone GamePad
+    remote_pad::start_from_env();      // WWHD_REMOTE_PAD=1 keeps it on (else the setting decides)
     NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged;
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent*(NSEvent* e) {
         // keep Cmd-Q etc.; in an overlay text field the editing shortcuts (Cmd+A/C/V/X/Z) go to the overlay
@@ -890,11 +1154,12 @@ void init() {
     [GCController startWirelessControllerDiscoveryWithCompletionHandler:nil];
     // the Automatic face preset follows the pad that was plugged in first (issue #78 follow-up)
     g_connect_order = [NSMutableArray array];
-    for (GCController* c in [GCController controllers]) { [g_connect_order addObject:c]; haptic_start(c); }
+    for (GCController* c in [GCController controllers]) { [g_connect_order addObject:c]; haptic_start(c); log_controller(c); }
     NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
     [nc addObserverForName:GCControllerDidConnectNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification* n) {
         GCController* c = n.object;
         if (c && ![g_connect_order containsObject:c]) [g_connect_order addObject:c];
+        log_controller(c);
         haptic_start(c);
         note_dominant_labels();
     }];
@@ -925,6 +1190,7 @@ void init() {
         }
         const input_map::Mapping current = input_map::current();
         input_map::consume_shortcut_buttons(current, v, game);
+        overlay::hold_select_for_settings(~0ull, game);
         PadState s;
         if (current.controllers.empty() && !current.preset.saved && !current.preset.gamecube) {
             s = input_map::controller_state(current, game);
@@ -935,10 +1201,11 @@ void init() {
             });
             for (size_t i = 0; i < gated.size(); i++) {
                 input_map::consume_shortcut_buttons(current, v, gated[i].data());
+                overlay::hold_select_for_settings(uint64_t(devices[i].first), gated[i].data());
                 auto& gate = start_gates[devices[i].first];
                 if (overlay::captures()) gate = {};
                 s = input_map::combine(s, gate.read(input_map::view_for(current,
-                    input_map::profile_index(current, "", pads[i] ? pad_name(pads[i]) : io_device_name(devices[i].first))), gated[i].data()));
+                    input_map::profile_index(current, "", pads[i] ? pad_name(pads[i]) : other_device_name(devices[i].first))), gated[i].data()));
             }
         }
         // the one in use, the setup offer on a new controller's first press, Controller details
@@ -947,12 +1214,34 @@ void init() {
         std::vector<ControllerInfo> infos;
         for (size_t i = 0; i < devices.size(); i++) {
             GCController* c = pads[i];
-            const std::string name = c ? pad_name(c) : io_device_name(devices[i].first);
+            const std::string name = c ? pad_name(c) : other_device_name(devices[i].first);
             bool pressed = false;
             for (int p = 1; p < input_map::kPadCount; p++) pressed |= devices[i].second[p] > 0.6f;
-            if (pressed && devices[i].first != active) {
+            // its face labels, for Controller details and Automatic prompts (issue #459)
+            input_map::FaceLabel labels[4] = {};
+            bool gamecube = c && gamecube_controller(c);
+            if (c) controller_labels(c, labels);
+            const bool phone = devices[i].first == (uintptr_t)remote_pad::kDeviceId;
+            if (phone) {  // the controller on the iPhone GamePad, as the phone describes it
+                const remote_pad::Pad r = remote_pad::pad();
+                const char* faces[4] = {r.info.faces[0].c_str(), r.info.faces[1].c_str(), r.info.faces[2].c_str(),
+                                        r.info.faces[3].c_str()};
+                if (!r.info.name.empty())
+                    input_map::named_face_labels(r.info.vendor.c_str(), r.info.category.c_str(), faces, labels);
+                gamecube = input_map::gamecube_named(r.info.vendor.c_str(), r.info.category.c_str());
+            }
+#ifdef WWHD_HAS_IOKIT
+            const IokitPad* io_pad = c ? nullptr : io_pad_for(devices[i].first);
+            if (io_pad && !io_pad->gc_adapter && hid_gamepad::xbox_labelled(io_pad->layout)) {
+                labels[0] = input_map::FaceLabel::kA; labels[1] = input_map::FaceLabel::kB;
+                labels[2] = input_map::FaceLabel::kX; labels[3] = input_map::FaceLabel::kY;
+            }
+            if (io_pad && io_pad->gc_adapter) gamecube = true;  // PC-mode GameCube adapter port (issue #556)
+#endif
+            // (the phone's labels may arrive or change while it is in use: unchanged values are no-ops)
+            if ((pressed && devices[i].first != active) || (phone && devices[i].first == active)) {
                 active = devices[i].first;
-                input_map::set_active_controller("", name);
+                input_map::set_active_controller("", name, input_map::pad_family_from_labels(labels), gamecube);
             }
             if (pressed && known.insert(devices[i].first).second && input_map::setup_offer_due(current, "", name, false))
                 overlay::offer_controller_setup("", name);
@@ -962,13 +1251,19 @@ void init() {
             info.active = devices[i].first == active;
             info.values.assign(devices[i].second.begin(), devices[i].second.end());
             if (c && c.productCategory) info.type = c.productCategory.UTF8String;
-            if (c && gamecube_controller(c)) info.type = "gamecube-apple";
+            if (gamecube) info.type = "gamecube-apple";
+            if (devices[i].first == (uintptr_t)remote_pad::kDeviceId) {
+                const remote_pad::Pad r = remote_pad::pad();
+                info.type = r.controller.empty() ? "iPhone" : r.controller;
+                info.connection = "wireless";
+                info.gyro = info.accel = true;
+            }
 #ifdef WWHD_HAS_IOKIT
-            if (!c) for (const auto* p : g_io_pads) if ((uintptr_t)p->dev == devices[i].first) {
-                info.type = "HID gamepad";
-                info.vendor = p->vendor;
-                info.product = p->product;
-                break;
+            if (io_pad) {
+                // a GameCube adapter port: its letters A/B/X/Y on the A/B/X/Y inputs, the gamecube-apple table
+                info.type = io_pad->gc_adapter ? "gamecube-apple" : "HID gamepad";
+                info.vendor = io_pad->vendor;
+                info.product = io_pad->product;
             }
 #endif
             if (@available(macOS 11.0, *)) {
@@ -981,20 +1276,7 @@ void init() {
                 }
                 info.led = c && c.light != nil;
             }
-            info.gyro = info.accel = c && c.motion != nil;
-            input_map::FaceLabel labels[4] = {};
-            GCExtendedGamepad* g = c ? c.extendedGamepad : nil;
-            GCControllerButtonInput* face[4] = {g.buttonA, g.buttonB, g.buttonX, g.buttonY};
-            bool any = false;
-            for (int k = 0; k < 4; k++) any |= (labels[k] = button_letter(face[k])) != input_map::FaceLabel::kUnknown;
-            if (c) input_map::apple_face_labels(controller_face_layout(c), labels);
-            if (c && !any) family_letters(c, labels);
-#ifdef WWHD_HAS_IOKIT
-            if (!c) for (const auto* p : g_io_pads) if ((uintptr_t)p->dev == devices[i].first && hid_gamepad::xbox_labelled(p->layout)) {
-                labels[0] = input_map::FaceLabel::kA; labels[1] = input_map::FaceLabel::kB;
-                labels[2] = input_map::FaceLabel::kX; labels[3] = input_map::FaceLabel::kY;
-            }
-#endif
+            if (c) info.gyro = info.accel = c.motion != nil;
             for (int k = 0; k < 4; k++) info.labels[k] = uint8_t(labels[k]);
             infos.push_back(std::move(info));
         }
@@ -1016,8 +1298,14 @@ void init() {
             motion::poll_recalibrate(game, keys);
             screenshot::poll_controller(game);  // a controller input bound to Screenshot
         }
-        mods::update_gyro_mouse();
+        // a controller press names the device in use (the pointer in the game's menus, issue #733)
+        mods::note_controller_input(s.buttons || std::fabs(s.lx) > 0.5f || std::fabs(s.ly) > 0.5f ||
+                                    std::fabs(s.rx) > 0.5f || std::fabs(s.ry) > 0.5f);
+        mods::update_mouse();  // the game's menus and the pointer, the mouse gyro's capture
         haptic_tick();  // controller motors, from rumble.h's requested strength
+        // the iPhone GamePad's motor (remote_pad.h): the phone is played away from this window, so
+        // window focus does not matter; the settings overlay holds the input, as for the motors above
+        remote_pad::rumble(overlay::is_open() ? 0.f : std::clamp(rumble::host_level(1000000 / 60), 0.f, 1.f));
     }];
     [[NSRunLoop mainRunLoop] addTimer:inputTimer forMode:NSRunLoopCommonModes];
 }
@@ -1090,6 +1378,7 @@ static std::vector<Stick> scripted_stick(const char* var = "WWHD_STICK") {
 //   WWHD_TEST_PRESS=3-3.1:8000    buttons (hex)
 //   WWHD_TEST_MODE=1@0.5          60 fps mode at 0.5 s (0 off, 1 interpolation; 2, the retired True 60, = 1 at 60 fps)
 //   WWHD_TEST_END=12              writes the file "test_done" at 12 s (the test script stops the game)
+//   WWHD_TEST_PRO=2.5             the keyboard/controller act as a Pro Controller from 2.5 s (as the player's choice)
 namespace {
 struct TimedStick { double from, to; float x, y; };
 struct TimedPress { double from, to; uint32_t bits; };
@@ -1098,7 +1387,7 @@ struct Scenario {
     std::vector<TimedStick> sticks, rsticks;
     std::vector<TimedPress> presses;
     int mode = -1;
-    double mode_at = 0, end = 0;
+    double mode_at = 0, end = 0, pro_at = -1;
     Scenario() {
         if (const char* e = getenv("WWHD_TEST_ORIGIN")) origin = strtoull(e, nullptr, 10);
         auto timed_sticks = [](const char* e, std::vector<TimedStick>& out) {
@@ -1123,14 +1412,20 @@ struct Scenario {
         }
         if (const char* e = getenv("WWHD_TEST_MODE")) sscanf(e, "%d@%lf", &mode, &mode_at);
         if (const char* e = getenv("WWHD_TEST_END")) end = atof(e);
+        if (const char* e = getenv("WWHD_TEST_PRO")) pro_at = atof(e);
     }
 };
 }  // namespace
 }  // namespace input
-namespace interp { void set_mode(int m); uint64_t logic_steps(); }
+namespace interp { void set_mode(int m); uint64_t logic_steps(); double input_step_offset(); }
 namespace test_aids { void tick(double t, bool ended); void set_origin_step(uint64_t s); }
+namespace t60 { void test_scenario_time(double t); }
+namespace ss { void test_origin_reseed(); uint64_t test_scenario_paused(uint64_t now); }
 namespace input {
-// WWHD_TEST_TOUCH=t0-t1:x:y,...: touches the GamePad screen at (x, y) (0..1) during scenario times
+// WWHD_TEST_TOUCH=t0-t1:x:y,...: touches the GamePad screen at (x, y) (0..1) during scenario times (seconds). This is
+// the variable's meaning whenever a scenario origin is set (WWHD_TEST_ORIGIN / WWHD_TEST_ORIGIN_LOAD); without one it
+// is display_modes.cpp's frame-timed press in TV window coordinates, which then skips it while a scenario is set.
+// A frame-timed touch in a scenario run: WWHD_TEST_DRC_TOUCH (TV frames, GamePad coordinates).
 static bool g_test_touch = false;
 static float g_test_tx = 0, g_test_ty = 0;
 static void apply_scenario(PadState& s) {
@@ -1160,6 +1455,7 @@ static void apply_scenario(PadState& s) {
             LOG("[test] origin at logic step %llu (load + WWHD_TEST_ORIGIN_LOAD), logic step %llu", (unsigned long long)ol_step,
                 (unsigned long long)ol_step);
             test_aids::set_origin_step(ol_step);
+            ss::test_origin_reseed();  // (WWHD_TEST_ORIGIN_RESEED)
             return ol_step;
         }
         LOG("[test] origin at guest time %.4f s, logic step %llu", (double)timebase::now() / timebase::kTicksPerSec,
@@ -1168,10 +1464,21 @@ static void apply_scenario(PadState& s) {
         return interp::logic_steps();
     }();
     // (with WWHD_TEST_ORIGIN_LOAD: the game's own step counter, which the load restores, is the clock)
-    double t = (double)(interp::logic_steps() - s0) / 30.0;
+    // (true 60: the frame's input read on its first step, an in-between pass, sees the same scripted time as the 30 Hz
+    // game's read of that frame on its logic pass: the step clock, not record_step, which runs one frame ahead there)
+    // (minus a test warp's loading frames, WWHD_TEST_LOAD_SEED_HOLD only: savestate.cpp test_scenario_paused)
+    double t = (double)(interp::logic_steps() - s0 - ss::test_scenario_paused(interp::logic_steps())) / 30.0;
+#if WWHD_DECOMP
+    t60::test_scenario_time(t);  // (WWHD_T60_TEST_CONVERT_FROM)
+#endif
     static std::atomic<bool> mode_set{false}, ended{false};
     static std::atomic<int> dbg{0};
     if (getenv("WWHD_TEST_DEBUG") && dbg++ % 30 == 0) LOG("[test] t=%.3f frame %llu", t, (unsigned long long)render::frame_count());
+    static std::atomic<bool> pro_set{false};
+    if (sc.pro_at >= 0 && t >= sc.pro_at && !pro_set.exchange(true)) {
+        LOG("[test] t=%.3f s: Pro Controller (frame %llu)", t, (unsigned long long)render::frame_count());
+        set_pro_controller(true);
+    }
     if (sc.mode >= 0 && t >= sc.mode_at && !mode_set.exchange(true)) {
         LOG("[test] t=%.3f s: 60 fps mode %d", t, sc.mode);
         interp::set_mode(sc.mode);
@@ -1227,8 +1534,47 @@ static void apply_scenario(PadState& s) {
         }
     for (auto& p : sc.rsticks)
         if (t >= p.from && t < p.to) { s.rx = p.x; s.ry = p.y; }
-    for (auto& p : sc.presses)
-        if (t >= p.from && t < p.to) s.buttons |= p.bits;
+    // test aid WWHD_T60_TEST_INPUT_STEP=d (true 60 fps input; d in 30 Hz frames, 0 < d < 1):
+    // the scripted presses at step resolution. Each press window starts and ends d frames before the frame boundary at
+    // which it lands at 30 Hz, and a read sees the time of its own step (the frame's time + k / N for step k of N). At
+    // N = 1 every read is on a frame boundary, so the presses land exactly as without the aid; at N > 1 a press reaches
+    // the step it falls in (d = 0.5 at N 2: the step before the boundary).
+    static const double step_early = [] {
+        const char* e = getenv("WWHD_T60_TEST_INPUT_STEP");
+        double d = e ? atof(e) : 0.0;
+        if (d > 0.0 && d < 1.0) {
+            LOG("[test] WWHD_T60_TEST_INPUT_STEP: presses %.3f frame(s) early at step resolution", d);
+            return d / 30.0;
+        }
+        return 0.0;
+    }();
+    if (step_early > 0) {
+        auto grid = [](double x) { return std::ceil(x * 30.0 - 1e-6) / 30.0; };  // (the frame boundary it lands on)
+        const double ts = t + interp::input_step_offset() / 30.0 + 1e-9;
+        for (auto& p : sc.presses)
+            if (ts >= grid(p.from) - step_early && ts < grid(p.to) - step_early) s.buttons |= p.bits;
+    } else {
+        for (auto& p : sc.presses)
+            if (t >= p.from && t < p.to) s.buttons |= p.bits;
+    }
+    // debug: WWHD_TEST_INPUT_LOG=<file> writes every change of the input the game reads, at scenario
+    // time, as "t buttons lx ly rx ry": played live, it becomes a WWHD_TEST_* scenario that repeats it
+    // (the AppKit host's copy of platform/input_sdl.cpp's block, 48da451c7: integration builds, RENDERER=BOTH)
+    static FILE* input_log = [] {
+        const char* path = getenv("WWHD_TEST_INPUT_LOG");
+        return path ? fopen(path, "w") : nullptr;
+    }();
+    if (input_log) {
+        static uint32_t last_buttons = 0;
+        static float last[4] = {};
+        const float now[4] = {s.lx, s.ly, s.rx, s.ry};
+        if (s.buttons != last_buttons || memcmp(now, last, sizeof now) != 0) {
+            fprintf(input_log, "%.4f %x %.9g %.9g %.9g %.9g\n", t, (unsigned)s.buttons, s.lx, s.ly, s.rx, s.ry);  // exact floats
+            fflush(input_log);
+            last_buttons = s.buttons;
+            memcpy(last, now, sizeof now);
+        }
+    }
     static std::vector<TimedStick> touches = [] {
         std::vector<TimedStick> v;
         const char* e = getenv("WWHD_TEST_TOUCH");
@@ -1274,6 +1620,14 @@ PadState read() {
     }
     PadState k = keyboard_state(!no_host), s = g_pad;
     if (no_host) s = PadState{};
+    // debug: WWHD_TEST_PAD_GAME=1 also plays WWHD_TEST_PAD's held inputs into the game as one controller with
+    // the shared bindings (scripted controller runs; WWHD_TEST_PAD alone reaches only the overlay)
+    static const bool test_pad_game = getenv("WWHD_TEST_PAD_GAME") && getenv("WWHD_TEST_PAD");
+    if (test_pad_game) {
+        float v[input_map::kPadCount] = {};
+        overlay::test_pad_values(v);
+        s = input_map::combine(s, input_map::controller_state(input_map::current(), v));
+    }
     for (auto& p : script)
         if (frame >= p.from && frame <= p.to) s.buttons |= p.bits;
     s.buttons |= dsweep::pad_buttons(frame);  // a title D-sweep (setup) passes the boot's notice screen
@@ -1282,14 +1636,25 @@ PadState read() {
     for (auto& p : rsticks)
         if (frame >= p.from && frame <= p.to) { s.rx = p.x; s.ry = p.y; }
     apply_scenario(s);
-    s.buttons |= k.buttons;
-    s.virt |= k.virt;  // Jump anywhere, the moon jump (keys of their own)
+    test_input::queue().apply(s, render::frame_count());  // the world editor's press / walk_to (MCP play-testing)
+    mods::aim_stick_filter(s);  // issue #666: Left stick (classic) aims in first person (controllers, not the keys)
+    input_map::note_device_input(k, s);  // Automatic prompts follow the keyboard / mouse or the controller (#731)
+    // buttons, the jumps' and the slow walk's own keys, and the menu buttons (issue #858)
+    input_map::merge_buttons(s, k);
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
+    input_map::apply_slow_walk(s, input_map::slow_walk_share());  // issue #626: held, the stick walks slowly
     s.touch = g_touch;
     s.tx = g_tx;
     s.ty = g_ty;
+    // a finger on the iPhone GamePad's screen, unless the mouse holds the GamePad window's touch
+    if (!s.touch && !no_host) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
+        s.touch = true;
+        s.tx = r.input.tx;
+        s.ty = r.input.ty;
+    }
     if (g_test_touch) s.touch = true, s.tx = g_test_tx, s.ty = g_test_ty;
+    test_input::queue().apply_touch(s, render::frame_count());  // the world editor's touch (MCP play-testing)
     // debug: WWHD_LOG_BUTTONS=1 logs every change of the merged button bits
     static const bool log_buttons = getenv("WWHD_LOG_BUTTONS") != nullptr;
     static uint32_t last_buttons = 0;

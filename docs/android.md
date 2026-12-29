@@ -10,7 +10,7 @@ game; this project never provides game files.
 
 | | |
 |---|---|
-| **On-screen controls** | Both sticks, the D-pad, A B X Y, L R ZL ZR and + −. The 🎮 button under the view button (top left) shows or hides them. They hide while a controller is connected and come back on the next touch. A Bluetooth or USB controller works too. Hold 🎮 to edit the touch layout: drag a control, tap it and use Size −/+ to resize it, then tap Done. Reset restores the original layout. Positions and sizes are saved on this device and stay on screen after rotation. Editing releases held controls and does not send touches to the game. |
+| **On-screen controls** | Both sticks, the D-pad, A B X Y, L R ZL ZR and + −. The 🎮 button under the view button (top left) shows or hides them. They hide while a controller is connected and come back on the next touch. A Bluetooth or USB controller works too. Hold 🎮 to edit the touch layout: drag a control, tap it and use Size −/+ to resize it, then tap Done. Reset restores the original layout. Positions and sizes are saved on this device and stay on screen after rotation. Editing releases held controls and does not send touches to the game. **R3** (first person) is there by default; in the editor, **Add button** / **Remove button** also adds **L3** and **HUD** (shows the faded HUD for 5 s; visible only while the HUD fades, e.g. with Minimal HUD), and **Always visible** keeps one button on screen while the context buttons hide the others. |
 | **Touch styles** | Settings → Display → Touch controls → **Touch style**. **Flexible** (the default) keeps the buttons where the layout puts them, but a stick appears where your thumb lands: the left half moves Link, the right half turns the camera, by swiping (the default; **Swipe speed**, and **Swipe speed on the boat** while sailing) or as a camera stick (**Right half**). **Classic** keeps both sticks at fixed places, as before; once chosen, it stays. Classic shows every button all the time; the context buttons (only the buttons that do something now, with the game's words and pictures of Link) are part of Flexible. **Show sticks** off makes the floating sticks invisible. **Left stick follows the thumb** (both styles) pulls the stick along when your thumb slides past its edge. The view button and the GamePad picture keep their touches. Each style has its own layout; a layout you made before the styles existed is used for both. In the layout editor, Size −/+ sets 75–130 % of a control's size, and **Shape**, **Opacity** and **Fill** change its look; **Grid** snaps controls to a grid mirrored about the screen's centre; **Layouts…** has the default and Arc layouts, saved layouts, and export or import as a file. (Idea from the GreenNaugahyde Android fork.) |
 | **Phone vibration** | Controls → Controller → Phone vibration defaults to **Touch only**: game rumble vibrates the phone while playing by touch. Controller or keyboard input stops phone feedback; using touch controls selects the phone again. **Touch or no rumble controller** also vibrates the phone when no connected controller has rumble. **Off** disables phone feedback; the main **Rumble** switch silences both phone and controllers. Android's vibration settings and touch-feedback switch apply. `WWHD_PHONE_RUMBLE=0`, `touch` or `fallback` overrides the saved startup choice. |
 | **The GamePad screen on pause** | Press + and the picture switches to the GamePad screen (map and items), like the pause menu of the GameCube version. Press + again to go back. |
@@ -19,7 +19,7 @@ game; this project never provides game files.
 | **GPU recovery** | After a GPU device-lost error, the next start names the driver and offers the system driver, another installed driver, or the existing driver ZIP picker before starting Vulkan. Continuing keeps your current choice; an unfinished first-start probe still falls back to the system driver. |
 | **Saves** | Export and import your save files and keep them in Android's backup. Saves from a real Wii U (USA or Europe) work too. |
 
-Android requests a 60 Hz display mode for 30 fps and interpolated 60 fps, or the selected 120/240 Hz cadence for faster interpolation. For 40 fps it asks for 120 Hz (a multiple of 40), or 80 Hz if the screen has it. Android may choose another supported rate. The request is reapplied after returning to the game. To leave refresh-rate selection entirely to Android, set `WWHD_NO_60HZ=1` in a developer build (`0` keeps the request enabled).
+Android requests a 60 Hz display mode for 30 fps and interpolated 60 fps, or the selected 90/120/240 Hz cadence for faster interpolation (for 90 fps the phone's 90 Hz mode, else 180 Hz, else its next faster one). For 40 fps it asks for 120 Hz (a multiple of 40), or 80 Hz if the screen has it. Android may choose another supported rate. The request is reapplied after returning to the game. To leave refresh-rate selection entirely to Android, set `WWHD_NO_60HZ=1` in a developer build (`0` keeps the request enabled).
 
 With 60 fps or faster on, frames are spaced evenly: a frame that is ready early waits a few
 milliseconds so that each one stays on screen for the same time. This matters most with **Record graphics on a second
@@ -37,6 +37,18 @@ long. The game asks the phone for 120 Hz, but some phones decide the refresh rat
 (a Xiaomi 14 with HyperOS sometimes stayed at 60 Hz). If the screen stays at 60 Hz (or 90 or 144 Hz), the frames alternate between one and two refreshes,
 which looks like a slight judder. The game still runs it, but Settings shows a note under the frame
 rate. In that case choose 30 or 60 fps.
+
+### 90 fps
+
+**Settings → Graphics → Frame rate → 90 fps** draws 3 frames for every game step, 11.1 ms apart:
+smoother than 60 fps and lighter than 120 fps. Many phones have a 90 Hz mode (or 90 Hz screens),
+which the game asks for. Phones with an adaptive refresh rate (Android 16 and an LTPO panel) also show
+90 fps evenly when their screen stays at 120 Hz. On a phone whose screen runs at 60 Hz, or at a fixed
+120 Hz without adaptive refresh, 90 fps would be uneven (frames shown for 1 and 2 refreshes in turn),
+so an even 60 fps is drawn and Settings shows a note. Keep game speed for 90 fps is the setting for
+120/240 fps; when 3 frames a step do not fit, it draws 60 until they fit again for about a second.
+**90 fps (true logic)** in the decomp version runs the game logic itself at 90 steps a second (every
+frame its own step), on the same screens; where 60 fps are drawn instead it runs as 60 fps (true logic).
 
 ### Dynamic resolution
 
@@ -90,6 +102,32 @@ You can change this in **Settings → Graphics → Heat guard**, next to the fra
 Relaxed and Off keep 60 fps longer, but the device may get warm, and when it gets too hot it slows
 itself down, which can make the game stutter or run slower. If that happens, go back to Normal.
 
+### Keep off the fastest cores
+
+Android processors have cores of different speeds. The one or two fastest ones use the most power at full speed.
+The game normally runs on those (and, if there is only one, on the next fastest too), because a steady frame rate
+needs them on many devices.
+
+**Settings → Graphics → Keep off the fastest cores** (off by default) leaves them free: the game, the renderer and
+the second graphics thread then run on the next fastest cores, and everything else (sound, shader compiling)
+on any other core. It applies at once and is saved.
+
+- **What it can bring:** less heat and a longer battery life, on devices whose other cores are fast enough. How much
+  depends on the device, so compare both on yours: play the same place for the same time with the setting off and on.
+- **What it can cost:** frames. If the other cores are too slow for your frame rate, you see fewer frames a second;
+  with **Keep game speed** (on by default on Android) the game itself keeps its speed as long as it reaches 30 frames.
+  Below that, in the busiest places, the game runs in slow motion. Then turn the setting off again, or choose a lower
+  frame rate.
+- The line under the setting names the cores that are left free and the ones the game uses. Which cores are the fastest
+  comes from the system, not from a list of devices. The setting is greyed out, with the reason, where it can't help:
+  all cores are equally fast, only small cores would be left (many mid-range devices), or the system doesn't say how
+  fast the cores are.
+- The log says what was done (`[perf] keep off the fastest cores: ...`), and the copied performance report has a line
+  too. `WWHD_AVOID_FASTEST_CORES=1` or `0` in `env.txt` wins over the setting.
+
+It works together with the performance hints the game gives Android: when frames take too long, the system can still
+raise the clocks, now of the cores the game uses. (The idea comes from Nycolazs' Android fork.)
+
 ## Gyro aiming with your phone
 
 Open **Settings > Controls > Controller > Gyro**, then choose **Device gyro (phone/tablet)**.
@@ -130,6 +168,18 @@ your saves and settings (the Android device prepares the game again when an upda
    meanwhile, and **Pause setup** stops it safely.
 4. When it says the setup is complete, tap **Play current build**.
 
+**If setup keeps starting over** (it repeats the same step, or says it stopped after Android ended it several
+times): Android, or the phone maker's battery saver, ends setup's process, most often for memory while it compiles.
+Setup notices this: after the first time it compiles with one process instead of several (less memory), and after
+three times in the same step it stops and says why instead of starting over again. Then:
+- allow the app to run without restrictions: on Xiaomi/POCO/Redmi (MIUI, HyperOS) **Settings > Apps > Manage apps >
+  Wind Waker HD > Battery saver > No restrictions**, and turn **Autostart** on; on other phones turn off battery
+  optimization for the app;
+- close other apps, keep the phone charging and the setup screen open, then tap **Continue**.
+
+**Share log** in the setup app shares setup's own log (`setup.log`, the run before as `setup-previous.log`): each
+run, each step, and each time Android ended setup with the reason Android recorded.
+
 Code mods (for example the story quests) need the game built with code-mod support: turn on
 **Code mods** in the setup app, before or after the first setup. See
 [Choosing code-mod support](setup-code-mods.md#android).
@@ -140,6 +190,44 @@ placed actor once and visits every stage, hidden behind the setup's progress scr
 the first time you see a place (on a Xiaomi 14: about 35 shader waits on a 25-place test route instead of about
 1000). It takes about 40 minutes on a recent phone, longer on older ones; keep the screen on. Untick it to skip
 the step. **Cancel** stops it at any time and keeps what was prepared; ticking it again continues.
+
+### Sync folder (Syncthing and similar)
+
+Android 11 and newer hide `Android/data` from other apps, so a sync app such as Syncthing can't reach the game's
+saves there. **Keep a copy in a sync folder** in the setup app (open it with the launcher's **Game setup**
+shortcut) keeps an extra copy in a folder you choose, for example one Syncthing shares with your other devices.
+It is off until you turn it on; then choose the folder.
+
+- **What is copied:** your saves (`save/`, each randomized game's own `save-randomizer-…` folder and each mod's own
+  `save-mod-…` save profile, with the same names the computer version uses) and the
+  randomizer's settings for the next game (`randomizer/settings/config.yaml` and `preferences.yaml`) both ways;
+  what each randomized game was made from (`randomizer/seeds.json`, and for each game its `config.yaml`,
+  `preferences.yaml`, `last.json` with the permalink and seed, and its spoiler log) only from the phone to the
+  folder. The randomized game itself (hundreds of MB) is not copied: on another device, make it again with
+  **Randomized game…** and the permalink from `last.json` (an imported seed needs its folder imported there too).
+- **When:** before the game starts and after it has closed (Quit Game, or once Android has ended it in the
+  background), never while you play. The game always plays from the phone's own saves.
+- **Only copies.** Nothing is deleted or moved, on either side: a file you delete on one side is copied back
+  from the other. A phone file that is about to be replaced is copied to `save-sync-backups/<date>` first (the
+  last 10 are kept; you see them in the file manager's **Wind Waker HD** place). The folder's own
+  `wwhd-sync-backups/` keeps its last 10 the same way.
+- **Changed on both sides** since the last sync: the setup app asks which one to keep; the other one goes to the
+  backups. When the game starts from its widget or a shortcut, or the copy after playing runs, there is no one to
+  ask: the phone's is kept and the folder's stays beside it as `….wwhd-conflict-<date>` (rename it back to use it).
+- **The first time,** when the phone and the folder already have a different save (for example one from another
+  device), the setup app asks which one to keep, as the computer version's Save folder does; the other one goes to
+  the backups (on the phone and in the folder's `wwhd-sync-backups/`). Until you choose, nothing is replaced on
+  either side: the phone plays its own, the folder keeps its own, and the phone's is put beside it as
+  `….wwhd-conflict-phone`.
+- **A computer playing from the folder:** while the computer version plays from a save folder in the sync folder,
+  it keeps a `wwhd-playing.lock` there, renewed every 5 minutes. When that lock is less than 15 minutes old, that
+  save is not synced at all; the phone plays its own and says "A computer is playing from this folder".
+- **If the folder is gone, read-only or no longer allowed,** the game starts with the phone's saves as usual and
+  says so; the setup app shows the last result under the option.
+- **Turning it off** stops syncing; both copies stay as they are.
+- **With a computer:** in the game on the computer, choose `<the folder>/save` in **Settings › Saves › Save
+  folder**; randomized saves are then in the folders beside it on both.
+- Uninstalling the app deletes the phone's saves and backups, but not the copy in the sync folder.
 
 ### Or: build it on your PC
 
@@ -190,11 +278,12 @@ No. The on-screen controls cover the whole GamePad. A controller works too and h
 buttons while it is connected.
 
 **Which version of the game?**
-The Wii U release of The Wind Waker HD, USA or Europe. Saves from a real Wii U work too.
+The Wii U release of The Wind Waker HD, USA, Europe or Japan. Saves from a real USA or European Wii U work too.
 
 **My Android device gets hot. Is that normal?**
 The game is demanding. When the Android device gets warm, the game drops from 60 to a steady 30 fps on its
-own and keeps its full speed. See [60 fps and heat](#60-fps-and-heat) for the Heat guard setting.
+own and keeps its full speed. See [60 fps and heat](#60-fps-and-heat) for the Heat guard setting, and
+[Keep off the fastest cores](#keep-off-the-fastest-cores) for a setting that can save power on fast devices.
 
 **What happens when I save a full state?**
 By default, Android pauses the game while memory is compressed in small chunks and written to the

@@ -46,7 +46,7 @@ struct Pending {
 };
 std::deque<Pending> g_pending;  // get captions to show (game thread)
 std::string g_reason;
-ShowInfo g_show = nullptr;
+ShowInfo g_show = nullptr, g_show_get = nullptr;
 bool (*g_open_notebook)(const char*) = nullptr;
 int32_t (*g_reach)(const std::string&, const std::string&, uint32_t) = nullptr;
 bool g_imported = false, g_installed = false;
@@ -119,6 +119,7 @@ bool define(const std::string& mod, const std::string& package_dir, const story_
     it.icon_hash = file_hash(it.icon_path);
     if (!it.icon_hash) return why = "item " + m.id + ": no icon file " + m.icon, false;
     it.held_model=m.held_model;it.held_frames=m.held_frames;it.hold_up=m.hold_up;
+    it.mode_of = m.mode_of, it.mode_tint = m.mode_tint;
     it.stack = m.stack, it.use = m.use, it.use_quest = m.use_quest, it.use_step = m.use_step;
     std::lock_guard lock(g_mu);
     for (Item& o : g_items) {
@@ -178,8 +179,34 @@ std::vector<uint16_t> unplaced() {
     std::vector<uint16_t> out;
     if (!have_save()) return out;
     for (uint16_t k : bag().unplaced())
-        if (find(k)) out.push_back(k);
+        if (const auto it = find(k); it && !it->mode_of) out.push_back(k);
     return out;
+}
+std::vector<Item> modes_of(uint8_t game_item) {
+    std::vector<Item> out;
+    std::lock_guard lock(g_mu);
+    for (const Item& it : g_items)
+        if (game_item && it.mode_of == game_item) out.push_back(it);
+    return out;
+}
+bool first_unlock(uint16_t key) {
+    if (!have_save()) return false;
+    Bag b = bag();
+    return b.first_unlock(key);
+}
+void tidy_modes() {
+    if (!have_save()) return;
+    std::vector<Item> modes;
+    {
+        std::lock_guard lock(g_mu);
+        for (const Item& it : g_items)
+            if (it.mode_of) modes.push_back(it);
+    }
+    if (modes.empty()) return;
+    Bag b = bag();
+    for (const Item& it : modes)
+        if (b.count(it.key) && b.unplace(it.key))
+            LOG("[items] %s: \"%s\" is a mode of a game item now: it leaves the bag, the mode stays unlocked", it.mod.c_str(), it.id.c_str());
 }
 uint32_t number_at_game_place(unsigned p) {
     const uint16_t key = at_game_place(p);
@@ -308,7 +335,7 @@ int32_t give(const std::string& mod, const std::string& id, uint32_t n, const ch
     Bag b = bag();
     const uint8_t before = b.count(it->key);
     bool placed = false;
-    const int now = b.give(it->key, n, it->stack, placed);
+    const int now = b.give(it->key, n, it->stack, placed, !it->mode_of);
     if (now < 0) {
         LOG("[items] %s: no room for item \"%s\" in this save file's story block", mod.c_str(), id.c_str());
         return kResultNoRoom;
@@ -357,7 +384,7 @@ int32_t take(const std::string& mod, const std::string& id, uint32_t n) {
     // an item waiting for a place gets the one freed
     if (!now)
         for (uint16_t k : b.owned())
-            if (!b.place(k) && find(k) && b.place_on_pages(k)) break;
+            if (const auto o = find(k); !b.place(k) && o && !o->mode_of && b.place_on_pages(k)) break;
     return now;
 }
 int32_t count(const std::string& mod, const std::string& id) {
@@ -443,7 +470,7 @@ bool act(uint16_t key, Action action, int arg) {
     return false;
 }
 
-void set_presenter(ShowInfo show) { g_show = show; }
+void set_presenter(ShowInfo show, ShowInfo get) { g_show = show, g_show_get = get ? get : show; }
 void set_use_calls(bool (*open_notebook)(const char*), int32_t (*reach)(const std::string&, const std::string&, uint32_t)) {
     g_open_notebook = open_notebook, g_reach = reach;
 }
@@ -452,10 +479,10 @@ bool present(Cpu* c) {
     Pending p;
     {
         std::lock_guard lock(g_mu);
-        if (g_pending.empty() || !g_show) return false;
+        if (g_pending.empty() || !g_show_get) return false;
         p = g_pending.front();
     }
-    if (!g_show(p.title, p.text, "an item get")) return false;  // shown later (the page or a caption is open)
+    if (!g_show_get(p.title, p.text, "an item get")) return false;  // shown later (the page or a caption is open)
     {
         std::lock_guard lock(g_mu);
         if (!g_pending.empty()) g_pending.pop_front();

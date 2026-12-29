@@ -507,9 +507,7 @@ bool fix_inner(std::span<const uint8_t> input, Result& out) {
     std::map<size_t, size_t> material_map;  // file material -> output material
     std::vector<size_t> image_of;           // output texture n: its file image
     std::map<size_t, size_t> image_map;     // file image -> output texture
-    std::vector<std::string> blended, extra_textures, dropped_extensions;
-    std::vector<size_t> blended_images;  // output textures of blended materials (MASK or OPAQUE once the alpha is known)
-    std::vector<size_t> blended_material;
+    std::vector<std::string> extra_textures, dropped_extensions;
     const auto& textures = doc.get("textures").array;
     const auto& images = doc.get("images").array;
     auto material_name = [&](size_t m) {
@@ -550,11 +548,6 @@ bool fix_inner(std::span<const uint8_t> input, Result& out) {
         Value& out_colour = m["pbrMetallicRoughness"]["baseColorTexture"];
         out_colour.object.clear();
         out_colour["index"] = double(it->second);
-        if (m.get("alphaMode").string() == "BLEND") {
-            blended.push_back(material_name(part.material));
-            blended_images.push_back(it->second);
-            blended_material.push_back(out_materials.array.size());
-        }
         if (m.get("alphaMode").string() != "MASK") m.object.erase("alphaCutoff");
         material_map[part.material] = out_materials.array.size();
         out_materials.array.push_back(m);
@@ -600,20 +593,7 @@ bool fix_inner(std::span<const uint8_t> input, Result& out) {
             png[t] = encode(pixels[t]);
         }
     }
-    // blended materials: a cut-out where the texture has transparent parts, else opaque
-    std::vector<std::string> cut, opaque;
-    for (size_t i = 0; i < blended.size(); ++i) {
-        Value& m = out_materials.array[blended_material[i]];
-        if (pixels[blended_images[i]].alpha) {
-            m["alphaMode"] = "MASK";
-            if (m.get("alphaCutoff").type != Value::Number) m["alphaCutoff"] = 0.5;
-            cut.push_back(blended[i]);
-        } else {
-            m.object.erase("alphaMode");
-            m.object.erase("alphaCutoff");
-            opaque.push_back(blended[i]);
-        }
-    }
+    // blended materials (alphaMode BLEND) stay blended: the game draws them as its own soft glows
 
     // ---- notes
     if (render_names.size() > 1)
@@ -627,8 +607,6 @@ bool fix_inner(std::span<const uint8_t> input, Result& out) {
     if (unindexed) notes.push_back("Meshes without an index list are given one.");
     if (!dropped_attributes.empty())
         notes.push_back("Vertex data the game doesn't draw is left out: " + join(dropped_attributes) + " (vertex colours, a second UV map or tangents; only positions, normals and the first UV map are used).");
-    if (!cut.empty()) notes.push_back("Blended transparency isn't supported, so " + join(cut) + " is drawn as a cut-out (alpha below 0.5 is see-through, the rest solid; alphaMode MASK).");
-    if (!opaque.empty()) notes.push_back("Blended transparency isn't supported, and the texture of " + join(opaque) + " has no transparent parts, so it is drawn opaque.");
     if (!extra_textures.empty()) notes.push_back("Only the base colour texture is drawn: the normal, occlusion, emissive and metal/roughness textures of " + join(extra_textures) + " are left out.");
     if (!dropped_extensions.empty()) notes.push_back("Material extensions of " + join(dropped_extensions) + " (specular, IOR and similar) are left out; the game doesn't draw them.");
     if (!resized.empty())

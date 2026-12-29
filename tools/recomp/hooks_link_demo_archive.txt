@@ -1,0 +1,5 @@
+# Link's cutscene animations from the right one of his demo archives LkD00 / LkD01 (issue #707;
+# mods/link_demo_archive.cpp, part of Fix original game bugs): an early cutscene played after event bit 0x2D01
+# asks LkD01 for LkD00's numbers.
+# builds: USA, EU, JP
+026067F4  # dRes_control_c::getIDRes: dProcTool / texture loaders' lookups checked against the id table

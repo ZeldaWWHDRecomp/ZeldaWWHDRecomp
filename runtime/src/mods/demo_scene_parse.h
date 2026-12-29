@@ -2,6 +2,7 @@
 // demo_scene::parse (included by demo_scene.h): header-only, so every target that reads mod manifests
 // (story_world_manifest.h) checks demo steps without linking the STB writer.
 #pragma once
+#include "text_size.h"
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -54,7 +55,7 @@ inline bool hexbytes(const Value& v, std::vector<uint8_t>& out, size_t max) {
 // demo itself always plays from the port's virtual archive, so the game's checks of the running
 // demo's archive name (Demo04, Demo08, Demo29, Demo37, Demo45, Demo46) never see these names.
 inline bool resource(const Value& v, const char* ext, Resource& out, std::string& why) {
-    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop"})) return fail(why, "resource needs archive and file");
+    if (!keys_only(v, {"archive", "file"}) && !keys_only(v, {"frame", "archive", "file", "speed", "loop", "blend"})) return fail(why, "resource needs archive and file");
     out.archive = v.get("archive").string();
     out.file = v.get("file").string();
     if (!plain(out.archive, 11)) return fail(why, "invalid archive name \"" + out.archive + "\"");
@@ -173,15 +174,116 @@ inline bool light(const Value& st, Demo& d, std::string& why) {
     if (light_points(d).size() > kMaxLightPoints) return fail(why, "a demo changes time and weather at most at 8 frames");
     return true;
 }
+// "fade_out": {"frame", "frames", "color"}, "fade_in": {"frames", "hold", "color"} ({} for the game's own lengths, black)
+inline bool fade_color_field(const Value& f, uint32_t& out) {
+    const auto& c = f.get("color");
+    if (c.type != Value::Array || c.array.size() != 3) return false;
+    float v[3];
+    for (size_t i = 0; i < 3; ++i) {
+        if (c.array[i].type != Value::Number || !std::isfinite(c.array[i].number) || c.array[i].number < 0 || c.array[i].number > 1) return false;
+        v[i] = float(c.array[i].number);
+    }
+    out = fade_color(v[0], v[1], v[2]);
+    return true;
+}
+inline bool fades(const Value& st, Demo& d, std::string& why) {
+    const auto& out = st.get("fade_out");
+    if (out.type != Value::Null) {
+        FadeOut f;
+        if (out.type != Value::Object || !keys_only(out, {"frame", "frames", "color"}) || !integer(out.get("frame"), 0, d.frames, f.frame)) return fail(why, "fade_out needs a frame inside the demo");
+        if (out.object.contains("frames") && !integer(out.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_out frames must be 1..300");
+        if (out.object.contains("color") && !fade_color_field(out, f.color)) return fail(why, "fade_out color is [red, green, blue], each 0..1");
+        d.fade_out = f;
+    }
+    const auto& in = st.get("fade_in");
+    if (in.type != Value::Null) {
+        FadeIn f;
+        if (in.type != Value::Object || !keys_only(in, {"frames", "hold", "color"})) return fail(why, "unknown fade_in field");
+        if (in.object.contains("frames") && !integer(in.get("frames"), 1, kMaxFadeFrames, f.frames)) return fail(why, "fade_in frames must be 1..300");
+        if (in.object.contains("hold") && !integer(in.get("hold"), 0, d.frames, f.hold)) return fail(why, "fade_in hold must be a frame inside the demo");
+        if (in.object.contains("color")) { uint32_t c = 0; if (!fade_color_field(in, c)) return fail(why, "fade_in color is [red, green, blue], each 0..1"); f.color = c; }
+        d.fade_in = f;
+    }
+    if (d.fade_in && d.fade_out && d.fade_out->frame < d.fade_in->hold) return fail(why, "fade_out must come after fade_in's hold");
+    return true;
+}
+// "music": [{"frame", "cue", "action": "start" | "stop", "fade_frames"}]
+inline bool music(const Value& st, Demo& d, std::string& why) {
+    const auto& list = st.get("music");
+    if (list.type == Value::Null) return true;
+    if (list.type != Value::Array || list.array.size() > kMaxDemoMusic) return fail(why, "demo music must be a list of up to 16");
+    for (const auto& v : list.array) {
+        MusicCue m;
+        if (!keys_only(v, {"frame", "cue", "action", "fade_frames"}) || !integer(v.get("frame"), 0, d.frames > 0 ? d.frames - 1 : 0, m.frame)) return fail(why, "demo music needs a frame inside the demo");
+        if (!plain(v.get("cue").string(), 63, true)) return fail(why, "demo music cue must be a textual id");
+        m.cue = v.get("cue").string();
+        const std::string action = v.get("action").string();
+        if (action != "start" && action != "stop") return fail(why, "demo music action must be start or stop");
+        m.start = action == "start";
+        if (v.object.contains("fade_frames") && !integer(v.get("fade_frames"), 0, kMaxMusicFade, m.fade_frames)) return fail(why, "demo music fade_frames must be 0..600");
+        if (!d.music.empty() && m.frame < d.music.back().frame) return fail(why, "demo music must be in frame order");
+        d.music.push_back(m);
+    }
+    return true;
+}
+// "doors": [{"frame", "actor", "params", "action": "open" | "close"}]
+inline bool doors(const Value& st, Demo& d, std::string& why) {
+    const auto& list = st.get("doors");
+    if (list.type == Value::Null) return true;
+    if (list.type != Value::Array || list.array.size() > kMaxDoors) return fail(why, "doors must be a list of up to 8");
+    for (const auto& v : list.array) {
+        DoorMove m;
+        if (!keys_only(v, {"frame", "actor", "params", "action"}) || !integer(v.get("frame"), 0, d.frames > 0 ? d.frames - 1 : 0, m.frame)) return fail(why, "a door needs a frame inside the demo");
+        m.actor = v.get("actor").string();
+        if (!plain(m.actor, 7)) return fail(why, "a door needs the room's door actor (its stage name)");
+        if (v.object.contains("params")) {
+            const auto& p = v.get("params");
+            uint32_t value = 0;
+            if (p.type == Value::String && p.text.size() > 2 && p.text.size() <= 10 && p.text.compare(0, 2, "0x") == 0 && p.text.find_first_not_of("0123456789abcdefABCDEF", 2) == std::string::npos)
+                value = uint32_t(std::stoul(p.text.substr(2), nullptr, 16));
+            else if (!integer(p, 0, 4294967295.0, value)) return fail(why, "door params must be a number or \"0x\" hex");
+            m.params = value;
+        }
+        const std::string action = v.get("action").string();
+        if (action != "open" && action != "close") return fail(why, "a door's action is open or close");
+        m.open = action == "open";
+        if (!d.doors.empty() && m.frame < d.doors.back().frame) return fail(why, "doors must be in frame order");
+        d.doors.push_back(m);
+    }
+    return true;
+}
+// "shakes": [{"frame", "frames" (a quake; without it a jolt), "strength" 1..8, "rumble"}]
+inline bool shakes(const Value& st, Demo& d, std::string& why) {
+    const auto& list = st.get("shakes");
+    if (list.type == Value::Null) return true;
+    if (list.type != Value::Array || list.array.size() > kMaxShakes) return fail(why, "shakes must be a list of up to 16");
+    uint32_t quake_end = 0;
+    for (const auto& v : list.array) {
+        Shake s;
+        if (!keys_only(v, {"frame", "frames", "strength", "rumble"}) || !integer(v.get("frame"), 0, d.frames > 0 ? d.frames - 1 : 0, s.frame)) return fail(why, "a shake needs a frame inside the demo");
+        if (v.object.contains("frames") && (!integer(v.get("frames"), 1, kMaxFrames, s.frames) || s.frame + s.frames > d.frames)) return fail(why, "a shake's frames must end inside the demo");
+        if (v.object.contains("strength") && !integer(v.get("strength"), 1, kMaxShakeStrength, s.strength)) return fail(why, "shake strength must be 1..8");
+        if (v.object.contains("rumble")) { if (v.get("rumble").type != Value::Bool) return fail(why, "shake rumble must be true or false"); s.rumble = v.get("rumble").boolean; }
+        if (!d.shakes.empty() && s.frame < d.shakes.back().frame) return fail(why, "shakes must be in frame order");
+        if (s.frames && s.frame < quake_end) return fail(why, "quakes may not overlap");
+        if (s.frames) quake_end = s.frame + s.frames;
+        d.shakes.push_back(s);
+    }
+    return true;
+}
 }  // namespace parse_detail
 
 inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
     using namespace parse_detail;
     using mods::json::Value;
     d = {};
-    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather"}) || st.get("type").string() != "demo")
+    if (!keys_only(st, {"type", "frames", "origin", "angle", "camera", "actors", "sounds", "particles", "messages", "attach", "detach", "time", "weather", "keep_time", "keep_weather", "fade_out", "fade_in", "music", "shakes", "doors", "searchlights"}) || st.get("type").string() != "demo")
         return fail(why, "unknown demo field");
     if (!integer(st.get("frames"), 1, kMaxFrames, d.frames)) return fail(why, "demo needs frames 1..9000");
+    if (st.object.contains("searchlights")) {  // the mods' data searchlights stay lit through it (else dark for a demo)
+        if (st.get("searchlights").type != Value::Bool) return fail(why, "demo searchlights must be true or false");
+        d.searchlights = st.get("searchlights").boolean;
+    }
     const auto& origin = st.get("origin");
     if (origin.type == Value::String) {
         if (origin.text != "link") return fail(why, "demo origin must be \"link\" or a position");
@@ -207,17 +309,31 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         std::set<std::string> ids, names;
         for (const auto& a : actors.array) {
             Actor x;
-            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data"})) return fail(why, "unknown demo actor field");
+            if (!keys_only(a, {"id", "actor", "model", "character", "spawn", "params", "position", "rotation", "scale", "clips", "modes", "data", "hidden", "show", "look_at", "position_relative", "ground", "btp", "moves_through_hold", "resident", "faces"})) return fail(why, "unknown demo actor field");
             x.id = a.get("id").string();
             if (!plain(x.id, 31) || !ids.insert(x.id).second) return fail(why, "demo actor needs a unique id");
-            if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) != 1) return fail(why, "demo actor " + x.id + ": one of actor, model or character");
-            if (a.object.contains("character")) {
+            if (int(a.object.contains("actor")) + int(a.object.contains("model")) + int(a.object.contains("character")) + int(a.object.contains("resident")) != 1)
+                return fail(why, "demo actor " + x.id + ": one of actor, model, character or resident");
+            if (a.object.contains("resident")) {
+                // the stage's own game character (Ho Ho, a Rito, a villager), taken over as it stands: the demo binds the
+                // room's actor by its name, as the game's demos bind theirs, and drives it (story_demo apply_residents)
+                x.kind = Actor::Kind::Game;
+                x.resident = true;
+                x.spawn = false;
+                x.actor = a.get("resident").string();
+                if (!plain(x.actor, 7) || x.actor == "Link" || x.actor.rfind("d_act", 0) == 0) return fail(why, "demo actor " + x.id + ": resident is the stage name of a game character in the room (\"Ah\" for Ho Ho)");
+                if (!names.insert(x.actor).second) return fail(why, "demo actor " + x.actor + " listed twice");
+                if (a.object.contains("spawn") || a.object.contains("params") || a.object.contains("hidden") || a.object.contains("show"))
+                    return fail(why, "demo actor " + x.id + ": a resident is the room's own character, as it stands (no spawn, params, hidden or show)");
+            } else if (a.object.contains("character")) {
                 x.kind = Actor::Kind::Character;
                 x.character = a.get("character").string();
                 if (!plain(x.character, 63)) return fail(why, "demo actor " + x.id + ": invalid character id");
             } else if (a.object.contains("model")) {
                 x.kind = Actor::Kind::Model;
                 if (!resource(a.get("model"), ".bdl", x.model, why)) return fail(why, "demo actor " + x.id + ": " + why);
+                // its eyes (a texture pattern animation of the archive: Ho Ho's blink "maba.btp")
+                if (a.object.contains("btp") && !resource(a.get("btp"), ".btp", x.btp, why)) return fail(why, "demo actor " + x.id + ": btp: " + why);
             } else {
                 x.actor = a.get("actor").string();
                 if (!plain(x.actor, 7) || x.actor.rfind("d_act", 0) == 0) return fail(why, "demo actor " + x.id + ": invalid stage actor name");
@@ -242,6 +358,15 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
             if (!track(a.get("position"), false, d.frames, x.position, why, "actor position") || !track(a.get("rotation"), false, d.frames, x.rotation, why, "actor rotation") ||
                 !track(a.get("scale"), false, d.frames, x.scale, why, "actor scale"))
                 return fail(why, "demo actor " + x.id + ": " + why);
+            if (a.object.contains("btp") && x.kind != Actor::Kind::Model) return fail(why, "demo actor " + x.id + ": btp is for a model of the game's archives");
+            if (a.object.contains("moves_through_hold")) {
+                if (a.get("moves_through_hold").type != Value::Bool) return fail(why, "demo actor " + x.id + ": moves_through_hold is true or false");
+                x.moves_through_hold = a.get("moves_through_hold").boolean;
+                // what goes on through a hold is a curve: a track of two keys or more that isn't stepped
+                auto moving = [](const Track& t) { return t.keys.size() >= 2 && t.curve != Curve::Step; };
+                if (x.moves_through_hold && !moving(x.position) && !moving(x.rotation) && !moving(x.scale))
+                    return fail(why, "demo actor " + x.id + ": moves_through_hold needs a position, rotation or scale track of two keys or more (not step)");
+            }
             const auto& clips = a.get("clips");
             if (clips.type != Value::Null) {
                 if (x.kind == Actor::Kind::Link) return fail(why, "Link plays demo modes, not clips");
@@ -249,19 +374,21 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 if (x.kind == Actor::Kind::Character) {
                     for (const auto& c : clips.array) {
                         NamedClip clip;
-                        if (!keys_only(c, {"frame", "clip", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
+                        if (!keys_only(c, {"frame", "clip", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame) || !plain(c.get("clip").string(), 31)) return fail(why, "demo actor " + x.id + ": a character clip needs frame and its clip name");
                         clip.clip = c.get("clip").string();
                         if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                        if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                         x.named_clips.push_back(clip);
                     }
                     if (!frame_order(x.named_clips)) return fail(why, "demo clips must be in frame order");
                 }
                 for (const auto& c : x.kind == Actor::Kind::Character ? std::vector<Value>{} : clips.array) {
                     Clip clip;
-                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
+                    if (!keys_only(c, {"frame", "archive", "file", "speed", "loop", "blend"}) || !integer(c.get("frame"), 0, d.frames, clip.frame)) return fail(why, "demo actor " + x.id + ": clip needs a frame");
                     if (!resource(c, ".bck", clip.resource, why)) return fail(why, "demo actor " + x.id + ": " + why);
                     if (c.object.contains("speed") && !real(c.get("speed"), 0, 8, clip.speed)) return fail(why, "clip speed must be 0..8");
                     if (c.object.contains("loop")) { if (c.get("loop").type != Value::Bool) return fail(why, "clip loop must be true or false"); clip.loop = c.get("loop").boolean; }
+                    if (c.object.contains("blend")) { uint32_t b = 0; if (!integer(c.get("blend"), 0, 60, b)) return fail(why, "clip blend must be 0..60 frames"); clip.blend = int32_t(b); }
                     x.clips.push_back(clip);
                 }
                 if (!frame_order(x.clips)) return fail(why, "demo clips must be in frame order");
@@ -297,6 +424,66 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                 }
                 if (!frame_order(x.modes)) return fail(why, "Link modes must be in frame order");
             }
+            if (a.object.contains("look_at") || a.object.contains("position_relative")) {
+                if (x.kind != Actor::Kind::Link) return fail(why, "demo actor " + x.id + ": look_at and position_relative are Link's");
+                if (a.object.contains("position_relative")) {
+                    if (a.get("position_relative").type != Value::Bool) return fail(why, "Link's position_relative must be true or false");
+                    x.position_relative = a.get("position_relative").boolean;
+                    if (x.position_relative && x.position.keys.empty()) return fail(why, "Link's position_relative needs his position keys");
+                }
+                const auto& look = a.get("look_at");
+                if (look.type == Value::String) x.look_at.push_back({0, look.text});  // from the start
+                else if (look.type == Value::Array && !look.array.empty() && look.array.size() <= kMaxEvents) {
+                    for (const auto& l : look.array) {
+                        LookAt at;
+                        if (!keys_only(l, {"frame", "actor", "position"}) || !integer(l.get("frame"), 0, d.frames, at.frame) ||
+                            (l.get("actor").type != Value::String && l.get("actor").type != Value::Null) ||
+                            (l.get("actor").type == Value::String && l.object.contains("position")))
+                            return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} or {frame, position} (actor null: he looks where he will)");
+                        at.actor = l.get("actor").type == Value::String ? l.get("actor").text : "";
+                        if (l.object.contains("position")) {  // a place in the world (relative to the demo's origin, as its keys)
+                            Vec p;
+                            if (!vec(l.get("position"), p)) return fail(why, "Link's look_at position is {x, y, z}");
+                            at.position = p;
+                        }
+                        x.look_at.push_back(at);
+                    }
+                    if (!frame_order(x.look_at)) return fail(why, "Link's look_at must be in frame order");
+                } else if (look.type != Value::Null)
+                    return fail(why, "Link's look_at is an actor id, or a list of {frame, actor} (actor null: he looks where he will)");
+            }
+            const auto& faces = a.get("faces");
+            if (faces.type != Value::Null) {
+                // his face while his clip runs on: {frame, btp, btk} (his demo animations'), {frame, face: daPyFace index}
+                // (his own player faces) or {frame, face: "own"} (back to his own face)
+                if (x.kind != Actor::Kind::Link) return fail(why, "demo actor " + x.id + ": faces are Link's");
+                if (faces.type != Value::Array || faces.array.size() > kMaxEvents) return fail(why, "Link's faces must be a list");
+                for (const auto& f : faces.array) {
+                    Face face;
+                    if (!keys_only(f, {"frame", "btp", "btk", "face"}) || !integer(f.get("frame"), 0, d.frames, face.frame)) return fail(why, "Link's face needs a frame");
+                    const bool files = f.object.contains("btp") || f.object.contains("btk");
+                    if (files == f.object.contains("face")) return fail(why, "Link's face is btp and btk (his cutscene face) or face (one of his own, or \"own\")");
+                    if (files) {
+                        face.btp = f.get("btp").string(), face.btk = f.get("btk").string();
+                        auto named = [](const std::string& n, const char* ext) { return plain(n, 31, true) && n.size() >= 5 && n.compare(n.size() - 4, 4, ext) == 0; };
+                        if (!named(face.btp, ".btp") || !named(face.btk, ".btk")) return fail(why, "Link's face needs both btp (a .btp) and btk (a .btk) of his demo animations");
+                    } else if (f.get("face").type == Value::String && f.get("face").text == "own") face.own = true;
+                    else {
+                        uint32_t n = 0;
+                        if (!integer(f.get("face"), 0, kLinkFaces - 1, n)) return fail(why, "Link's face is one of his own faces by number (0..172, daPyFace) or \"own\"");
+                        face.face = int32_t(n);
+                    }
+                    x.faces.push_back(face);
+                }
+                if (!frame_order(x.faces)) return fail(why, "Link's faces must be in frame order");
+                // his face changes while a clip of his plays: the clip (a mode with one) in force at each face's frame
+                for (const auto& face : x.faces) {
+                    const Mode* in = nullptr;
+                    for (const auto& m : x.modes) if (m.frame <= face.frame) in = &m;
+                    if (!in || in->clip.empty()) return fail(why, "Link's face at frame " + std::to_string(face.frame) + " needs a clip of his playing then (a mode with a clip at or before it)");
+                    if (in->frame == face.frame) return fail(why, "Link's face at frame " + std::to_string(face.frame) + " is on his clip's own frame: give the clip its btp and btk, or the face a later frame");
+                }
+            }
             const auto& data = a.get("data");
             if (data.type != Value::Null) {
                 if (data.type != Value::Array || data.array.size() > kMaxEvents) return fail(why, "demo actor data must be a list");
@@ -307,10 +494,31 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
                     x.data.push_back(item);
                 }
             }
+            if (a.object.contains("ground")) {
+                if (x.kind != Actor::Kind::Character || a.get("ground").type != Value::Bool) return fail(why, "demo actor " + x.id + ": ground (true or false) is for a character (one of the mod's placed actors)");
+                x.ground = a.get("ground").boolean;
+            }
+            if (a.object.contains("hidden") || a.object.contains("show")) {
+                if (x.kind != Actor::Kind::Game || x.spawn != !a.object.contains("spawn") || x.own || a.object.contains("params")) return fail(why, "demo actor " + x.id + ": hidden and show are for the room's own actors (no params; \"spawn\" may only be false)");
+                if (a.object.contains("hidden") && a.object.contains("show")) return fail(why, "demo actor " + x.id + ": hidden or show, not both");
+                if (a.object.contains("hidden") && a.get("hidden").type != Value::Bool) return fail(why, "demo actor " + x.id + ": hidden must be true or false");
+                x.hidden = a.get("hidden").boolean;
+                if (!track(a.get("show"), true, d.frames, x.show, why, "actor show")) return fail(why, "demo actor " + x.id + ": " + why);
+                for (const auto& k : x.show.keys)
+                    if (k.value.x != 0 && k.value.x != 1) return fail(why, "demo actor " + x.id + ": show keys are 0 (not drawn) or 1");
+                x.spawn = false;  // the room's own
+            }
             d.actors.push_back(std::move(x));
         }
     }
     auto find_actor = [&](const std::string& id) { return std::any_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == id; }); };
+    for (const auto& a : d.actors)  // Link looks at another of the demo's actors
+        for (const auto& l : a.look_at)
+            if (!l.actor.empty()) {
+                const auto it = std::find_if(d.actors.begin(), d.actors.end(), [&](const Actor& o) { return o.id == l.actor; });
+                if (it == d.actors.end()) return fail(why, "Link's look_at: unknown demo actor " + l.actor);
+                if (it->kind == Actor::Kind::Link) return fail(why, "Link's look_at names another demo actor, not Link");
+            }
     const auto& sounds = st.get("sounds");
     if (sounds.type != Value::Null) {
         if (sounds.type != Value::Array || sounds.array.size() > kMaxEvents) return fail(why, "demo sounds must be a list");
@@ -331,8 +539,25 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (particles.type != Value::Array || particles.array.size() > kMaxEvents) return fail(why, "demo particles must be a list");
         for (const auto& p : particles.array) {
             Particle x;
-            if (!keys_only(p, {"frame", "id", "actor", "joint", "position"}) || !integer(p.get("frame"), 0, d.frames, x.frame) || !integer(p.get("id"), 0, 0xFFFF, x.id))
+            if (!keys_only(p, {"frame", "id", "actor", "joint", "position", "frames", "life", "rate", "fade_out"}) || !integer(p.get("frame"), 0, d.frames, x.frame) ||
+                !integer(p.get("id"), 0, 0xFFFF, x.id))
                 return fail(why, "demo particle needs frame and id");
+            // its emitter the game's way (demo_scene.h Particle): how long it emits, each particle's life, its rate
+            if (p.object.contains("frames") && !integer(p.get("frames"), 1, kMaxParticleFrames, x.frames)) return fail(why, "demo particle frames (how long it emits) is 1..600");
+            if (p.object.contains("life") && !integer(p.get("life"), 1, kMaxParticleLife, x.life)) return fail(why, "demo particle life (each particle's, in frames) is 1..600");
+            if (p.object.contains("rate")) {
+                const auto& r = p.get("rate");
+                if (r.type != Value::Number || !(r.number > 0 && r.number <= kMaxParticleRate)) return fail(why, "demo particle rate (particles a frame) is more than 0, up to 100");
+                x.rate = float(r.number);
+            }
+            if (p.object.contains("fade_out")) {
+                const auto& f = p.get("fade_out");
+                ParticleFade pf;
+                if (f.type != Value::Object || !keys_only(f, {"frame", "frames"}) || !integer(f.get("frame"), x.frame + 1, d.frames, pf.frame) ||
+                    !integer(f.get("frames"), 1, kMaxParticleFade, pf.frames))
+                    return fail(why, "demo particle fade_out is {frame (after the particle's, inside the demo), frames 1..300}");
+                x.fade_out = pf;
+            }
             if (p.object.contains("actor") == p.object.contains("position")) return fail(why, "demo particle: actor or position, exclusively");
             if (p.object.contains("actor")) {
                 x.actor = p.get("actor").string();
@@ -352,14 +577,25 @@ inline bool parse(const mods::json::Value& st, Demo& d, std::string& why) {
         if (messages.type != Value::Array || messages.array.size() > 16) return fail(why, "demo messages must be a list of up to 16");
         for (const auto& m : messages.array) {
             Message x;
-            if (!keys_only(m, {"frame", "text"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
+            if (!keys_only(m, {"frame", "text", "voice", "speaker"}) || !integer(m.get("frame"), 0, d.frames >= 2 ? d.frames - 2 : 0, x.frame) || d.frames < 2 || m.get("text").type != Value::String || m.get("text").text.empty() || m.get("text").text.size() > 400)
                 return fail(why, "demo message needs a frame before the end and text");
             x.text = m.get("text").text;
+            if (m.object.contains("speaker")) {  // one of the demo's actors (checked by the world editor's demo_lanes)
+                x.speaker = m.get("speaker").string();
+                if (std::none_of(d.actors.begin(), d.actors.end(), [&](const Actor& a) { return a.id == x.speaker; }))
+                    return fail(why, "demo message: unknown speaker " + x.speaker + " (one of the demo's actors)");
+            }
+            if (m.object.contains("voice") && !text_voice::parse(m.get("voice"), x.voice, why)) return fail(why, "demo message: " + why);
+            {
+                std::u16string checked;
+                std::string w;
+                if (!text_size::append(x.text, true, checked, w)) return fail(why, "demo message: " + w);
+            }
             if (!d.messages.empty() && x.frame <= d.messages.back().frame) return fail(why, "demo message frames must increase");
             d.messages.push_back(x);
         }
     }
-    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why)) return false;
+    if (!parse_detail::attachments(st, d, why) || !parse_detail::light(st, d, why) || !parse_detail::fades(st, d, why) || !parse_detail::music(st, d, why) || !parse_detail::shakes(st, d, why) || !parse_detail::doors(st, d, why)) return false;
     if (d.actors.empty() && d.eye.keys.empty()) return fail(why, "demo needs a camera or actors");
     return true;
 }

@@ -32,9 +32,22 @@ def done(**k):
     print(json.dumps(dict(ok=True, **k))); sys.exit(0)
 def fail(e):
     print(json.dumps(dict(ok=False, error=e))); sys.exit(1)
-link = lambda: "LINK-%s-%s" % (st["preset"], st["seed"])
+st.setdefault("sword", 1); st.setdefault("excl", ["Mailbox - Gold"])
+link = lambda: ("LINK-%s-%s" % (st["preset"], st["seed"]) + ("-ent%d" % st["ent"] if st.get("ent") else "")
+                + ("-sword%d" % st["sword"] if st["sword"] != 1 else "") + ("-ex%d" % len(st["excl"]) if st["excl"] != ["Mailbox - Gold"] else ""))
 c = cmd[0]
-if c == "preset": st["preset"] = cmd[1]; done(preset=cmd[1], permalink=link())
+if c == "preset": st["preset"] = cmd[1]; st["mail"] = int(cmd[1] == "everything"); st["ent"] = 0; st["sword"] = 1; st["excl"] = ["Mailbox - Gold"]; done(preset=cmd[1], permalink=link())
+if c == "set-gear":
+    if cmd[1] != "Progressive Sword": fail("no starting gear item named " + cmd[1])
+    if not 0 <= int(cmd[2]) <= 4: fail("not a count of Progressive Sword: " + cmd[2] + " (0..4)")
+    st["sword"] = int(cmd[2]); done(name=cmd[1], count=st["sword"], permalink=link())
+if c == "gear": st["sword"] = int(cmd[1] == "default"); done(permalink=link())
+if c == "exclude":
+    for n in cmd[2:]:
+        if n not in ("Mailbox - Gold", "Dragon Roost Cavern - First Room Chest"): fail("no location named " + n)
+        st["excl"] = sorted(set(st["excl"]) | {n}) if cmd[1] == "1" else [x for x in st["excl"] if x != n]
+    done(excluded=len(st["excl"]), permalink=link())
+if c == "exclusions": st["excl"] = ["Mailbox - Gold"] if cmd[1] == "default" else []; done(excluded=len(st["excl"]), permalink=link())
 if c == "set-seed": st["seed"] = cmd[1]; done(seed=cmd[1])
 if c == "new-seed": st["n"] = st.get("n", 0) + 1; st["seed"] = "Random%d" % st["n"]; done(seed=st["seed"])
 if c == "permalink": done(permalink=link())
@@ -43,13 +56,20 @@ if c == "load-permalink":
     _, st["preset"], st["seed"] = cmd[1].split("-", 2); done(permalink=link())
 if c == "locations": done(locations=[])
 if c == "settings":
-    st.setdefault("mail", 0)
-    done(settings={"Progress Mail": {"value": st["mail"], "kind": "bool", "min": 0, "max": 1, "choices": []}},
+    st.setdefault("mail", 0); st.setdefault("ent", 0)
+    done(settings={"Progress Mail": {"value": st["mail"], "kind": "bool", "min": 0, "max": 1, "choices": []},
+                   "Randomize Cave Entrances": {"value": st["ent"], "kind": "choice", "min": 0, "max": 2,
+                                                "choices": ["Off", "Caves", "Caves and fairy fountains"]}},
+         starting_gear=[{"name": "Progressive Sword", "group": "Equipment", "count": st["sword"], "max": 4},
+                        {"name": "Progressive Shield", "group": "Equipment", "count": 1, "max": 2}],
+         locations=[{"name": n, "group": n.split(" - ")[0], "excluded": n in st["excl"]}
+                    for n in ("Dragon Roost Cavern - First Room Chest", "Mailbox - Gold")], other_excluded=[],
          seed=st["seed"], permalink=link())
 if c == "set":
-    if cmd[1] != "Progress Mail": fail("no plain setting named " + cmd[1])
-    st["mail"] = int(cmd[2]); done(name=cmd[1], value=st["mail"])
-if c == "defaults": st["preset"] = "standard"; st["mail"] = 0; done(seed=st["seed"])
+    key = {"Progress Mail": "mail", "Randomize Cave Entrances": "ent"}.get(cmd[1])
+    if not key: fail("no plain setting named " + cmd[1])
+    st[key] = int(cmd[2]); done(name=cmd[1], value=st[key])
+if c == "defaults": st["preset"] = "standard"; st["mail"] = 0; st["ent"] = 0; st["sword"] = 1; st["excl"] = ["Mailbox - Gold"]; done(seed=st["seed"])
 if c == "generate":
     game, out = Path(cmd[cmd.index("--game") + 1]), Path(cmd[cmd.index("--out") + 1])
     for d in ("code", "content/Common", "meta"): (out / d).mkdir(parents=True, exist_ok=True)
@@ -146,6 +166,43 @@ class Seeds(Base):
         self.assertTrue(listing["seeds"][0]["files"])
         self.assertTrue(listing["seeds"][0]["spoiler_log"].endswith("Spoiler Log.txt"))
 
+    def test_settings_described(self):
+        # the preset a seed's settings are, as the randomizer reads them (seeds.json "settings": the game's page)
+        a, _ = self.make(preset="everything", seed="Alpha")
+        self.assertEqual((a["settings"]["preset"], a["settings"]["changed"]), ("everything", []))
+        self.assertEqual(a["settings"]["values"], {"Progress Mail": 1, "Randomize Cave Entrances": 0})
+        # custom settings (a permalink with cave entrances, say): the closest preset and what differs
+        rs.call(setup, rs.settings_dir(self.data), "preset", "standard")
+        rs.call(setup, rs.settings_dir(self.data), "set", "Randomize Cave Entrances", 2)
+        b, _ = self.make(seed="Beta")
+        self.assertEqual(b["settings"]["preset"], "")
+        self.assertEqual(b["settings"]["closest"], "standard")
+        self.assertEqual(b["settings"]["changed"], [["Randomize Cave Entrances", "Caves and fairy fountains"]])
+        self.assertEqual(rs.find(self.data, b["id"])["settings"], b["settings"])
+        # the starting gear and the excluded locations count too (a game without the sword, one more place excluded)
+        rs.call(setup, rs.settings_dir(self.data), "preset", "standard")
+        rs.call(setup, rs.settings_dir(self.data), "set-gear", "Progressive Sword", 0)
+        rs.call(setup, rs.settings_dir(self.data), "exclude", 1, "Dragon Roost Cavern - First Room Chest")
+        c, _ = self.make(seed="Gamma")
+        self.assertEqual((c["settings"]["preset"], c["settings"]["closest"]), ("", "standard"))
+        self.assertEqual(c["settings"]["changed"], [["Starting Gear", "Progressive Shield"], ["Excluded Locations", "2"]])
+        self.assertNotIn("Starting Gear", c["settings"]["values"])
+        self.assertEqual(rs.gear_text([{"name": "Progressive Bow", "count": 2}, {"name": "Telescope", "count": 0}]),
+                         "Progressive Bow x2")
+        self.assertEqual(rs.gear_text([]), "nothing")
+        self.assertFalse([p for p in rs.rando_dir(self.data).iterdir() if p.name.startswith(".describe")])
+        # a seed made before the description existed gets one with the next seed (or the setup window's page)
+        reg = rs.load(self.data)
+        del reg["seeds"][0]["settings"]
+        reg["seeds"].append({"id": "0123456789abcdef", "imported": True, "hash": "", "permalink": ""})
+        rs.save(self.data, reg)
+        rs.describe_missing(setup, self.data)
+        seeds = rs.load(self.data)["seeds"]
+        self.assertEqual(seeds[0]["settings"]["preset"], "everything")
+        self.assertNotIn("settings", [x for x in seeds if x.get("imported")][0])  # (imported: no settings of its own)
+        self.assertEqual(rs.value_text({"kind": "count", "value": 3}), "3")
+        self.assertEqual(rs.value_text({"kind": "bool", "value": 0}), "off")
+
     def test_same_settings_reuse_the_seed(self):
         first, _ = self.make(seed="Alpha")
         again, lines = self.make(seed="Alpha")
@@ -212,6 +269,68 @@ class Seeds(Base):
             with self.assertRaisesRegex(setup.SetupError, "no randomized game"):
                 rs.select(setup, self.ctx, "ffff", False)
 
+    def deleted_by_hand(self):
+        """a seed made and played, then its folder deleted by hand (Explorer): seeds.json still says it is played"""
+        a, _ = self.make(seed="Alpha")
+        (self.data / "code-mods-active.json").write_text(json.dumps({"state": "ready", "hooks": False, "fingerprint": "fp0"}))
+        built = []
+        rebuild = lambda setup_, c, hooks, *rest: built.append((c.game_dir, hooks)) or {"state": "ready", "cached": True,
+                                                                                         "fingerprint": "fp%d" % len(built)}
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.select(setup, self.ctx, a["id"], False)
+        saves = self.data / ("save-randomizer-" + a["rpx_sha256"])
+        saves.mkdir()
+        (self.data / "save").mkdir()
+        shutil.rmtree(rs.seed_dir(self.data, a["id"]))
+        return a, built, rebuild, saves
+
+    def test_played_seed_deleted_by_hand_is_listed_as_missing(self):
+        a, _, _, _ = self.deleted_by_hand()
+        listing = rs.listing(self.data)
+        self.assertEqual(listing["playing"], a["id"])
+        self.assertTrue(listing["playing_missing"])
+        entry = listing["seeds"][0]
+        self.assertFalse(entry["files"])
+        self.assertTrue(entry["missing"])
+        self.assertEqual(entry["spoiler_log"], "")  # (it went with the folder)
+        self.assertEqual(rs.playing(self.data), "vanilla")  # the game's start plays the normal game
+        ctx = SimpleNamespace(**vars(self.ctx), installed=lambda: True, state=lambda: {})
+        out = io.StringIO()
+        with redirect_stdout(out):
+            setup.run_randomizer(SimpleNamespace(list_seeds=True), ctx)
+        self.assertTrue(json.loads(out.getvalue())["seeds"][0]["missing"])
+        with self.assertRaisesRegex(setup.SetupError, "files of randomized game .* are missing"):
+            rs.select(setup, self.ctx, a["id"], False)
+
+    def test_played_seed_deleted_by_hand_can_be_deleted(self):
+        a, built, rebuild, saves = self.deleted_by_hand()
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.delete(setup, self.ctx, a["id"], False)
+        self.assertEqual(built[-1], (str(self.game), False))  # the normal game is chosen first
+        reg = rs.load(self.data)
+        self.assertEqual(reg["playing"], "vanilla")
+        self.assertEqual(reg["seeds"], [])
+        self.assertEqual(reg["vanilla_builds"]["plain"], "fp2")
+        self.assertTrue(saves.is_dir())  # the seed's saves stay
+        self.assertTrue((self.data / "save").is_dir())  # and the normal game's
+
+    def test_played_seed_with_its_files_is_still_kept(self):
+        a, _ = self.make(seed="Alpha")
+        rebuild = lambda *_a, **_k: {"state": "ready", "cached": True, "fingerprint": "fp1"}
+        with mock.patch("code_mods.rebuild", side_effect=rebuild):
+            rs.select(setup, self.ctx, a["id"], False)
+            with self.assertRaisesRegex(setup.SetupError, "the one the game starts"):
+                rs.delete(setup, self.ctx, a["id"], False)
+        self.assertEqual(rs.playing(self.data), a["id"])
+        self.assertFalse(rs.listing(self.data)["playing_missing"])
+
+    def test_seed_made_again_after_its_folder_was_emptied(self):
+        a, _ = self.make(seed="Alpha")
+        shutil.rmtree(rs.seed_dir(self.data, a["id"]) / "out")  # (only its changed files deleted by hand)
+        again, _ = self.make(seed="Alpha")
+        self.assertEqual(again["id"], a["id"])
+        self.assertTrue(rs.has_files(self.data, a["id"]))
+
     def test_setup_list_and_delete_need_yes(self):
         a, _ = self.make(seed="Alpha")
         ctx = SimpleNamespace(**vars(self.ctx), installed=lambda: True, state=lambda: {})
@@ -262,7 +381,13 @@ class GuiProtocol(Base):
                                 {"cmd": "rando_change", "permalink": "RACE-x"},
                                 {"cmd": "rando_make"},
                                 {"cmd": "rando_play", "seed": "vanilla"},
-                                {"cmd": "rando_change", "set": {"Starting Gear": 1}})
+                                {"cmd": "rando_change", "set": {"Starting Gear": 1}},
+                                {"cmd": "rando_change", "gear": {"Progressive Sword": 0},
+                                 "exclude": ["Dragon Roost Cavern - First Room Chest"]},
+                                {"cmd": "rando_change", "include": ["Dragon Roost Cavern - First Room Chest",
+                                                                    "Mailbox - Gold"]},
+                                {"cmd": "rando_change", "gear": {"Progressive Sword": 5}},
+                                {"cmd": "rando_change", "gear_reset": "default", "exclusions": "default"})
         self.assertTrue(r["rando_state1"]["ok"])
         self.assertEqual(r["rando_state1"]["settings"]["Progress Mail"]["value"], 0)
         self.assertEqual(r["rando_change2"]["settings"]["Progress Mail"]["value"], 1)
@@ -278,8 +403,31 @@ class GuiProtocol(Base):
         self.assertEqual(r["rando_play6"]["seeds"]["playing"], "vanilla")
         self.assertEqual(built[1], str(self.game))
         self.assertFalse(r["rando_change7"]["ok"])
+        # the starting gear and the excluded locations: in the page's state, and in the permalink
+        gear = r["rando_change8"]
+        self.assertTrue(gear["ok"], gear)
+        self.assertEqual([g["count"] for g in gear["starting_gear"] if g["name"] == "Progressive Sword"], [0])
+        self.assertEqual({l["name"] for l in gear["locations"] if l["excluded"]},
+                         {"Mailbox - Gold", "Dragon Roost Cavern - First Room Chest"})
+        self.assertIn("-sword0", gear["permalink"])
+        self.assertFalse([l for l in r["rando_change9"]["locations"] if l["excluded"]])
+        self.assertFalse(r["rando_change10"]["ok"])
+        self.assertIn("0..4", r["rando_change10"]["message"])
+        back = r["rando_change11"]
+        self.assertNotIn("-sword", back["permalink"])
+        self.assertNotIn("-ex", back["permalink"])
         r, _ = self.run_gui({"cmd": "rando_delete", "seed": made["made"]})
         self.assertEqual(r["rando_delete1"]["seeds"]["seeds"], [])
+
+    def test_played_seed_deleted_by_hand_setup_window(self):
+        a, _, _, saves = Seeds.deleted_by_hand(self)
+        r, b = self.run_gui({"cmd": "rando_state"}, {"cmd": "rando_delete", "seed": a["id"]})
+        self.assertTrue(r["rando_state1"]["seeds"]["seeds"][0]["missing"])
+        self.assertTrue(r["rando_delete2"]["ok"], r["rando_delete2"])
+        self.assertEqual(r["rando_delete2"]["seeds"]["seeds"], [])
+        self.assertEqual(r["rando_delete2"]["seeds"]["playing"], "vanilla")
+        self.assertEqual(b, [str(self.game)])
+        self.assertTrue(saves.is_dir())
 
     def test_import_seed_button(self):
         out = self.official()
@@ -397,6 +545,111 @@ class Import(Base):
         self.assertTrue(entry["imported"])
         self.assertEqual(built, [(str(rs.seed_dir(self.data, entry["id"]) / "out"), False)])
         self.assertEqual(rs.load(self.data)["playing"], entry["id"])
+
+
+class FromTheGame(Base):
+    """the game's Settings > Randomizer runs setup --randomize / --import-seed with --code-mods-status (randomizer_job.cpp)
+    and follows that file: progress, then ready with the seed, or the error"""
+
+    def args(self, **k):
+        root = Path(self.tmp.name)
+        a = dict(list_seeds=False, code_mods="1", delete_seed=None, yes=True, randomize=False, play_seed=None,
+                 import_seed=None, rando_no_build=False, rando_preset=None, rando_permalink=None, rando_settings=None,
+                 rando_seed=None, rando_new_seed=False, code_mods_status=str(root / "status.json"),
+                 code_mods_cancel=str(root / "cancel"))
+        a.update(k)
+        return SimpleNamespace(**a)
+
+    def run_setup(self, args, rebuild=None):
+        ctx = SimpleNamespace(**vars(self.ctx), installed=lambda: True, state=lambda: {"code_mods": False})
+        seen, built = [], []
+        status = Path(args.code_mods_status)
+
+        def default(setup_, c, hooks, status_file=None, cancel_file=None):
+            seen.append(json.loads(status.read_text()))  # what the game sees while the seed is made, before the build
+            built.append((c.game_dir, hooks, status_file, cancel_file))
+            result = {"state": "ready", "hooks": hooks, "fingerprint": "f" * 64, "exe": "/x/wwhd", "cached": False,
+                      "seconds": 3}
+            Path(status_file).write_text(json.dumps(result))
+            return result
+        with mock.patch("code_mods.rebuild", side_effect=rebuild or default), mock.patch.object(setup, "say"):
+            try:
+                setup.run_randomizer(args, ctx)
+                error = None
+            except setup.SetupError as e:
+                error = str(e)
+        return json.loads(status.read_text()), seen, built, error
+
+    def test_new_game_reports_progress_and_the_seed(self):
+        final, seen, built, error = self.run_setup(self.args(randomize=True, rando_preset="everything", rando_seed="Delta"))
+        self.assertIsNone(error)
+        self.assertEqual(seen, [{"state": "building", "stage": "Making the randomized game (TWWHD Randomizer)",
+                                 "done": 0, "total": 0}])
+        entry = rs.load(self.data)["seeds"][0]
+        self.assertEqual((final["state"], final["seed"], final["hash"], final["imported"]), ("ready", entry["id"], "Hash Delta", False))
+        self.assertEqual(final["exe"], "/x/wwhd")  # (code_mods.rebuild's own result: the build selected for the next start)
+        root = Path(self.tmp.name)
+        self.assertEqual(built, [(str(rs.seed_dir(self.data, entry["id"]) / "out"), True, str(root / "status.json"), str(root / "cancel"))])
+        self.assertEqual(entry["permalink"], "LINK-everything-Delta")
+        self.assertEqual(rs.load(self.data)["playing"], entry["id"])
+
+    def test_new_random_seed_and_permalink(self):
+        final, _, _, _ = self.run_setup(self.args(randomize=True, rando_preset="beginner", rando_new_seed=True))
+        self.assertEqual(final["hash"], "Hash Random1")
+        final, _, _, _ = self.run_setup(self.args(randomize=True, rando_permalink="LINK-standard-Epsilon"))
+        self.assertEqual(final["hash"], "Hash Epsilon")
+
+    def test_refused_seed_reports_the_reason(self):
+        self.refuse = True
+        final, seen, built, error = self.run_setup(self.args(randomize=True, rando_preset="standard", rando_seed="Zeta"))
+        self.assertIn("not compatible", error)
+        self.assertEqual(final, {"state": "error", "message": error})
+        self.assertEqual((seen, built), ([], []))
+        self.assertEqual(rs.load(self.data)["seeds"], [])
+        final, _, _, error = self.run_setup(self.args(randomize=True, rando_permalink="RACE-x-y"))
+        self.assertEqual(final, {"state": "error", "message": error})
+        self.assertIn("Race-mode", error)
+
+    def test_cancel_before_the_build_keeps_the_game(self):
+        (self.data / "code-mods-active.json").write_text(json.dumps({"state": "ready", "hooks": False, "fingerprint": "fp0"}))
+        Path(self.tmp.name, "cancel").write_text("cancel")
+        final, _, built, error = self.run_setup(self.args(randomize=True, rando_preset="standard", rando_seed="Eta"))
+        self.assertEqual(final["state"], "error")
+        self.assertIn("Cancelled", final["message"])
+        self.assertEqual(built, [])
+        self.assertEqual(rs.load(self.data).get("playing", "vanilla"), "vanilla")
+        self.assertEqual(json.loads((self.data / "code-mods-active.json").read_text())["fingerprint"], "fp0")
+
+    def test_build_failure_reports_the_reason(self):
+        def broken(setup_, c, hooks, status_file=None, cancel_file=None):
+            raise setup.SetupError("Not enough space for rebuilding game code (2 GB needed); previous build retained")
+        final, _, _, error = self.run_setup(self.args(randomize=True, rando_preset="standard", rando_seed="Theta"), broken)
+        self.assertEqual(final, {"state": "error", "message": error})
+        self.assertIn("2 GB", error)
+
+    def test_import_reports_the_imported_seed(self):
+        out = self.official()
+        final, seen, _, error = self.run_setup(self.args(import_seed=str(out)))
+        self.assertIsNone(error)
+        self.assertEqual(seen[0]["stage"], "Importing the seed")
+        entry = rs.load(self.data)["seeds"][0]
+        self.assertEqual((final["state"], final["seed"], final["hash"], final["imported"]), ("ready", entry["id"], "", True))
+        final, _, _, error = self.run_setup(self.args(import_seed=str(self.game)))
+        self.assertEqual(final, {"state": "error", "message": error})
+        self.assertIn("not a randomized game", error)
+
+    def test_the_game_s_command_line_is_accepted(self):
+        """the options the game passes (randomizer_job.cpp) parse as the CLI the tests above stand in for"""
+        seen = {}
+        with mock.patch.object(setup, "run", side_effect=lambda args, ui: seen.setdefault("a", args) and 0), \
+             mock.patch.object(setup.sys, "argv", ["setup.py", "--data-dir", "/d", "--randomize", "--rando-preset", "beginner",
+                                                   "--rando-new-seed", "--code-mods", "0", "--yes", "--code-mods-status",
+                                                   "/d/randomizer-status.json", "--code-mods-cancel", "/d/randomizer-cancel",
+                                                   "--jobs", "4"]):
+            setup.main()
+        a = seen["a"]
+        self.assertTrue(a.randomize and a.rando_new_seed and a.yes)
+        self.assertEqual((a.rando_preset, a.code_mods, a.code_mods_status, a.jobs), ("beginner", "0", "/d/randomizer-status.json", 4))
 
 
 class Trim(unittest.TestCase):

@@ -45,7 +45,6 @@ struct PipelineRecipe {
   size_t word_count(size_t stage) const {
     return sharedSpirv[stage] ? sharedSpirv[stage]->wordCount : spirv[stage].size();
   }
-  std::array<std::vector<uint32_t>,2> shader_words() const { return {words(0),words(1)}; }
   // only the speculative mark: no archive group
   bool speculative_only() const {
     if (groups.empty()) return false;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <thread>
 
 namespace button_glyphs {
 namespace {
@@ -95,12 +96,31 @@ bool read_glyph(uint32_t record, Glyph& glyph) {
 
 }  // namespace
 
-std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& records) {
-    std::array<Glyph,kAtlasGlyphs> glyphs;  // L R 1 2 B T A 3
-    for (int i = 0; i < kAtlasGlyphs; i++) if (!read_glyph(records[i],glyphs[i])) return {};
+uint32_t sheet_colour(uint32_t rgba) {
+    static const auto table = [] {
+        std::array<uint8_t,256> t{};
+        for (int i = 0; i < 256; ++i) {
+            const float c = i / 255.f;
+            t[i] = (uint8_t)std::lround(255.f * (c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f)));
+        }
+        return t;
+    }();
+    return uint32_t(table[rgba >> 24]) << 24 | uint32_t(table[(rgba >> 16) & 255]) << 16 |
+           uint32_t(table[(rgba >> 8) & 255]) << 8 | (rgba & 255);
+}
+
+std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& records, bool gamecube, uint32_t stand_in) {
+    std::array<Glyph,kAtlasGlyphs> glyphs;  // L R 1 2 B T A 3 X Y Z S
+    // Every look needs the first eight; the GameCube's own X, Y, Z and S fall back to stroke letters.
+    std::array<bool,kAtlasGlyphs> found{}, own{};  // own: not the font's stand-in for a letter it lacks
+    for (int i = 0; i < kAtlasGlyphs; i++) {
+        found[i] = read_glyph(records[i],glyphs[i]);
+        if (!found[i] && i < 8) return {};
+        own[i] = found[i] && !(stand_in && !std::memcmp(mem::ptr(records[i] + 4), mem::ptr(stand_in + 4), 0x14));
+    }
     std::vector<uint8_t> atlas(kAtlasWidth*kAtlasHeight*4);
     auto put = [&](int row, int column, int x, int y, uint32_t rgba) {
-        const uint32_t offset = ((row*64+y)*kAtlasWidth+column*64+x)*4;
+        const uint32_t offset = ((atlas_row_top(row)+y)*kAtlasWidth+column*atlas_cell_size(row)+x)*4;
         atlas[offset] = rgba>>24; atlas[offset+1] = rgba>>16; atlas[offset+2] = rgba>>8; atlas[offset+3] = rgba;
     };
     constexpr int kCaptions = 11;  // rows 0-7 the shoulders, then A1 A2 A3 at item_name_row()
@@ -146,24 +166,67 @@ std::vector<uint8_t> button_atlas(const std::array<uint32_t,kAtlasGlyphs>& recor
     for (int face = 0; face < 4; face++) for (bool colour : {true, false}) for (int column = 0; column < 2; column++)
         for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
             put(shape_row(face, colour), column, x, y, face_shape(face, colour, column == 0, x, y));
-    for (int face = 0; face < 4; ++face) {
-        for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
-            put(gamecube_row(face), 0, x, y, gamecube_icon(face, true, x, y));
-            put(gamecube_row(face), 1, x, y, gamecube_icon(face, false, x, y));
+    if (!gamecube) return atlas;  // (rows from kGameCubeFirstRow on)
+    // The GameCube letters: the HUD font's own A B X Y, L Z R and S, scaled by their cap height. The
+    // font draws each letter with its outline built in, a half-coverage band around the full-coverage
+    // letter (the action words' border); only the letter itself is kept, so its edge stays hard.
+    // A glyph without a full-coverage core (an empty or faint one in a modded font): the stroke letter.
+    const auto letter = [](const Glyph& glyph, char stand_in) -> LetterShape {
+        int left = glyph.width, top = glyph.height, right = -1, bottom = -1;
+        for (int y = 0; y < glyph.height; y++) for (int x = 0; x < glyph.width; x++) if (glyph.at(x,y) > 192) {
+            left = std::min(left,x); right = std::max(right,x+1); top = std::min(top,y); bottom = std::max(bottom,y+1);
+        }
+        if (right <= left || bottom <= top) return stroke_letter(stand_in);
+        const float height = float(bottom-top), cx = (left+right)*0.5f, cy = (top+bottom)*0.5f;
+        return [glyph, height, cx, cy](float u, float v) {
+            return std::clamp((glyph.sample(cx+u*height-0.5f, cy+v*height-0.5f) - 136.f) / 119.f, 0.f, 1.f);
+        };
+    };
+    const auto gc_letter = [&](int i, char stroke) { return own[i] ? letter(glyphs[i], stroke) : stroke_letter(stroke); };
+    const LetterShape faces[4] = {gc_letter(6,'A'), gc_letter(4,'B'), gc_letter(8,'X'), gc_letter(9,'Y')};
+    const LetterShape shoulders[4] = {gc_letter(0,'L'), gc_letter(10,'Z'), gc_letter(0,'L'), gc_letter(1,'R')};  // L Z L R
+    const LetterShape start = gc_letter(11,'S');
+    constexpr int shoulder_badges[4] = {kBadgeL, kBadgeZ, kBadgeL, kBadgeR};
+    // drawn at the cell's full resolution: each pixel's corner and side in the art's 64 units
+    const auto gc = [&](int row, int column, int x, int y, uint32_t rgba) { put(row, column, x, y, sheet_colour(rgba)); };
+    constexpr int kCell = atlas_cell_size(kGameCubeFirstRow);
+    constexpr float kPixel = 64.f/kCell;
+    // Their curves are sampled 16 times a pixel: the cells' lines are shared out between threads (each
+    // writes its own pixels), so the first HUD draw that composes the atlas doesn't stall on them.
+    const int threads = std::clamp<int>(std::thread::hardware_concurrency(), 1, 16);
+    const auto lines = [&](int t) {
+    for (int y = t; y < kCell; y += threads) for (int x = 0; x < kCell; ++x) {
+        const float fx = x*kPixel, fy = y*kPixel;
+        // column 0 the HUD pictures, column 1 the text badges
+        for (int face = 0; face < 4; ++face) {
+            gc(gamecube_row(face), 0, x, y, gamecube_icon(face, true, fx, fy, true, false, &faces[face], kPixel));
+            gc(gamecube_row(face), 1, x, y, gamecube_badge(face, fx, fy, &faces[face], kPixel));
+        }
+        for (int shoulder = 0; shoulder < 4; ++shoulder) {
+            gc(gamecube_shoulder_row(shoulder), 0, x, y, gamecube_shoulder_icon(shoulder, fx, fy, &shoulders[shoulder], kPixel));
+            gc(gamecube_shoulder_row(shoulder), 1, x, y, gamecube_badge(shoulder_badges[shoulder], fx, fy, &shoulders[shoulder], kPixel));
+        }
+        // HUD pictures only: column 0
+        gc(gamecube_ring_row(), 0, x, y, gamecube_icon(0, false, fx, fy, true, true, &faces[0], kPixel));
+        for (bool ring : {true, false}) gc(gamecube_star_row(ring), 0, x, y, gamecube_star(ring, fx, fy, &faces[0], kPixel));
+        gc(gamecube_star_row(true), 1, x, y, gamecube_badge(kBadgeStar, fx, fy, &faces[0], kPixel));
+        gc(gamecube_flat_z_row(), 0, x, y, gamecube_shoulder_icon(1, fx, fy, &shoulders[1], kPixel, true));
+        const uint32_t cstick = gamecube_badge(kBadgeCStick, fx, fy, nullptr, kPixel);
+        const uint32_t plus = gamecube_badge(kBadgeStart, fx, fy, &start, kPixel);
+        for (int column = 0; column < 2; ++column) {
+            gc(gamecube_cstick_row(), column, x, y, cstick);
+            gc(gamecube_start_row(), column, x, y, plus);
         }
     }
-    for (int shoulder = 0; shoulder < 4; ++shoulder) {
-        for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
-            put(gamecube_shoulder_row(shoulder), 0, x, y, gamecube_shoulder_icon(shoulder, true, x, y));
-            put(gamecube_shoulder_row(shoulder), 1, x, y, gamecube_shoulder_icon(shoulder, false, x, y));
-        }
-    }
-    for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
-        put(gamecube_cstick_row(), 0, x, y, gamecube_cstick_icon(true, x, y));
-        put(gamecube_cstick_row(), 1, x, y, gamecube_cstick_icon(false, x, y));
-        put(gamecube_start_row(), 0, x, y, gamecube_start_icon(true, x, y));
-        put(gamecube_start_row(), 1, x, y, gamecube_start_icon(false, x, y));
-    }
+    };
+    std::vector<std::thread> workers;
+    workers.reserve(threads);
+    int started = 0;
+    try {
+        for (; started < threads; ++started) workers.emplace_back(lines, started);
+    } catch (...) {}  // a worker the system would not start: its lines below
+    for (int t = started; t < threads; ++t) lines(t);
+    for (auto& worker : workers) worker.join();
     return atlas;
 }
 

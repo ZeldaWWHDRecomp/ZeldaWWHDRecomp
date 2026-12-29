@@ -7,6 +7,7 @@
 // story_lyt_screen, story_lyt_text and lyt_build are replaced at link time by the fakes below, which
 // record what the layout does; the panes' fields that the layout reads (translate, size) live in a small
 // piece of mapped guest memory. No game files are needed.
+#include "mods/story_notebook_layout_detail.h"
 #include "mods/story_notebook_layout.h"
 #include "mods/story_notebook_layout_view.h"
 #include "mods/story_notebook_list.h"
@@ -515,7 +516,7 @@ void test_frame_tabs_turn() {
 void test_frame_detail_and_back() {
     build();
     std::vector<Quest> qs = {quest("a"), quest("b")};
-    qs[0].steps = {"Find the lantern", "Bring it back"}, qs[0].where = "Windfall", qs[0].reward = "100 rupees";
+    qs[0].steps = {"Find the lantern", "Bring it back"}, qs[0].where = "Windfall", qs[0].reward = "100 rupees", qs[0].has_place = true;
     std::vector<Row> all = rows_of(qs, Status::InProgress);
     all[0].step = 2, all[0].tracked = true;
     Page p;
@@ -534,6 +535,13 @@ void test_frame_detail_and_back() {
     CHECK(g.visible["D_Step1"] && g.visible["D_Step1Done"] && !g.visible["D_Step1Now"] && g.visible["D_Step1Link"]);
     CHECK(g.visible["D_Step0"] && g.visible["D_Step0Now"] && !g.visible["D_Step0Done"] && !g.visible["D_Step2"]);
     CHECK(g.text["D_Body0"] == "Next of a" && g.text["D_Body1"] == "Windfall" && g.text["D_Body2"] == "100 rupees");
+    {   // a step with no place on the chart says so, with its place's name (as the HUD page does)
+        Row r = all[0];
+        Quest nq = *r.quest;
+        nq.has_place = false;
+        r.quest = &nq;
+        CHECK(nl::detail::view_of(p, r).bodies[1] == "Windfall (no place on the chart)");
+    }
     CHECK(g.text["D_Status"] == "In progress" && !g.visible["D_PillNew"] && g.visible["D_Ring"] && g.visible["D_OnChart"]);
     CHECK(g.text["T_BackLabel"] == "Back" && g.text["T_TrackLabel"] == "Stop showing" && g.visible["D_TrackScroll"]);
     CHECK(g.visible["N_PlateTrack"] && g.visible["D_TrackCursorTL"]);

@@ -98,7 +98,6 @@ inline bool redead_verify(uint32_t a, uint32_t p) {
 }
 // DEATH (mode 3) once its last timer ran out (the group already ENV): the one createDisappear
 inline bool redead_terminal(uint32_t a) { return ld32(a + 0x3C8) == 3 && ld32(a + 0x4EC) == 0 && ld8(a + 0x2DA) == 3; }
-inline bool redead_holds_link(uint32_t a) { return ld32(a + 0x3C8) == 5 || ld32(a + 0x3C8) == 7; }
 inline constexpr const char* kNoRedeadStages[] = {"Ebesso", "kazan", "Msmoke", "tincle"};
 
 // ---------------------------------------------------------------- Poe (d_a_pw)

@@ -2,6 +2,7 @@
 #include "mods/achievements_host.h"
 #include "mods/manager.h"
 #include "mods/mods.h"
+#include "mods/mouse_wheel.h"
 #include "mods/climb.h"
 #include "overlay/hostui.h"
 #include <cassert>
@@ -12,7 +13,7 @@
 
 namespace {
 bool state[7]{};
-float speed = 1, sensitivity = .15f;
+float speed = 1, sensitivity = .15f, first_person_scale = 1.f;
 std::map<std::string,std::string> preferences;
 int reads = 0, writes = 0;
 void env(const char* key, const char* value) {
@@ -32,6 +33,8 @@ void set_letterbox_while_targeting(bool on) { target_letterbox = on ? 0 : 1; }
 static bool ff_on = false, ff_mute = true;
 static unsigned ff_rate = 2;
 static uint32_t ff_button = 0x40;
+bool skip_on = false;
+bool cutscene_skip() { return skip_on; } void set_cutscene_skip(bool on) { skip_on = on; }
 bool fast_forward() { return ff_on; } void set_fast_forward(bool on) { ff_on = on; }
 unsigned fast_forward_rate() { return ff_rate; }
 void set_fast_forward_rate(unsigned r) { if (r >= 2 && r <= 4) ff_rate = r; }
@@ -68,7 +71,12 @@ static bool camera_items = false;
 bool camera_directed_items() { return camera_items; } void set_camera_directed_items(bool b) { camera_items=b; }
 bool direct_camera() { return state[0]; } void set_direct_camera(bool b) { state[0]=b; }
 bool mouse_camera() { return state[1]; } void set_mouse_camera(bool b) { state[1]=b; }
-bool first_person_wheel() { return state[2]; } void set_first_person_wheel(bool b) { state[2]=b; }
+// the Mouse wheel choice as mods.cpp keeps it (mouse_wheel.h); state[2] mirrors First person
+static int wheel_mode = mouse_wheel::kDefault;
+int mouse_wheel_mode() { return wheel_mode; } void set_mouse_wheel_mode(int m) { wheel_mode = m; state[2] = m == mouse_wheel::kFirstPerson; }
+bool mouse_wheel_owned() { return mouse_wheel::owns_wheel(wheel_mode); }
+bool first_person_wheel() { return wheel_mode == mouse_wheel::kFirstPerson; }
+void set_first_person_wheel(bool b) { set_mouse_wheel_mode(mouse_wheel::from_switch(wheel_mode, b)); }
 bool climb_enabled() { return state[3]; } void set_climb_enabled(bool b) { state[3]=b; }
 bool quick_doors() { return state[4]; } void set_quick_doors(bool b) { state[4]=b; }
 static int door_mode_v = 0; static bool doors_by_a = false;
@@ -78,12 +86,16 @@ bool fast_scenes() { return state[5]; } void set_fast_scenes(bool b) { state[5]=
 static bool instant = false, no_pauses = false;
 bool instant_text() { return instant; } void set_instant_text(bool b) { instant=b; }
 bool no_text_pauses() { return no_pauses; } void set_no_text_pauses(bool b) { no_pauses=b; }
+static bool fix_bugs = true;
+bool fix_game_bugs() { return fix_bugs; } void set_fix_game_bugs(bool b) { fix_bugs=b; }
 bool quick_use() { return state[6]; } void set_quick_use(bool b) { state[6]=b; }
 static float quick_speed = 1.f;
 float quick_use_speed() { return quick_speed; }
 void set_quick_use_speed(float f) { if (f == 1.f || f == 1.25f || f == 1.5f) quick_speed = f; }
 void set_camera_speed(float f) { speed=f; }
 void set_mouse_sensitivity(float f) { sensitivity=f; }
+float mouse_first_person_scale() { return first_person_scale; }
+void set_mouse_first_person_scale(float f) { first_person_scale=f; }
 }
 // the built-in Achievements (mods/achievements.cpp)
 namespace achievements {
@@ -123,7 +135,38 @@ int main() {
     for(const auto& entry:entries()) env(entry.startup_env,nullptr);
     env("WWHD_MOD_CAMERA_SPEED",nullptr);env("WWHD_MOD_MOUSE_SENS",nullptr);
     env("WWHD_MOD_MOVE_FACTOR",nullptr);env("WWHD_MOD_MOVE_SWIM",nullptr);env("WWHD_MOD_MOVE_STAMINA",nullptr);
-    assert(entries().size()==25);  // with camera-directed-items (#203), quick-use (#196), leaf-rise, instant-text, no-text-pauses, game-progress and achievements
+    assert(entries().size()==28);  // with cutscene-skip, camera-directed-items (#203), quick-use (#196), leaf-rise, instant-text, no-text-pauses, game-progress, achievements, classic-wind-waker and fix-game-bugs
+    // Fix original game bugs (#336): on by default, saved like the others, the start-up switch wins
+    assert(find("fix-game-bugs") && std::string(find("fix-game-bugs")->category)=="Game" && find("fix-game-bugs")->default_enabled);
+    assert(mods::fix_game_bugs());
+    load_saved(); assert(mods::fix_game_bugs());
+    assert(set_enabled("fix-game-bugs",false) && !mods::fix_game_bugs() && preferences["mod.fix-game-bugs.enabled"]=="0");
+    mods::set_fix_game_bugs(true);  // (a new start: the switch starts on and reads the settings)
+    load_saved(); assert(!mods::fix_game_bugs());
+    assert(set_enabled("fix-game-bugs",true) && mods::fix_game_bugs() && preferences["mod.fix-game-bugs.enabled"]=="1");
+    preferences.erase("mod.fix-game-bugs.enabled");
+    // Classic Wind Waker (Speedrun, #405; the real switch of mods/speedrun.cpp): off by default, saved, back after a
+    // restart, the start-up switch wins
+    assert(find("classic-wind-waker") && std::string(find("classic-wind-waker")->category)=="Speedrun");
+    assert(!find("classic-wind-waker")->default_enabled && !mods::classic_wind_waker());
+    load_saved(); assert(!mods::classic_wind_waker());
+    assert(set_enabled("classic-wind-waker",true) && mods::classic_wind_waker() && preferences["mod.classic-wind-waker.enabled"]=="1");
+    mods::set_classic_wind_waker(false);  // (a new start: the switch starts off and reads the settings)
+    load_saved(); assert(mods::classic_wind_waker());
+    mods::set_classic_wind_waker(false); env("WWHD_MOD_CLASSIC_TACT","0");
+    load_saved(); assert(!mods::classic_wind_waker());
+    env("WWHD_MOD_CLASSIC_TACT",nullptr);
+    load_saved(); assert(mods::classic_wind_waker());
+    assert(set_enabled("classic-wind-waker",false) && !mods::classic_wind_waker() && preferences["mod.classic-wind-waker.enabled"]=="0");
+    load_saved(); assert(!mods::classic_wind_waker());
+    // the round-trip test aid switches it as the Settings window does (saved)
+    env("WWHD_TEST_BUILTIN_SET","classic-wind-waker=1"); load_saved();
+    assert(mods::classic_wind_waker() && preferences["mod.classic-wind-waker.enabled"]=="1");
+    env("WWHD_TEST_BUILTIN_SET","classic-wind-waker=0"); load_saved();
+    assert(!mods::classic_wind_waker() && preferences["mod.classic-wind-waker.enabled"]=="0");
+    env("WWHD_TEST_BUILTIN_SET","classic-wind-waker=on"); load_saved(); assert(!mods::classic_wind_waker());  // (ignored)
+    env("WWHD_TEST_BUILTIN_SET",nullptr);
+    preferences.erase("mod.classic-wind-waker.enabled");
     assert(find("leaf-rise") && !find("leaf-rise")->default_enabled);
     assert(find("instant-text") && !find("instant-text")->default_enabled && find("no-text-pauses"));
     assert(find("camera-directed-items") && find("quick-use"));
@@ -146,6 +189,7 @@ int main() {
     for(const auto& option:traversal_options()) env(option.startup_env,nullptr);
     env("WWHD_MOD_LOCK_ON_RANGE",nullptr);env("WWHD_MOD_LOCK_ON_CYCLING",nullptr);
     assert(find("target-letterbox") && find("target-letterbox")->default_enabled);
+    assert(find("story-system") && find("story-system")->default_enabled && find("story-system")->restart_required);  // on, as it starts
     assert(mods::letterbox_while_targeting());
     preferences["mod.target-letterbox.enabled"] = "0";
     load_saved(); assert(!mods::letterbox_while_targeting());
@@ -179,7 +223,7 @@ int main() {
     env("WWHD_MOD_CAMERA_DIRECTED_ITEMS",nullptr);
     preferences.erase("mod.camera-directed-items.enabled");
     assert(set_enabled("camera-directed-items",true)); assert(mods::camera_directed_items());
-    disable_all(); assert(!mods::camera_directed_items());
+    disable_all(); assert(!mods::camera_directed_items() && !mods::classic_wind_waker());
     load_saved(); for(bool on:state) assert(!on); // stock defaults stay off
     assert(!mods::ladder_speed() && !mods::sidle_speed() && !mods::sail_speed() && !mods::auto_wind());
     // Quick doors' mode (Faster by default, Walk through) and walk-through doors opening with A (off by default)
@@ -226,6 +270,18 @@ int main() {
     preferences["mod.direct-camera.speed"]="1.5";
     preferences["mod.mouse-camera.sensitivity"]="nan";
     load_saved();assert(state[3]);assert(!state[4]);assert(speed==1.5f);assert(sensitivity==.15f);
+    // the mouse sensitivity reaches 1 degree per point (was 0.30); First-person sensitivity 0.25x..4x; the env wins
+    preferences["mod.mouse-camera.sensitivity"]="0.8";preferences["mod.mouse-camera.first-person"]="2.5";
+    load_saved();assert(sensitivity==.8f&&first_person_scale==2.5f);
+    preferences["mod.mouse-camera.sensitivity"]="1.2";preferences["mod.mouse-camera.first-person"]="5";
+    load_saved();assert(sensitivity==.8f&&first_person_scale==2.5f);  // out of range: kept
+    preferences["mod.mouse-camera.sensitivity"]="0.05";preferences["mod.mouse-camera.first-person"]="0.2";
+    load_saved();assert(sensitivity==.8f&&first_person_scale==2.5f);
+    preferences["mod.mouse-camera.first-person"]="0.25";env("WWHD_MOD_MOUSE_FP","1");
+    load_saved();assert(first_person_scale==2.5f);  // WWHD_MOD_MOUSE_FP overrides the saved choice
+    env("WWHD_MOD_MOUSE_FP",nullptr);load_saved();assert(first_person_scale==.25f);
+    preferences.erase("mod.mouse-camera.first-person");sensitivity=.15f;first_person_scale=1.f;
+    preferences["mod.mouse-camera.sensitivity"]="nan";
     // Explicit zero and nonzero overrides both prevent loading saved state.
     state[3]=false;env("WWHD_CLIMB","0");load_saved();assert(!state[3]);
     preferences["mod.direct-camera.enabled"]="0";
@@ -336,6 +392,41 @@ int main() {
     assert(set_enabled("lock-on",false));assert(preferences["mod.lock-on.enabled"]=="0");
     assert(set_enabled("lock-on",true));disable_all();assert(!mods::extended_lock_on());
     assert(mods::lock_on_range()==1.f && mods::lock_on_cycling());
+    // Mouse wheel (#696): Bindings by default; the old First-person shortcut switch migrates (on: First person, off:
+    // Bindings) until the choice is saved; the choice keeps the switch's key in step; the start-up switches win
+    {
+        env("WWHD_MOUSE_WHEEL",nullptr);env("WWHD_MOD_FIRST_PERSON",nullptr);
+        preferences.erase("mod.mouse-wheel");preferences.erase("mod.first-person.enabled");
+        mods::set_mouse_wheel_mode(mouse_wheel::kDefault);
+        load_saved();assert(mods::mouse_wheel_mode()==mouse_wheel::kBindings&&!find("first-person")->enabled());
+        preferences["mod.first-person.enabled"]="1";load_saved();
+        assert(mods::mouse_wheel_mode()==mouse_wheel::kFirstPerson&&find("first-person")->enabled());
+        preferences["mod.first-person.enabled"]="0";load_saved();assert(mods::mouse_wheel_mode()==mouse_wheel::kBindings);
+        assert(set_mouse_wheel(mouse_wheel::kZoom)&&mods::mouse_wheel_mode()==mouse_wheel::kZoom);
+        assert(preferences["mod.mouse-wheel"]=="1"&&preferences["mod.first-person.enabled"]=="0"&&!find("first-person")->enabled());
+        load_saved();assert(mods::mouse_wheel_mode()==mouse_wheel::kZoom);            // saved: Zoom stays
+        assert(set_enabled("first-person",false)&&mods::mouse_wheel_mode()==mouse_wheel::kZoom);  // off leaves Zoom
+        assert(set_enabled("first-person",true)&&mods::mouse_wheel_mode()==mouse_wheel::kFirstPerson);
+        assert(preferences["mod.mouse-wheel"]=="0");                                 // the switch saves the choice too
+        load_saved();assert(mods::mouse_wheel_mode()==mouse_wheel::kFirstPerson);
+        assert(set_enabled("first-person",false)&&mods::mouse_wheel_mode()==mouse_wheel::kBindings&&preferences["mod.mouse-wheel"]=="2");
+        assert(set_mouse_wheel(7)&&mods::mouse_wheel_mode()==mouse_wheel::kBindings);  // (clamped)
+        preferences["mod.mouse-wheel"]="9";load_saved();assert(mods::mouse_wheel_mode()==mouse_wheel::kBindings);  // invalid: kept
+        preferences["mod.mouse-wheel"]="1";
+        env("WWHD_MOUSE_WHEEL","0");mods::set_mouse_wheel_mode(0);load_saved();assert(mods::mouse_wheel_mode()==0);  // env wins
+        const int w=writes;assert(set_mouse_wheel(mouse_wheel::kZoom)&&preferences["mod.mouse-wheel"]=="1");  // (not saved)
+        assert(writes==w+1);  // only the switch's key; the choice is not saved while WWHD_MOUSE_WHEEL is set
+        env("WWHD_MOUSE_WHEEL",nullptr);
+        env("WWHD_MOD_FIRST_PERSON","1");mods::set_mouse_wheel_mode(0);load_saved();assert(mods::mouse_wheel_mode()==0);
+        env("WWHD_MOD_FIRST_PERSON",nullptr);
+        builtin_change_permitted=false;mods::set_mouse_wheel_mode(mouse_wheel::kBindings);
+        assert(!set_mouse_wheel(mouse_wheel::kFirstPerson)&&mods::mouse_wheel_mode()==mouse_wheel::kBindings);  // a locked switch
+        assert(set_mouse_wheel(mouse_wheel::kZoom)&&mods::mouse_wheel_mode()==mouse_wheel::kZoom);  // the switch stays off: allowed
+        builtin_change_permitted=true;
+        mods::set_mouse_wheel_mode(mouse_wheel::kDefault);preferences.erase("mod.mouse-wheel");preferences.erase("mod.first-person.enabled");
+        assert(mouse_wheel::parse("zoom")==1&&mouse_wheel::parse("bindings")==2&&mouse_wheel::parse("first-person")==0&&
+               mouse_wheel::parse("x")==-1&&mouse_wheel::parse(nullptr)==-1);
+    }
     // Test isolation protects player settings even when toggles are exercised.
     env("WWHD_NO_HOST_INPUT","1");prior=reads;load_saved();assert(reads==prior);
     prior=writes;assert(set_enabled("quick-doors",true));assert(state[4]);assert(writes==prior);

@@ -282,14 +282,20 @@ public:
         }
         if (open_ >= 0) {
             float vx = 0, vy = 0, dead = kStickDead;
+            // Touch: the finger's lift reaches us at once, the button's release only with SDL's next
+            // joystick update. Between the two the pick stays as the finger left it, so letting go
+            // takes what was under the finger (#1112), and no bag opens on its own meanwhile.
+            const bool lifted = by_touch_ && !(in.finger.down && in.finger.button == open_);
             if (by_touch_) {
-                if (in.finger.down && in.finger.button == open_) vx = in.finger.dx, vy = -in.finger.dy, dead = kFingerDead;
+                if (!lifted) vx = in.finger.dx, vy = -in.finger.dy, dead = kFingerDead;
             } else {
                 vx = in.lx, vy = in.ly;
                 in.lx = in.ly = 0;  // the stick picks; Link doesn't walk meanwhile
             }
-            set_sel(pick(vx, vy, dead, list_.n), in.now);
-            dwell(env, in.now);
+            if (!lifted) {
+                set_sel(pick(vx, vy, dead, list_.n), in.now);
+                dwell(env, in.now);
+            }
         }
         if (press_left_ > 0) {
             out |= press_bit_;
@@ -306,7 +312,6 @@ public:
     bool by_touch() const { return by_touch_; }
     const Entries& list() const { return list_; }
     const Save& save() const { return save_; }
-    double opened_at() const { return opened_at_; }
     // a button whose press is held back now (tests)
     bool gated(int i) const { return gated_[i]; }
     // everything forgotten: a state load, the overlay took the controller, the app went to the background
@@ -318,7 +323,6 @@ private:
         by_touch_ = touch;
         save_ = env.save;
         on_ship_ = env.on_ship;
-        opened_at_ = now;
         fill(-1, now);
     }
     void fill(int bag, double now) {
@@ -388,7 +392,7 @@ private:
     int tap_left_[kButtons] = {};
     int open_ = -1, bag_ = -1, sel_ = -1;
     bool by_touch_ = false, on_ship_ = false, dwelt_ = false;
-    double opened_at_ = 0, sel_since_ = 0;
+    double sel_since_ = 0;
     Save save_;
     Entries list_;
     uint32_t press_bit_ = 0;

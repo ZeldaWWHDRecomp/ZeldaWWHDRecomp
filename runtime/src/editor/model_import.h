@@ -6,7 +6,8 @@
 //   applied; a mesh object named "*_col", or one whose materials are all col_* surfaces, stays collision;
 // - triangle strips and fans become triangles; loose edges and points (lines and points primitives) are left out;
 // - vertex colours, second UV sets, tangents and other attributes are left out (the model draws without them);
-// - a blended material (alphaMode BLEND) becomes a cut-out (MASK at 0.5) when its texture has alpha, else opaque;
+// - a blended material (alphaMode BLEND) stays blended (a soft glow; docs/mod-sdk-v3.md, "Soft glows, beams and light
+//   spots"); a cut-out is alphaMode MASK (Blender's Alpha Clip);
 // - normal, occlusion, emissive and metal/roughness textures and optional extensions are left out;
 // - textures: a JPEG or another PNG kind is converted, sizes the game can't take are rounded (width a multiple of 64,
 //   height of 8, at most 512), and the model's textures are scaled down together until they fit in 1 MiB.

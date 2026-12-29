@@ -105,7 +105,7 @@ def kit_collision(prims):
     """WCOL bytes and metadata: the *_col meshes (or the visible triangles), welded, in the model's own units"""
     vertices, triangles, _ = sb.collision_from(prims, [])
     used, out_vertices, out_tris = {}, [], []
-    for a, b, c, surface, _exit in triangles:
+    for a, b, c, surface, *_ in triangles:
         row = []
         for k in (a, b, c):
             if k not in used:

@@ -6,6 +6,7 @@
 #include "write_watch.h"
 
 #include <atomic>
+#include <chrono>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -107,10 +108,31 @@ int main() {
                 writes.fetch_add(1, std::memory_order_relaxed);
             }
         });
-        // checks interleaved with the writes, stopping it at a different point each round
-        uint64_t target = 1000 + rng() % 20000, seen = 0;
-        while (writes.load(std::memory_order_relaxed) < target || seen < 1 + round % 4)
+        // checks interleaved with the writes, stopping it at a different point each round. A check re-protects the pages the
+        // writer is storing to; checking again before the writer's store got through can keep that store faulting
+        // (seen on the windows-11-arm runner: release run 48314933932 hung here until ctest's 600 s timeout). When
+        // the writer made no progress since the last check, the checker steps aside briefly (as a frame's worth of
+        // time between the game's checks), and a round that still makes no progress for 20 s fails with the counts.
+        uint64_t target = 1000 + rng() % 20000, seen = 0, last = writes.load(std::memory_order_relaxed);
+        auto progress = std::chrono::steady_clock::now();
+        while (writes.load(std::memory_order_relaxed) < target || seen < 1 + round % 4) {
             if (t.changed()) { t.check(); seen++; }
+            uint64_t now = writes.load(std::memory_order_relaxed);
+            if (now != last) {
+                last = now;
+                progress = std::chrono::steady_clock::now();
+            } else {
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                if (std::chrono::steady_clock::now() - progress > std::chrono::seconds(20)) {
+                    fprintf(stderr, "write_watch_test: round %d: the writer made no progress for 20 s (%llu of %llu writes, "
+                            "%llu checks with a change)\n", round, (unsigned long long)now, (unsigned long long)target,
+                            (unsigned long long)seen);
+                    stop = true;
+                    writer.join();
+                    return 1;
+                }
+            }
+        }
         detected += seen;
         stop = true;
         writer.join();

@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Release notes from CHANGELOG.md: install instructions + the release's changes + checksums.
 
-usage: notes.py CHANGELOG.md VERSION SHA256SUMS.txt [--devel COMMIT] > notes.md
+usage: notes.py CHANGELOG.md VERSION SHA256SUMS.txt [--devel COMMIT] [--max-chars N --full-url URL] > notes.md
 
 --devel: notes for the rolling development pre-release; VERSION is then "Next update", the block
 of unreleased changes.
+--max-chars: GitHub refuses a release body over 125000 characters (HTTP 422 "body is too long"; the
+v0.6.0 notes were 138840). Longer notes keep the install text and the checksums; the changes are cut
+after the last whole entry that fits, followed by a link to the full section (--full-url: the
+CHANGELOG.md of the release's commit; the section's anchor is added).
 
 CHANGELOG.md has one "## vX.Y.Z" section per release; the notes take the section for VERSION
 (none found: a pointer to the changelog).
 """
+import argparse
 import re
 import sys
 
@@ -18,21 +23,20 @@ def section(text, title):
     return m.group(1).strip() if m else ""
 
 
-def main():
-    changelog, version, sums = sys.argv[1:4]
-    devel = sys.argv[5] if len(sys.argv) > 5 and sys.argv[4] == "--devel" else None
-    with open(changelog, encoding="utf-8") as f:
-        text = f.read()
-    new = section(text, version)
-    with open(sums) as f:
-        checksums = f.read().strip()
+def anchor(title):
+    """GitHub's anchor of a "## title" heading: lower case, punctuation dropped, spaces as hyphens"""
+    return re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+
+def render(version, new, checksums, devel=None):
+    out = ""
     if devel:
-        print("""**Development build of devel @ %s: not a release.** It has the changes below that are not
+        out += ("""**Development build of devel @ %s: not a release.** It has the changes below that are not
 released yet, and has had less testing than a release. Use it to try a fix, and include the commit
 (%s) when you report a problem. The latest release is on the Releases page.
-""" % (devel[:7], devel[:7]))
+""" % (devel[:7], devel[:7])) + "\n"
         version = "development build"
-    print("""**The Wind Waker HD, native PC port, %s**
+    out += ("""**The Wind Waker HD, native PC port, %s**
 
 This release contains **no game files, no game code and no keys**. You need your own disc dump
 (.wux/.wud with its disc key, plus the Wii U common key from your console), a Cemu .wua archive
@@ -67,7 +71,49 @@ See "Install (releases)" in the README for details.
 ```
 %s
 ```
-""" % (version, new or "See CHANGELOG.md.", checksums))
+""" % (version, new or "See CHANGELOG.md.", checksums)) + "\n"
+    return out
+
+
+def shorten(version, new, checksums, devel, max_chars, full_url):
+    """the notes within max_chars: the changes cut after the last whole top-level entry ("\\n- ") that fits,
+    then a link to the full section"""
+    notes = render(version, new, checksums, devel)
+    if len(notes) <= max_chars:
+        return notes
+    more = "\n\n…and more: the full list is in [CHANGELOG.md](%s#%s)." % (full_url, anchor(version))
+    room = len(new) - (len(notes) - max_chars) - len(more)
+    cut = new.rfind("\n- ", 0, max(room, 0))
+    if cut <= 0:
+        cut = max(room, 0)
+    return render(version, new[:cut].rstrip() + more, checksums, devel)
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    a.add_argument("changelog")
+    a.add_argument("version")
+    a.add_argument("sums")
+    a.add_argument("--devel")
+    a.add_argument("--max-chars", type=int)
+    a.add_argument("--full-url", help="the CHANGELOG.md of the release's commit (with --max-chars)")
+    args = a.parse_args()
+    if args.max_chars and not args.full_url:
+        a.error("--max-chars needs --full-url")
+    with open(args.changelog, encoding="utf-8") as f:
+        text = f.read()
+    new = section(text, args.version)
+    with open(args.sums) as f:
+        checksums = f.read().strip()
+    if args.max_chars:
+        notes = shorten(args.version, new, checksums, args.devel, args.max_chars, args.full_url)
+    else:
+        notes = render(args.version, new, checksums, args.devel)
+    sys.stdout.write(notes)
+    if len(notes) < len(render(args.version, new, checksums, args.devel)):
+        print("notes shortened to %d characters (limit %d)" % (len(notes), args.max_chars), file=sys.stderr)
+
+
 
 
 if __name__ == "__main__":

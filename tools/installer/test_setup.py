@@ -3,12 +3,15 @@
 import hashlib
 import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import setup  # noqa: E402
@@ -75,6 +78,47 @@ class MacSdkFallback(unittest.TestCase):
             with self.assertRaises(setup.SetupError):
                 setup.link_with_sdk_fallback(["clang++"], {"SDKROOT": "/chosen.sdk"})  # the player chose the SDK
             self.assertEqual(run.call_count, 1)
+class LinkerCrashRetry(unittest.TestCase):
+    # issue #1115 (Retroid Pocket 5): lld aborted by Android's pointer-tag check, both runs
+    CRASH = ("linking the game failed:\nPointer tag for 0xa8c8000000060106 was truncated, see "
+             "'https://source.android.com/devices/tech/debug/tagged-pointers'.\n"
+             "1  libwwhd-ld.lld-driver.so 0x0000005754f2eba4 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 68\n"
+             "libwwhd-clang-driver: error: linker command failed due to signal (use -v to see invocation)")
+
+    def _run(self, results):
+        cmds = []
+        def link(cmd, env):
+            cmds.append(cmd)
+            r = results[len(cmds) - 1]
+            if r:
+                raise setup.SetupError(r)
+        with mock.patch.object(setup, "link_with_sdk_fallback", side_effect=link), \
+             mock.patch.object(setup, "say") as say, mock.patch.object(setup.LOG, "write"):
+            try:
+                setup.link_retrying_crashed_lld(lambda a: ["clang++"] + a, ["-o", "game"], {})
+            finally:
+                self.cmds, self.said = cmds, " ".join(str(c) for c in say.call_args_list)
+        return cmds
+
+    def test_crashed_lld_links_again_on_one_thread(self):
+        self.assertEqual(self._run([self.CRASH, None]),
+                         [["clang++", "-o", "game"], ["clang++", "-o", "game", "-Wl,--threads=1"]])
+        self.assertIn("one thread", self.said)
+
+    def test_one_retry_only(self):
+        with self.assertRaises(setup.SetupError):
+            self._run([self.CRASH, self.CRASH])
+        self.assertEqual(len(self.cmds), 2)
+
+    def test_link_errors_and_other_linkers_are_not_retried(self):
+        with self.assertRaises(setup.SetupError):
+            self._run(["linking the game failed (exit code 1):\nld.lld: error: undefined symbol: foo"])
+        self.assertEqual(len(self.cmds), 1)
+        with self.assertRaises(setup.SetupError):  # ld64 / zig: no --threads=1 for them
+            self._run(["linking the game failed: clang: error: linker command failed due to signal"])
+        self.assertEqual(len(self.cmds), 1)
+
+
 class ShaderPreparationBoundary(unittest.TestCase):
     def test_unexpected_preparation_error_does_not_abort_setup(self):
         import shader_prebuild
@@ -115,6 +159,53 @@ class ShaderPreparationProgress(unittest.TestCase):
         self.assertIn("42% Resolving shaders from your game files: 400 of 818 game archives", out.getvalue())
 
 
+class UnicodePathsFromTheWindow(unittest.TestCase):
+    """issue #969: the setup window writes its requests as UTF-8; Python read the pipe in the ANSI code page (cp1251 on a
+    Russian Windows) and a Cyrillic folder was "File not found." The pipes are UTF-8 now, and the message names the
+    path it was given (a path that still came garbled would show it)."""
+    NAME = "\u0422\u0435\u0441\u0442-\u6d4b\u8bd5-\U0001f30a"  # Cyrillic, CJK, an emoji
+
+    def probe(self, ctx, path):
+        import io
+        line = (json.dumps({"id": 1, "cmd": "probe", "path": path}, ensure_ascii=False) + "\n").encode("utf-8")
+        requests = io.TextIOWrapper(io.BytesIO(line), encoding="cp1251")  # as Python opens a Windows pipe
+        output = io.StringIO()
+        with mock.patch.object(setup, "Ctx", return_value=ctx), mock.patch.object(setup, "GUI", None), \
+             mock.patch.object(setup, "LOG", SimpleNamespace(f=None, write=lambda line: None)), \
+             mock.patch.object(setup, "import_sources", return_value=(None, [])), \
+             mock.patch.object(setup.sys, "stdin", requests), mock.patch.object(setup.sys, "stdout", output):
+            self.assertEqual(setup.gui_main(ctx.args), 0)
+        return [json.loads(l) for l in output.getvalue().splitlines() if json.loads(l).get("cmd") == "probe"][0]
+
+    def test_a_cyrillic_cjk_emoji_path_arrives_whole(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, self.NAME)
+            os.makedirs(folder)
+            ctx = SimpleNamespace(args=SimpleNamespace(code_mods="0", decomp=False, model_sweep=False),
+                                  manifest={"platform": "test", "toolchain": {}, "version": "test"}, version="test",
+                                  data_dir=tmp, app_dir=tmp, game_dir=tmp, state=lambda: {}, installed=lambda: False)
+            missing = os.path.join(folder, "\u0438\u0433\u0440\u0430.wux")
+            reply = self.probe(ctx, missing)
+            self.assertFalse(reply["ok"])
+            self.assertEqual(reply["message"], "File not found: " + missing)  # the path as given, not mojibake
+            # a disc image in that folder is found and taken (the window asks for its keys next)
+            image = os.path.join(folder, "\u0438\u0433\u0440\u0430 \U0001f3ae.wux")
+            with open(image, "wb") as f:
+                f.write(b"\0" * 64)
+            reply = self.probe(ctx, image)
+            self.assertTrue(reply["ok"], reply)
+            self.assertEqual((reply["kind"], reply["path"]), ("image", image))
+
+    def test_pipes_become_utf8(self):
+        import io
+        stdin = io.TextIOWrapper(io.BytesIO(("\u0422\u0435\u0441\u0442\n").encode("utf-8")), encoding="cp1251")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1251")
+        setup.use_utf8_pipes(stdin, stdout)
+        self.assertEqual(stdin.readline(), "\u0422\u0435\u0441\u0442\n")
+        self.assertEqual(stdout.encoding, "utf-8")
+        setup.use_utf8_pipes(SimpleNamespace(), SimpleNamespace())  # a stream that can't be changed: left as it is
+
+
 class BracketsInInstallFolder(unittest.TestCase):
     # issue #136: an install folder such as "LoZ - The Wind Waker [WiiU]" made glob treat "[WiiU]" as a
     # character class, so setup found none of the generated files ("the recompiler wrote no code").
@@ -129,6 +220,37 @@ class BracketsInInstallFolder(unittest.TestCase):
 
             with mock.patch.object(setup, "run_logged", side_effect=run_logged):
                 self.assertEqual(setup.recompile(os.path.join(temporary, "game"), gen_dir), 2)
+
+
+    # issue #997: "D:\\[Recomps]\\The Legend of Zelda꞉ The Wind Waker HD\\..." made the decomp build's libLLVM-*.dll search
+    # (decomp_platform.libllvm) read "[Recomps]" as a character class: "the compiler has no bin/libLLVM-*.dll"
+    def test_the_llvm_library_is_found_in_a_folder_with_brackets_and_other_characters(self):
+        import decomp_platform
+        with tempfile.TemporaryDirectory() as temporary:
+            bin_dir = os.path.join(temporary, "[Recomps]", "The Legend of Zelda\ua789 The Wind Waker HD", "data", "toolchain",
+                                   "llvm-mingw", "bin")
+            os.makedirs(bin_dir)
+            for name in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe", "libLLVM-21.dll",
+                         "libLLVM-23.dll"):
+                open(os.path.join(bin_dir, name), "w").close()
+            tc = SimpleNamespace(cxx=[os.path.join(bin_dir, "x86_64-w64-mingw32-clang++.exe")])
+            with mock.patch.dict(os.environ, {"WWHD_DECOMP_LIBLLVM": ""}):
+                self.assertEqual(decomp_platform.libllvm(tc), os.path.join(bin_dir, "libLLVM-23.dll"))
+            # setup's own check of a compiler folder (#997's first fix) finds it there too
+            self.assertEqual(setup.toolchain_missing({"kind": "llvm-mingw"}, os.path.dirname(bin_dir)), [])
+
+    def test_the_decomp_unit_specs_are_found_in_a_folder_with_brackets(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "decomp_build"))
+        try:
+            import gen
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as temporary:
+            src = os.path.join(temporary, "[Recomps]", "decomp")
+            units = os.path.join(src, "tools", "verify", "units", "sub")
+            os.makedirs(units)
+            open(os.path.join(units, "a.txt"), "w").close()
+            self.assertEqual([os.path.basename(p) for p in gen.spec_files(src)], ["a.txt"])
 
 
 class SpecialCharactersInLauncherFolder(unittest.TestCase):
@@ -539,7 +661,7 @@ class AtomicReplace(unittest.TestCase):
                  mock.patch.object(setup, "get_toolchain", return_value=tc), \
                  mock.patch.object(setup, "run_logged", return_value="fixture compiler version"), \
                  mock.patch.object(setup, "free_space", return_value=20 << 30), \
-                 mock.patch.object(setup, "recompile", side_effect=lambda game, gen, hooks=False: Path(gen).mkdir()), \
+                 mock.patch.object(setup, "recompile", side_effect=lambda game, gen, hooks=False, cache_root=None: Path(gen).mkdir()), \
                  mock.patch.object(setup, "compile_gamecode", side_effect=compile_code), \
                  mock.patch.object(setup, "link_game", side_effect=lambda *a: Path(a[-1]).write_bytes(b"exe")), \
                  mock.patch.object(self.cm, "atomic_json", side_effect=contended):
@@ -601,6 +723,32 @@ class Paths(unittest.TestCase):
                 f.write('<menu><title_id type="hexBinary" length="8">0005000010143500</title_id></menu>')
             self.assertTrue(setup.valid_game_folder(d))
             self.assertEqual(setup.game_folder_title(d), "0005000010143500")
+
+    def test_incomplete_game_folder_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "WIND WAKER HD")
+            os.makedirs(d)
+            rpx, xml = os.path.join("code", "cking.rpx"), os.path.join("meta", "meta.xml")
+            plain = "This folder does not contain an extracted game (code, content and meta)."
+            self.assertEqual(setup.not_a_game_folder(d), plain)
+            for part in ("code", "content", "meta"):
+                os.makedirs(os.path.join(d, part))
+            # the three folders are there, the files in them aren't (#819)
+            self.assertEqual(setup.missing_game_files(d), [rpx, xml])
+            self.assertIn("%s and %s are missing in %s." % (rpx, xml, d), setup.not_a_game_folder(d))
+            open(os.path.join(d, rpx), "wb").close()
+            for chosen in (d, os.path.join(d, "code"), os.path.join(d, "content"), os.path.join(d, rpx)):
+                self.assertIn(": %s is missing in %s." % (xml, d), setup.not_a_game_folder(chosen))
+                self.assertIsNone(setup.selected_game_folder(chosen))
+            os.rmdir(os.path.join(d, "content"))
+            self.assertIn(": content and %s are missing in %s." % (xml, d), setup.not_a_game_folder(d))
+            open(os.path.join(d, xml), "wb").close()
+            os.makedirs(os.path.join(d, "content"))
+            self.assertEqual(setup.missing_game_files(d), [])
+            # a folder of other things, also beside a game
+            other = os.path.join(tmp, "Pictures")
+            os.makedirs(other)
+            self.assertEqual(setup.not_a_game_folder(other), plain)
 
 
 class DataDir(unittest.TestCase):
@@ -701,10 +849,12 @@ class Titles(unittest.TestCase):
     def test_supported_ok(self):
         setup.check_title("0005000010143500")   # USA, the canonical build
         setup.check_title("0005000010143600")   # Europe (tools/recomp/builds/eu.json)
+        setup.check_title("0005000010143400")   # Japan (tools/recomp/builds/jp.json)
 
     def test_unsupported(self):
-        with self.assertRaisesRegex(setup.SetupError, "Japan.*can be built from"):
-            setup.check_title("0005000010143400")
+        with mock.patch.dict(setup.TITLE_IDS, {"0005000010143700": "Elsewhere"}):  # a region with no map
+            with self.assertRaisesRegex(setup.SetupError, "Elsewhere.*can be built from"):
+                setup.check_title("0005000010143700")
         with self.assertRaisesRegex(setup.SetupError, "not The Wind Waker HD"):
             setup.check_title("000500001010ec00")
 
@@ -746,9 +896,16 @@ class ArchiveTitles(unittest.TestCase):
         self.assertEqual(folder, "0005000010143600_v0")
         self.assertIn("the update for The Wind Waker HD (Europe), version 16", notes[0])
 
+    def test_japanese_archive(self):
+        jp, jp_update = _title("0005000010143400", 0), _title("0005000e10143400", 16)
+        folder, notes = setup.archive_choice(self.info([jp, jp_update], jp))
+        self.assertEqual(folder, "0005000010143400_v0")
+        self.assertIn("the update for The Wind Waker HD (Japan), version 16", notes[0])
+
     def test_other_region(self):
-        with self.assertRaisesRegex(setup.SetupError, "archive contains the Japan version"):
-            setup.archive_choice(self.info([_title("0005000010143400", 0), _title("0005000e10143400", 16)]))
+        with mock.patch.dict(setup.TITLE_IDS, {"0005000010143700": "Elsewhere"}):  # a region with no map
+            with self.assertRaisesRegex(setup.SetupError, "archive contains the Elsewhere version"):
+                setup.archive_choice(self.info([_title("0005000010143700", 0)]))
 
     def test_other_game(self):
         with self.assertRaisesRegex(setup.SetupError, "does not contain The Wind Waker HD.*title 00050000-1010EC00"):
@@ -1236,6 +1393,115 @@ class ModelSweepOption(unittest.TestCase):
         ui.yesno.assert_not_called()
 
 
+class DesktopEntryOption(unittest.TestCase):
+    """Issue #625: the Linux menu entry (wwhd.desktop) is a choice: yes by default, no when setup runs from an
+    AppImage (it starts the game itself); remembered in install.json; "no" removes only setup's own entry."""
+
+    def ctx(self, data_dir, state=None, **args):
+        from types import SimpleNamespace
+        values = dict(desktop_entry=None, no_shortcuts=False)
+        values.update(args)
+        return SimpleNamespace(args=SimpleNamespace(**values), data_dir=data_dir, defaults_dir=None,
+                               state=lambda: dict(state or {}))
+
+    def appimage(self, t):
+        appdir = os.path.join(t, "mount")
+        os.makedirs(appdir, exist_ok=True)
+        return {"APPIMAGE": os.path.join(t, "WindWakerHD.AppImage"), "APPDIR": appdir}, appdir
+
+    def test_default_yes_but_no_from_an_appimage(self):
+        with tempfile.TemporaryDirectory() as t:
+            env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "APPDIR")}
+            env["XDG_DATA_HOME"] = t
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertTrue(setup.desktop_entry_wanted(self.ctx(t)))
+                self.assertTrue(setup.desktop_entry_wanted(self.ctx(t), setup.UI(False)))
+                appimage, appdir = self.appimage(t)
+                with mock.patch.dict(os.environ, appimage), mock.patch.object(setup, "PKG", os.path.join(appdir, "x")):
+                    self.assertTrue(setup.appimage_release())
+                    self.assertFalse(setup.desktop_entry_wanted(self.ctx(t)))
+                    # what the last setup chose wins over the AppImage default; the switches over both
+                    self.assertTrue(setup.desktop_entry_wanted(self.ctx(t, {"desktop_entry": True})))
+                    self.assertTrue(setup.desktop_entry_wanted(self.ctx(t, desktop_entry=True)))
+                    # an install from before the choice whose menu entry is there keeps it
+                    os.makedirs(os.path.join(t, "applications"))
+                    with mock.patch.object(setup, "write_game_icon", return_value=None):
+                        setup.linux_launchers(t, os.path.join(t, "wwhd"))
+                    self.assertTrue(setup.desktop_entry_wanted(self.ctx(t)))
+                self.assertFalse(setup.desktop_entry_wanted(self.ctx(t, {"desktop_entry": False})))
+                self.assertFalse(setup.desktop_entry_wanted(self.ctx(t, {"desktop_entry": True}, desktop_entry=False)))
+
+    def test_question_in_the_terminal(self):
+        with tempfile.TemporaryDirectory() as t:
+            ui = mock.Mock(interactive=True)
+            ui.yesno.side_effect = lambda question, default: default
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": t}), mock.patch.object(setup, "say"), \
+                    mock.patch.object(setup, "IS_LINUX", True), mock.patch.object(setup, "PORTABLE", False), \
+                    mock.patch.object(setup, "appimage_release", return_value=None):
+                self.assertTrue(setup.desktop_entry_wanted(self.ctx(t), ui))
+                ui.yesno.assert_called_with("Add a menu entry?", True)
+                self.assertFalse(setup.desktop_entry_wanted(self.ctx(t, {"desktop_entry": False}), ui))
+                ui.yesno.assert_called_with("Add a menu entry?", False)
+                ui.reset_mock()
+                self.assertFalse(setup.desktop_entry_wanted(self.ctx(t, desktop_entry=False), ui))
+                self.assertTrue(setup.desktop_entry_wanted(self.ctx(t, no_shortcuts=True), ui))
+                ui.yesno.assert_not_called()  # a switch answers it; --no-shortcuts writes no launchers at all
+            with mock.patch.object(setup, "IS_LINUX", True), mock.patch.object(setup, "PORTABLE", True):
+                self.assertFalse(setup.desktop_entry_offered())  # a portable release asks for its shortcut at the end
+            with mock.patch.object(setup, "IS_LINUX", False), mock.patch.object(setup, "PORTABLE", False):
+                self.assertFalse(setup.desktop_entry_offered())
+
+    def test_switches(self):
+        seen = []
+
+        def run(args, ui):
+            seen.append(args.desktop_entry)
+            return 0
+        for argv, want in ((["--yes"], None), (["--yes", "--no-desktop-entry"], False),
+                           (["--yes", "--desktop-entry"], True)):
+            with mock.patch.object(sys, "argv", ["setup.py"] + argv), mock.patch.object(setup, "run", run):
+                self.assertEqual(setup.main(), 0)
+            self.assertEqual(seen[-1], want)
+
+    def test_no_removes_only_setups_own_entry(self):
+        with tempfile.TemporaryDirectory() as t:
+            data = os.path.join(t, "data")
+            os.makedirs(data)
+            exe = os.path.join(data, "wwhd")
+            entry = os.path.join(t, "applications", "wwhd.desktop")
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": t}), mock.patch.object(setup, "say"), \
+                    mock.patch.object(setup, "write_game_icon", return_value=None):
+                self.assertEqual(setup.desktop_entry_path(), entry)
+                play = setup.linux_launchers(data, exe)
+                self.assertTrue(os.path.isfile(entry))
+                self.assertTrue(setup.own_desktop_entry(entry, play))
+                self.assertEqual(setup.linux_launchers(data, exe, desktop_entry=False), play)
+                self.assertFalse(os.path.exists(entry))
+                self.assertTrue(os.path.isfile(play))  # play.sh stays: it is the launcher without the menu
+                setup.linux_launchers(data, exe, desktop_entry=False)  # nothing there: fine
+                with open(play) as f:
+                    self.assertIn("written by the Wind Waker HD setup", f.read())
+                # someone else's wwhd.desktop (another name, comment or command) stays
+                own = ("[Desktop Entry]\nType=Application\nName=%s\nComment=%s\nExec=%s\n"
+                       % (setup.APP_NAME, setup.DESKTOP_ENTRY_COMMENT, setup.desktop_exec(play)))
+                for other in (own.replace("Name=" + setup.APP_NAME, "Name=My Wind Waker"),
+                              own.replace(setup.DESKTOP_ENTRY_COMMENT, "my own launcher"),
+                              own.replace(setup.desktop_exec(play), "/usr/bin/cemu"),
+                              own.replace(setup.desktop_exec(play), setup.desktop_exec(os.path.join(t, "play.sh"))),
+                              # the portable release's shortcut (create_shortcut) has no Comment
+                              "[Desktop Entry]\nName=%s\nExec=%s\n" % (setup.APP_NAME, setup.desktop_exec(play)),
+                              own.replace("[Desktop Entry]\n", "[Desktop Entry]\nName=Mine\n")):
+                    with open(entry, "w") as f:
+                        f.write(other)
+                    setup.linux_launchers(data, exe, desktop_entry=False)
+                    with open(entry) as f:
+                        self.assertEqual(f.read(), other)
+                with open(entry, "w") as f:
+                    f.write(own)
+                setup.linux_launchers(data, exe, desktop_entry=False)
+                self.assertFalse(os.path.exists(entry))
+
+
 class CodeModsBuild(unittest.TestCase):
     def test_option_default_and_override(self):
         with mock.patch.dict(os.environ, {}, clear=True):
@@ -1329,7 +1595,7 @@ class CodeModsBuild(unittest.TestCase):
                                   manifest={"platform": "fixture", "toolchain": {}, "exe": "fixture"},
                                   exe=str(data / "bin/fixture"), exe_dir=str(data / "bin"),
                                   version="test", state=lambda: {})
-            def translate(game, gen, hooks=False):
+            def translate(game, gen, hooks=False, cache_root=None):
                 Path(gen).mkdir()
                 Path(gen, "mode.txt").write_text("on" if hooks else "off")
                 return 1
@@ -1409,7 +1675,7 @@ class CodeModsBuild(unittest.TestCase):
                                   manifest={"toolchain": {}, "exe": "fixture"},
                                   args=SimpleNamespace(jobs=4))
             mode = []
-            def translate(game, gen, hooks=False):
+            def translate(game, gen, hooks=False, cache_root=None):
                 Path(gen).mkdir(); mode[:] = [hooks]
             def compile_code(tc, manifest, gen, obj, jobs, **kwargs):
                 Path(obj).mkdir(); kwargs["cancel"](); kwargs["progress"](1, 1)
@@ -1549,6 +1815,164 @@ class MacAppIcon(unittest.TestCase):
                 self.assertEqual(os.path.isfile(os.path.join(app, "Contents", "Resources", "AppIcon.icns")), with_icon)
 
 
+class PortableShortcut(unittest.TestCase):
+    """Issue #660: the portable release's optional shortcut (create_shortcut) has the game's own icon once the
+    game is set up, on Windows (the .ico for SetIconLocation), Linux (Icon=) and macOS (an app with AppIcon)."""
+
+    def _dirs(self, d, with_game=True, game_dir=None):
+        pkg = os.path.join(d, "Wind Waker HD v0.6.0")
+        data = os.path.join(pkg, "data")
+        os.makedirs(data)
+        if with_game:  # game_dir: <folder>/game outside the data folder (a game folder used in place)
+            MacAppIcon._game(self, os.path.dirname(game_dir) if game_dir else data)
+        return pkg, data
+
+    def _linux(self, d, data, game_dir=None):
+        with mock.patch.multiple(setup, IS_MAC=False, IS_LINUX=True, IS_WIN=False, PKG=os.path.dirname(data)), \
+                mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.join(d, "xdg")}), mock.patch.object(setup, "say"):
+            link = setup.create_shortcut(data, game_dir)
+        with open(link, encoding="utf-8") as f:
+            return link, f.read()
+
+    def test_linux_desktop_entry_has_the_game_icon(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg, data = self._dirs(d)
+            link, text = self._linux(d, data)
+            self.assertEqual(link, os.path.join(d, "xdg", "applications", "wwhd.desktop"))
+            icon = os.path.join(data, "wwhd.png")
+            target = os.path.join(pkg, setup.LAUNCHER)
+            self.assertEqual(text, "[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nPath=%s\nTerminal=false\n"
+                                   "Categories=Game;\nIcon=%s\nActions=setup;\n\n[Desktop Action setup]\n"
+                                   "Name=Setup (repair, update, change game)\nExec=%s --setup\n"
+                             % (setup.APP_NAME, setup.desktop_exec(target), setup.desktop_string(pkg), setup.desktop_string(icon),
+                                setup.desktop_exec(target)))
+            with open(icon, "rb") as f:
+                self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_linux_desktop_entry_without_the_game_has_no_icon(self):
+        with tempfile.TemporaryDirectory() as d:
+            _pkg, data = self._dirs(d, with_game=False)
+            _link, text = self._linux(d, data)
+            self.assertNotIn("Icon=", text)
+            self.assertIn("Actions=setup;\n\n[Desktop Action setup]\n", text)
+            self.assertFalse(os.path.exists(os.path.join(data, "wwhd.png")))
+        with tempfile.TemporaryDirectory() as d:  # no data folder at all yet: nothing is created for it
+            data = os.path.join(d, "pkg", "data")
+            os.makedirs(os.path.dirname(data))
+            _link, text = self._linux(d, data)
+            self.assertNotIn("Icon=", text)
+            self.assertFalse(os.path.exists(data))
+
+    def test_linux_icon_from_a_game_folder_outside_the_data_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = os.path.join(d, "my dump", "game")
+            _pkg, data = self._dirs(d, game_dir=game)
+            _link, text = self._linux(d, data, game)
+            self.assertIn("Icon=%s\n" % setup.desktop_string(os.path.join(data, "wwhd.png")), text)
+
+    def _windows(self, d, data, game_dir=None):
+        calls = []
+        with mock.patch.multiple(setup, IS_MAC=False, IS_LINUX=False, IS_WIN=True, PKG=os.path.dirname(data)), \
+                mock.patch.dict(os.environ, {"APPDATA": os.path.join(d, "AppData")}), \
+                mock.patch.object(setup, "win_shortcut", side_effect=lambda *a, **kw: calls.append((a, kw))), \
+                mock.patch.object(setup, "say"):
+            link = setup.create_shortcut(data, game_dir)
+        self.assertEqual(link, os.path.join(d, "AppData", "Microsoft", "Windows", "Start Menu", "Programs",
+                                            setup.APP_NAME + ".lnk"))
+        self.assertEqual(len(calls), 1)
+        return calls[0]
+
+    def test_windows_shortcut_gets_the_game_icon(self):
+        import struct
+        with tempfile.TemporaryDirectory() as d:
+            pkg, data = self._dirs(d)
+            a, kw = self._windows(d, data)
+            icon = os.path.join(data, "wwhd.ico")
+            self.assertEqual(a[1], os.path.join(pkg, setup.LAUNCHER))
+            self.assertEqual(kw, {"workdir": pkg, "icon": icon})
+            with open(icon, "rb") as f:
+                ico = f.read()
+            self.assertEqual(struct.unpack("<HHH", ico[:6]), (0, 1, 1))  # an icon with one image
+            self.assertEqual(ico[22:30], b"\x89PNG\r\n\x1a\n")
+
+    def test_windows_shortcut_without_the_game_has_no_icon(self):
+        with tempfile.TemporaryDirectory() as d:
+            pkg, data = self._dirs(d, with_game=False)
+            _a, kw = self._windows(d, data)
+            self.assertEqual(kw, {"workdir": pkg, "icon": ""})
+
+    def test_windows_shortcut_failure_is_logged_not_fatal(self):
+        with tempfile.TemporaryDirectory() as d:
+            _pkg, data = self._dirs(d)
+            with mock.patch.multiple(setup, IS_MAC=False, IS_LINUX=False, IS_WIN=True, PKG=os.path.dirname(data)), \
+                    mock.patch.dict(os.environ, {"APPDATA": d}), mock.patch.object(setup, "say"), \
+                    mock.patch.object(setup, "win_shortcut", side_effect=OSError("no COM")), \
+                    mock.patch.object(setup.LOG, "write") as log:
+                setup.create_shortcut(data)
+            self.assertIn("no COM", log.call_args[0][0])
+
+    @unittest.skipUnless(sys.platform == "darwin", "codesign")
+    def test_mac_shortcut_app_has_the_game_icon(self):
+        import plistlib
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            pkg, data = self._dirs(d)
+            home = os.path.join(d, "home")
+            link = os.path.join(home, "Applications", setup.APP_NAME + ".app")
+            target = os.path.join(pkg, setup.LAUNCHER)
+            with mock.patch.multiple(setup, IS_MAC=True, IS_LINUX=False, IS_WIN=False, PKG=pkg), \
+                    mock.patch.dict(os.environ, {"HOME": home}), mock.patch.object(setup, "say"):
+                # before the game is set up: a link to the release's app, as before
+                os.rename(os.path.join(data, "game"), os.path.join(d, "game.away"))
+                self.assertEqual(setup.create_shortcut(data), link)
+                self.assertEqual(os.readlink(link), target)
+                # then (setup's repair or update writes it again): an app of its own with the icon
+                os.rename(os.path.join(d, "game.away"), os.path.join(data, "game"))
+                setup.create_shortcut(data)
+                self.assertFalse(os.path.islink(link))
+                with open(os.path.join(link, "Contents", "Info.plist"), "rb") as f:
+                    info = plistlib.load(f)
+                self.assertEqual(info["CFBundleIconFile"], "AppIcon")
+                self.assertEqual(info["CFBundleExecutable"], "launch")
+                self.assertNotEqual(info["CFBundleIdentifier"], "io.github.zeldawwhdrecomp.wwhd")
+                self.assertIn("NSMicrophoneUsageDescription", info)
+                with open(os.path.join(link, "Contents", "Resources", "AppIcon.icns"), "rb") as f:
+                    self.assertEqual(f.read(4), b"icns")
+                self.assertTrue(setup.own_mac_shortcut(link))
+                setup.create_shortcut(data)  # its own app is replaced
+                self.assertTrue(setup.own_mac_shortcut(link))
+                # it starts the release's app's program with the arguments it is given
+                prog = os.path.join(target, "Contents", "MacOS", "wind-waker-hd")
+                os.makedirs(os.path.dirname(prog))
+                with open(prog, "w") as f:
+                    f.write('#!/bin/sh\necho "started $*"\n')
+                os.chmod(prog, 0o755)
+                out = subprocess.run([os.path.join(link, "Contents", "MacOS", "launch"), "--setup"],
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, "started --setup\n")
+                # anything else there (the installed app of a per-user setup, the player's own) stays
+                shutil.rmtree(link)
+                os.makedirs(os.path.join(link, "Contents", "MacOS"))
+                with open(os.path.join(link, "Contents", "MacOS", "launch"), "w") as f:
+                    f.write("#!/bin/sh\n# written by the Wind Waker HD setup\n")
+                with self.assertRaises(setup.SetupError):
+                    setup.create_shortcut(data)
+                self.assertFalse(setup.own_mac_shortcut(link))
+
+    def test_refresh_only_a_shortcut_setup_made(self):
+        with tempfile.TemporaryDirectory() as d:
+            made = os.path.join(d, "wwhd.desktop")
+            with mock.patch.object(setup, "create_shortcut", return_value=made) as create:
+                self.assertIsNone(setup.refresh_shortcut({}, "data", "game"))
+                self.assertIsNone(setup.refresh_shortcut({"shortcut": made}, "data", "game"))  # removed since
+                create.assert_not_called()
+                open(made, "w").close()
+                self.assertEqual(setup.refresh_shortcut({"shortcut": made}, "data", "game"), made)
+                create.assert_called_once_with("data", "game")
+                create.side_effect = setup.SetupError("exists")
+                self.assertEqual(setup.refresh_shortcut({"shortcut": made}, "data", "game"), made)  # not fatal
+
+
 class Download(unittest.TestCase):
     """setup.download: retries, resume with range requests, the player's own copy (issue #113)."""
     DATA = bytes(range(256)) * 4096  # 1 MiB of fixture bytes
@@ -1587,6 +2011,19 @@ class Download(unittest.TestCase):
             with open(dst, "rb") as f:
                 self.assertEqual(f.read(), self.DATA)
             self.assertEqual(calls, [None, "bytes=300000-"])
+
+    def test_size_hint_without_content_length_is_only_an_estimate(self):
+        # GitHub's source archives come without Content-Length, and the release's size estimate differs (issue #678):
+        # a complete download that is smaller or larger than the hint is kept, the SHA-256 decides
+        for hint in (len(self.DATA) + 100000, len(self.DATA) - 100000):
+            def urlopen(req, timeout=None):
+                r = self.Response(self.DATA, 200)
+                r.headers = {}
+                return r
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(setup.urllib.request, "urlopen", urlopen),                     mock.patch.object(setup, "PKG", d), mock.patch.object(setup, "HERE", d):
+                dst = os.path.join(d, "src.tar.gz")
+                setup.download("https://example.invalid/src.tar.gz", dst, self.SHA, hint, "test", attempts=1, wait=0)
+                self.assertEqual(setup.file_sha256(dst), self.SHA)
 
     def test_gives_up_with_hint(self):
         def urlopen(req, timeout=None):
@@ -1643,8 +2080,9 @@ class DecompRelease(unittest.TestCase):
 
         def run_logged(cmd, cwd=None, env=None, what=""):
             calls.append(cmd)
-            os.makedirs(cmd[3], exist_ok=True)
-            open(os.path.join(cmd[3], "code_000.c"), "w").close()
+            gen_dir = cmd[[i for i, a in enumerate(cmd) if a.endswith("recomp.py")][0] + 2]  # (after rpx)
+            os.makedirs(gen_dir, exist_ok=True)
+            open(os.path.join(gen_dir, "code_000.c"), "w").close()
 
         build = mock.Mock(canonical=build_name == "USA")
         build.name = build_name
@@ -1866,7 +2304,8 @@ class LongPaths(unittest.TestCase):
         arc = os.path.join(top, "src.zip")
         with zipfile.ZipFile(arc, "w") as z:
             z.writestr(member, b"deep")
-            z.writestr("llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", b"")
+            for n in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe", "libLLVM-23.dll"):
+                z.writestr("llvm-mingw-test/bin/" + n, b"")
         sha = setup.file_sha256(arc)
         pins = {"toolchains": {"test-mingw": {"kind": "llvm-mingw", "url": "https://example.invalid/llvm-mingw-test.zip",
                                               "sha256": sha, "size": os.path.getsize(arc), "dir": "llvm-mingw-test"}}}
@@ -1894,7 +2333,8 @@ class CompilerUnpack(unittest.TestCase):
     """Issue #388: llvm-mingw's zip (about 10,000 files) is unpacked member by member with a progress line,
     still through \\\\?\\ paths (#144); an error while unpacking or moving it into place stops setup with a
     message the player can act on (antivirus, disk full, setup.log, WWHD_TOOLCHAIN_DIR)."""
-    FILES = ["llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", "llvm-mingw-test/bin/llvm-ar.exe",
+    FILES = ["llvm-mingw-test/bin/x86_64-w64-mingw32-clang.exe", "llvm-mingw-test/bin/x86_64-w64-mingw32-clang++.exe",
+             "llvm-mingw-test/bin/llvm-ar.exe", "llvm-mingw-test/bin/libLLVM-23.dll",
              "llvm-mingw-test/lib/libc++.a", "llvm-mingw-test/include/stdio.h"]
 
     def fixture(self):
@@ -1981,6 +2421,52 @@ class CompilerUnpack(unittest.TestCase):
         # and the string form on Windows, where unpack.tmp is below a \\?\ prefix
         self.assertTrue(setup.longpath("C:\\WWHD\\data\\toolchain\\unpack.tmp", windows=True).startswith("\\\\?\\"))
 
+    def test_an_incomplete_compiler_folder_is_unpacked_again(self):
+        # issue #997: the marker says the pinned compiler is there, but bin/libLLVM-*.dll is gone (an antivirus program's
+        # quarantine, a removal that stopped halfway): setup gets the compiler again instead of the decomp build failing
+        data = self.fixture()
+        setup.get_toolchain("test-mingw", data, setup.UI(False))
+        dll = os.path.join(data, "toolchain", "llvm-mingw-test", "bin", "libLLVM-23.dll")
+        os.remove(setup.longpath(dll))
+        self.assertEqual(setup.toolchain_missing({"kind": "llvm-mingw"}, os.path.dirname(os.path.dirname(dll))),
+                         [os.path.join("bin", "libLLVM-*.dll")])
+        calls = []
+        fetch = setup.download
+        with mock.patch.object(setup, "download", side_effect=lambda *a, **k: (calls.append(a[0]), fetch(*a, **k))[1]):
+            tc = setup.get_toolchain("test-mingw", data, setup.UI(False))
+        self.assertEqual(len(calls), 1)  # fetched again
+        self.assertTrue(os.path.isfile(setup.longpath(dll)))
+        self.assertEqual(tc.kind, "llvm-mingw")
+        # a complete folder is used as it is (no download)
+        with mock.patch.object(setup, "download", side_effect=AssertionError("downloaded again")):
+            setup.get_toolchain("test-mingw", data, setup.UI(False))
+
+    def test_a_file_missing_after_unpacking_stops_with_the_antivirus_hint(self):
+        data = self.fixture()
+        real = setup.unpack_zip
+
+        def unpack(arc, dst, label):  # an antivirus program takes the LLVM library as it is written
+            real(arc, dst, label)
+            os.remove(setup.longpath(os.path.join(dst, "llvm-mingw-test", "bin", "libLLVM-23.dll")))
+        with mock.patch.object(setup, "unpack_zip", unpack), self.assertRaises(setup.SetupError) as e:
+            setup.get_toolchain("test-mingw", data, setup.UI(False))
+        self.check_message(e, "antivirus")
+        self.assertFalse(os.path.isfile(os.path.join(data, "toolchain", "llvm-mingw-test", ".wwhd-toolchain")))  # not marked complete
+
+    def test_a_given_compiler_folder_without_the_llvm_library_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = os.path.join(d, "bin")
+            os.makedirs(b)
+            for n in ("x86_64-w64-mingw32-clang.exe", "x86_64-w64-mingw32-clang++.exe", "llvm-ar.exe"):
+                open(os.path.join(b, n), "w").close()
+            with mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}), self.assertRaises(setup.SetupError) as e:
+                setup.get_toolchain("llvm-mingw-20260922", d, None)
+            self.assertIn("libLLVM-*.dll", str(e.exception))
+            self.assertIn("llvm-mingw-20260922-ucrt-x86_64", str(e.exception))
+            open(os.path.join(b, "libLLVM-23.dll"), "w").close()
+            with mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}):
+                self.assertEqual(setup.get_toolchain("llvm-mingw-20260922", d, None).kind, "llvm-mingw")
+
     def test_a_complete_earlier_download_is_not_fetched_again(self):
         with tempfile.TemporaryDirectory() as d:
             dst = os.path.join(d, "llvm-mingw-test.zip")
@@ -2060,6 +2546,93 @@ class CompilerUnpack(unittest.TestCase):
         self.assertIn("download https://x/y.zip and unpack it yourself", str(e))  # no archive left
 
 
+class DecompStaticTls(unittest.TestCase):
+    """Issue #178: glibc takes an executable's static TLS (PT_TLS) from every thread's stack; ~9 MB of it (gabi.h's
+    guest string tables once per game unit) left Mesa's threads without stack. Setup reads the linked Linux decomp
+    version's PT_TLS (decomp_platform.elf_static_tls) and refuses one above STATIC_TLS_LIMIT."""
+
+    @staticmethod
+    def elf(phdrs, big=False):
+        import struct
+        e = ">" if big else "<"
+        head = bytearray(64)
+        head[:6] = b"\x7fELF" + bytes([2, 2 if big else 1])
+        struct.pack_into(e + "Q", head, 0x20, 64)
+        struct.pack_into(e + "HH", head, 0x36, 56, len(phdrs))
+        table = b"".join(struct.pack(e + "IIQQQQQQ", t, 4, 0, 0, 0, size, size, 8) for t, size in phdrs)
+        return bytes(head) + table
+
+    def size_of(self, data):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "exe")
+            with open(p, "wb") as f:
+                f.write(data)
+            return setup.decomp_setup.decomp_platform.elf_static_tls(p)
+
+    def test_reads_pt_tls(self):
+        self.assertEqual(self.size_of(self.elf([(6, 0x38), (1, 4096), (7, 9044632), (2, 0)])), 9044632)
+        self.assertEqual(self.size_of(self.elf([(7, 61440)], big=True)), 61440)
+        self.assertEqual(self.size_of(self.elf([(1, 4096), (2, 0)])), 0)
+
+    def test_other_files(self):
+        self.assertIsNone(self.size_of(b"\xcf\xfa\xed\xfe" + bytes(60)))  # Mach-O
+        self.assertIsNone(self.size_of(b"MZ" + bytes(100)))  # PE
+        self.assertIsNone(self.size_of(b"\x7fELF\x01\x01" + bytes(58)))  # ELF32
+        self.assertIsNone(self.size_of(b"\x7fELF"))  # truncated
+        self.assertEqual(self.size_of(self.elf([(7, 100)])[:70]), 0)  # program headers cut off
+
+    def test_limit_between_fixed_and_broken_build(self):
+        limit = setup.decomp_setup.decomp_platform.STATIC_TLS_LIMIT
+        self.assertGreater(limit, 64 << 10)  # the fixed fast build: ~60 KB
+        self.assertLess(limit, 9044632)  # the broken one (macOS fast build's __thread_bss, the same units)
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("cc"), "needs a Linux C compiler")
+    def test_real_executable(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, exe = os.path.join(d, "t.c"), os.path.join(d, "t")
+            with open(src, "w") as f:
+                f.write("__thread char table[3 << 20];\nint main(void) { return table[0]; }\n")
+            subprocess.run(["cc", src, "-o", exe], check=True)
+            size = setup.decomp_setup.decomp_platform.elf_static_tls(exe)
+            self.assertGreaterEqual(size, 3 << 20)
+            self.assertGreater(size, setup.decomp_setup.decomp_platform.STATIC_TLS_LIMIT)
+
+
+class DecompRuntimeFiles(unittest.TestCase):
+    """An in-game rebuild puts the release's runtime files (libSDL3.so.0) into the folder of the running game."""
+
+    def files(self, d):
+        src, dst = os.path.join(d, "src.so"), os.path.join(d, "libSDL3.so.0")
+        with open(src, "wb") as f:
+            f.write(b"N" * 8192)
+        os.chmod(src, 0o755)
+        with open(dst, "wb") as f:
+            f.write(b"O" * 8192)
+        return src, dst
+
+    @unittest.skipIf(setup.IS_WIN, "Windows refuses to rename over a mapped file")
+    def test_running_game_keeps_its_mapped_copy(self):
+        import mmap
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = self.files(d)
+            with open(dst, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+                setup.decomp_setup.replace_file(src, dst)
+                self.assertEqual(mapped[:], b"O" * 8192)  # written in place, this is the new data (or SIGBUS)
+            with open(dst, "rb") as f:
+                self.assertEqual(f.read(), b"N" * 8192)
+            self.assertEqual(os.stat(dst).st_mode & 0o777, 0o755)
+            self.assertEqual(sorted(os.listdir(d)), ["libSDL3.so.0", "src.so"])
+
+    def test_failed_replace_leaves_the_old_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = self.files(d)
+            with self.assertRaises(PermissionError):
+                setup.decomp_setup.replace_file(src, dst, mock.Mock(side_effect=PermissionError("locked")))
+            with open(dst, "rb") as f:
+                self.assertEqual(f.read(), b"O" * 8192)
+            self.assertEqual(sorted(os.listdir(d)), ["libSDL3.so.0", "src.so"])
+
+
 class DecompOption(unittest.TestCase):
     """Setup's optional decomp version (decomp_setup.py): gates, the bundled source check, the remembered
     option, the link line."""
@@ -2071,30 +2644,84 @@ class DecompOption(unittest.TestCase):
         self.assertTrue(ds.is_dev_version("development build"))
         for v in ("v0.2.13", "v0.2.13-rc1", "", None, "v0.2.13-devel.", "devel-0123abcd"):
             self.assertFalse(ds.is_dev_version(v), v)
-        self.assertTrue(ds.offered(self.DEV, True))
-        self.assertFalse(ds.offered(dict(self.DEV, version="v0.2.13"), True))   # a release
-        self.assertFalse(ds.offered({k: v for k, v in self.DEV.items() if k != "decomp"}, True))  # no parts
+        self.assertTrue(ds.offered(self.DEV))
+        self.assertTrue(ds.offered(dict(self.DEV, version="v0.2.13")))    # regular releases too (2026-11-16)
+        self.assertFalse(ds.offered({k: v for k, v in self.DEV.items() if k != "decomp"}))  # no parts
 
-    def test_platform_gate(self):
-        self.assertFalse(setup.decomp_setup.offered(self.DEV, False))
-        with mock.patch.object(setup, "IS_MAC", False):
-            self.assertFalse(setup.decomp_offered(self.DEV))
-        with mock.patch.object(setup, "IS_MAC", True):
-            self.assertTrue(setup.decomp_offered(self.DEV))
+    def test_offered_on_every_os(self):
+        # (2026-11-16: Linux, the Steam Deck and Windows too; the release's parts decide)
+        for mac, win in ((True, False), (False, False), (False, True)):
+            with mock.patch.object(setup, "IS_MAC", mac), mock.patch.object(setup, "IS_WIN", win), \
+                    mock.patch.object(setup, "IS_LINUX", not mac and not win):
+                self.assertTrue(setup.decomp_offered(dict(self.DEV, platform="linux-x86_64")))
+                self.assertFalse(setup.decomp_offered({k: v for k, v in self.DEV.items() if k != "decomp"}))
 
-    def wanted(self, manifest, arg, state, mac=True):
+    def wanted(self, manifest, arg, state):
         ctx = mock.Mock(manifest=manifest, args=mock.Mock(decomp=arg))
         ctx.state.return_value = state
-        with mock.patch.object(setup, "IS_MAC", mac):
-            return setup.decomp_wanted(ctx)
+        return setup.decomp_wanted(ctx)
 
     def test_option_default_off_and_remembered(self):
         self.assertFalse(self.wanted(self.DEV, None, {}))                 # off by default
         self.assertTrue(self.wanted(self.DEV, True, {}))                  # --decomp / the checkbox
         self.assertTrue(self.wanted(self.DEV, None, {"decomp": True}))    # a repair or update remembers it
         self.assertFalse(self.wanted(self.DEV, False, {"decomp": True}))  # --no-decomp
-        self.assertFalse(self.wanted(self.DEV, True, {}, mac=False))      # never where it is not offered
-        self.assertFalse(self.wanted(dict(self.DEV, version="v0.2.13"), True, {"decomp": True}))
+        self.assertFalse(self.wanted({k: v for k, v in self.DEV.items() if k != "decomp"}, True, {"decomp": True}))
+
+    def mode(self, manifest, decomp, plain, state, pin=True):
+        ctx = mock.Mock(manifest=manifest, args=mock.Mock(decomp=decomp, decomp_plain=plain), defaults_dir=None)
+        ctx.state.return_value = state
+        with mock.patch.object(setup.decomp_setup.decomp_platform, "capstone_pin", return_value={} if pin else None):
+            return setup.decomp_mode(ctx)
+
+    def test_mode_fast_by_default(self):
+        fast = dict(self.DEV, decomp={"tree_sha256": "", "fast": {"link": []}})
+        self.assertEqual(self.mode(fast, True, False, {}), "fast")                        # --decomp / the checkbox
+        self.assertEqual(self.mode(fast, True, True, {}), "plain")                        # --decomp-plain
+        self.assertEqual(self.mode(fast, None, False, {"decomp_mode": "plain"}), "plain")  # remembered
+        self.assertEqual(self.mode(fast, True, False, {"decomp_mode": "plain"}), "fast")   # --decomp: fast again
+        self.assertEqual(self.mode(fast, None, False, {}), "fast")
+        self.assertEqual(self.mode(self.DEV, True, False, {}), "plain")  # a release without fast parts
+        self.assertEqual(self.mode(fast, True, False, {}, pin=False), "plain")  # no disassembler here (Windows on ARM)
+
+    def test_guest_hooks_default_and_installed(self):
+        ds = setup.decomp_setup
+        with tempfile.TemporaryDirectory() as d:
+            pkg, data = os.path.join(d, "pkg"), os.path.join(d, "data")
+            os.makedirs(os.path.join(pkg, "tools", "decomp_build"))
+            os.makedirs(data)
+            with open(os.path.join(pkg, "tools", "decomp_build", "gen.py"), "w") as f:
+                f.write('ap.add_argument("--guest-hooks")\n')
+            with open(os.path.join(pkg, ds.DEFAULT_HOOKS), "w") as f:
+                f.write("# default\n0202A3B4\n0204938C\n")
+            s = mock.Mock(PKG=pkg)
+            self.assertEqual(ds.guest_hook_args(s, data, "fast", False), ([], []))   # code mods off
+            self.assertEqual(ds.guest_hook_args(s, data, "plain", True), ([], []))   # plain build
+            with open(os.path.join(data, ds.MOD_HOOKS_FILE), "w") as f:
+                f.write("0204938C\n02100000  # an installed mod\n")
+            args, _ = ds.guest_hook_args(s, data, "fast", True)
+            self.assertEqual(args[0], "--guest-hooks")
+            self.assertEqual(ds.read_hook_list(args[1]), {0x0202A3B4, 0x0204938C, 0x02100000})
+            with open(os.path.join(pkg, "tools", "decomp_build", "gen.py"), "w") as f:
+                f.write("# a gen.py without guest hooks\n")
+            self.assertEqual(ds.guest_hook_args(s, data, "fast", True), ([], []))
+
+    def test_fast_args_match_decomp_cmake(self):
+        # decomp_setup's fast mode passes what cmake/Decomp.cmake passes with its default options
+        import re as re_
+        with open(os.path.join(os.path.dirname(os.path.abspath(setup.__file__)), "..", "..", "cmake", "Decomp.cmake")) as f:
+            cm = f.read()
+        default = lambda k: re_.search(r'option\(%s "[^"]*" (ON|OFF)\)' % k, cm).group(1)
+        ds = setup.decomp_setup
+        for opt, arg in (("HOOKED", "--hooked-bodies"), ("HCALL", "--hcall"), ("PTR_IC", "--ptr-ic"),
+                         ("STACKARG", "--stackarg")):
+            self.assertEqual(default("WWHD_DECOMP_FAST_" + opt) == "ON", arg in ds.FAST_GEN_ARGS, opt)
+        for opt, arg in (("HCALL", "--hcall"), ("A3_FN", "--a3-fn"), ("A3_STUB", "--a3-stub"), ("LEAF", "--leaf"),
+                         ("LEAF_BARE", "--bare"), ("BARE_ENTRY", "--bare-entry"), ("NOCHECK", "--unbased"),
+                         ("STACKARG", "--stackarg"), ("ACCESSOR", "--accessor")):
+            self.assertEqual(default("WWHD_DECOMP_FAST_" + opt) == "ON", arg in ds.FAST_RULES_ARGS, opt)
+        self.assertIn('set(WWHD_DECOMP_HOOK_SHARD "%d"' % ds.HOOK_SHARD, cm)
+        self.assertIn('WWHD_DECOMP_FAST_WHOLE_LTO_MIN_RAM_GB "%d"' % (ds.WHOLE_LTO_MIN_RAM >> 30), cm)
 
     def test_steps(self):
         self.assertEqual(setup.plan_steps("installed", True)[-2:], ["shaders", "decomp"])
@@ -2238,6 +2865,18 @@ class DecompOption(unittest.TestCase):
                                            "and try again"), msg)
             self.assertFalse(os.path.exists(os.path.join(d, "data", "decomp-src")))
 
+    def test_source_certificate_failure_is_not_called_a_connection_problem(self):
+        with tempfile.TemporaryDirectory() as d:
+            pin = {"revision": "3" * 40, "tree_sha256": "0" * 64}
+            bad = setup.SetupError("download failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify "
+                                   "failed: unable to get local issuer certificate (_ssl.c:1000)>")
+            with self.assertRaises(setup.SetupError) as e:
+                self.fetch(os.path.join(d, "data"), pin, None, fail=bad)
+            msg = str(e.exception)
+            self.assertTrue(msg.startswith(setup.decomp_setup.FETCH_CERTIFICATE), msg)
+            self.assertNotIn("internet connection", msg)
+            self.assertIn("CERTIFICATE_VERIFY_FAILED", msg)
+
     def test_digest_ignores_finder_files(self):
         ds = setup.decomp_setup
         with tempfile.TemporaryDirectory() as d:
@@ -2312,6 +2951,900 @@ class DecompOption(unittest.TestCase):
                 os.remove(dexe)
                 setup.launch(dict(st, start_decomp=True), d)  # not built (any more): the normal game
             self.assertEqual(started, [exe, dexe, dexe, exe])
+
+
+class FakeResource:
+    """resource's RLIMIT_NOFILE calls (getrlimit / setrlimit), with an optional most-allowed soft limit (macOS)"""
+    RLIMIT_NOFILE, RLIM_INFINITY = 7, -1
+
+    def __init__(self, soft, hard, refuse_above=None):
+        self.soft, self.hard, self.refuse_above, self.set = soft, hard, refuse_above, []
+
+    def getrlimit(self, which):
+        return self.soft, self.hard
+
+    def setrlimit(self, which, limits):
+        self.set.append(limits)
+        if self.refuse_above is not None and limits[0] > self.refuse_above:
+            raise ValueError("not allowed to raise maximum limit")
+        self.soft = limits[0]
+
+
+class LinkOpenFiles(unittest.TestCase):
+    """issue #178: zig's linker keeps every input open; the decomp version's per-unit link has ~1500 of them"""
+
+    def test_raise_to_hard_limit(self):
+        r = FakeResource(1024, 524288)  # SteamOS / desktop Linux: soft 1024, hard 512K
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (1024, setup.OPEN_FILES_WANTED))
+        self.assertEqual(r.set, [(setup.OPEN_FILES_WANTED, 524288)])
+        r = FakeResource(1024, 4096)  # a low hard limit: as far as it goes
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (1024, 4096))
+        r = FakeResource(256, FakeResource.RLIM_INFINITY)  # unlimited hard limit: capped
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (256, setup.OPEN_FILES_WANTED))
+
+    def test_never_lowers(self):
+        for soft in (setup.OPEN_FILES_WANTED, 1 << 20, FakeResource.RLIM_INFINITY):
+            r = FakeResource(soft, FakeResource.RLIM_INFINITY)
+            after = None if soft == FakeResource.RLIM_INFINITY else soft
+            self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=False), (after, after))
+            self.assertEqual(r.set, [])
+
+    def test_mac_open_max(self):
+        # macOS: hard "unlimited", but a soft limit above OPEN_MAX (kern.maxfilesperproc) is refused
+        r = FakeResource(256, FakeResource.RLIM_INFINITY, refuse_above=setup.MAC_OPEN_MAX)
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=True), (256, setup.MAC_OPEN_MAX))
+        r = FakeResource(256, FakeResource.RLIM_INFINITY, refuse_above=100)  # refused altogether: unchanged
+        self.assertEqual(setup.raise_open_file_limit(resource_mod=r, is_mac=True), (256, 256))
+
+    def test_no_resource_module(self):
+        # Windows has no resource module (and no such limit for this)
+        with mock.patch.dict(sys.modules, {"resource": None}):
+            self.assertIsNone(setup.raise_open_file_limit())
+            self.assertIsNone(setup.open_file_limit())
+
+    def test_note(self):
+        with mock.patch.object(setup, "raise_open_file_limit", return_value=(1024, 65536)):
+            setup.note_open_file_limit()
+            self.assertEqual(setup.OPEN_FILES_NOTE, "open-file limit: 65536 (raised from 1024)")
+        with mock.patch.object(setup, "raise_open_file_limit", return_value=(None, None)):
+            setup.note_open_file_limit()
+            self.assertEqual(setup.OPEN_FILES_NOTE, "open-file limit: unlimited")
+
+    def test_pack_keeps_order(self):
+        calls = []
+        tc = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        objs = ["u%04d.o" % i for i in range(1200)]
+        args = ["-O3", "rt1.o", "rt2.o", "lib.a", "-o", "out"] + objs + ["solo.o", "-lm", "x.so.1", "-Wl,--strip-debug"]
+        out, packs = setup.pack_link_objects(tc, args, "/w", run=lambda cmd, **kw: calls.append(cmd))
+        self.assertEqual(len(packs), 2)
+        wa = ["-Wl,--whole-archive", packs[0], "-Wl,--no-whole-archive"]
+        wb = ["-Wl,--whole-archive", packs[1], "-Wl,--no-whole-archive"]
+        self.assertEqual(out, ["-O3"] + wa + ["lib.a", "-o", "out"] + wb + ["-lm", "x.so.1", "-Wl,--strip-debug"])
+        # in order, appended 500 at a time (`ar q`)
+        self.assertEqual(calls[0], ["zig", "ar", "qc", packs[0], "rt1.o", "rt2.o"])
+        self.assertEqual([c[3] for c in calls[1:]], [packs[1]] * 3)
+        self.assertEqual(sum((c[4:] for c in calls[1:]), []), objs + ["solo.o"])
+
+    def _link(self, tc, limit, glue, fail=None):
+        calls = []
+
+        def link(cmd, env):
+            calls.append(cmd)
+            if fail:
+                raise setup.SetupError(fail)
+            open(os.path.join(d, "out"), "w").close()
+
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(setup, "run_logged", lambda cmd, **kw: calls.append(cmd)), \
+                mock.patch.object(setup, "say", lambda *a: None), \
+                mock.patch.object(setup, "open_file_limit", return_value=limit), \
+                mock.patch.object(setup, "link_with_sdk_fallback", link):
+            setup.link_game(tc, {"link": []}, ["g.o"], d, os.path.join(d, "out"),
+                            recipe=["{sdk}/rt/a.o", "{sdk}/rt/b.o", "{decomp_glue}", "{gamecode}", "-o", "{out}"],
+                            glue=glue)
+            self.assertEqual(glob_a(d), [])  # the packed archives go after the link
+        return calls[-1]
+
+    def test_link_game_packs_below_limit(self):
+        zig = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        glue = ["units/u%d.o" % i for i in range(1100)]
+        link = self._link(zig, 1024, glue)  # 1100 units + 2 + libgamecode + 128 > 1024
+        self.assertNotIn("units/u0.o", link)
+        self.assertEqual(link.count("-Wl,--whole-archive"), 1)
+        self.assertEqual(self._link(zig, 65536, glue).count("units/u0.o"), 1)  # raised: as before
+        self.assertEqual(self._link(zig, None, glue).count("units/u0.o"), 1)  # unlimited
+        clt = setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], kind="xcode-clt")
+        self.assertEqual(self._link(clt, 256, glue).count("units/u0.o"), 1)  # ld64 does not keep its inputs open
+
+    def test_actionable_error(self):
+        zig = setup.Toolchain(["zig", "cc"], ["zig", "c++"], ["zig", "ar"], kind="zig")
+        with self.assertRaises(setup.SetupError) as e:
+            self._link(zig, 65536, ["u.o"], fail="linking the game failed (exit code 1):\nerror: failed to open object "
+                                                 "units/d_a_tag_etc.o: ProcessFdQuotaExceeded")
+        self.assertIn("ulimit -n 65536", str(e.exception))
+        self.assertIn("ProcessFdQuotaExceeded", str(e.exception))
+        with self.assertRaises(setup.SetupError) as e:
+            self._link(zig, 65536, ["u.o"], fail="linking the game failed (exit code 1):\nundefined symbol: f")
+        self.assertNotIn("ulimit", str(e.exception))
+
+    @unittest.skipUnless(shutil.which("zig") and os.name == "posix", "needs zig (Linux toolchain), RLIMIT_NOFILE")
+    def test_zig_link_under_low_limit(self):
+        # the real thing, cross-linked for Linux: 300 objects under a soft limit of 200 fail as in issue #178
+        # (ProcessFdQuotaExceeded); link_game packs them and the program is byte for byte the direct link's
+        target = ["-target", "x86_64-linux-gnu.2.35"]
+        zig = shutil.which("zig")
+        n = 300
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "units"))
+            with open(os.path.join(d, "main.c"), "w") as f:
+                f.write("".join("int f%d(int);" % i for i in range(n)) + "int main(void){int s=0;" +
+                        "".join("s+=f%d(%d);" % (i, i) for i in range(n)) + "return s&1;}\n")
+            objs = [os.path.join(d, "main.o")]
+            subprocess.run([zig, "cc"] + target + ["-c", os.path.join(d, "main.c"), "-o", objs[0]], check=True)
+            srcs = []
+            for i in range(n):
+                srcs.append(os.path.join(d, "units", "u%03d.c" % i))
+                with open(srcs[-1], "w") as f:
+                    f.write("int f%d(int x){return x*%d+1;}\n" % (i, i))
+            objs += [s[:-2] + ".o" for s in srcs]
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+                for p in ex.map(lambda s: subprocess.run([zig, "cc"] + target + ["-c", s, "-o", s[:-2] + ".o"]), srcs):
+                    self.assertEqual(p.returncode, 0)
+            direct = os.path.join(d, "direct")
+            subprocess.run([zig, "cc"] + target + objs + ["-o", direct], check=True)
+            script = os.path.join(d, "low_limit.py")
+            with open(script, "w") as f:
+                f.write(LOW_LIMIT_LINK)
+            env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.abspath(setup.__file__)))
+            p = subprocess.run([sys.executable, script, zig, d] + objs, env=env, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+            out = p.stdout.decode("utf-8", "replace")
+            self.assertEqual(p.returncode, 0, out)
+            self.assertIn("direct link: ProcessFdQuotaExceeded", out)
+            with open(direct, "rb") as a, open(os.path.join(d, "packed"), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+
+
+def glob_a(d):
+    return [f for f in os.listdir(d) if f.endswith(".a") and f != "libgamecode.a"]
+
+
+# test_zig_link_under_low_limit's child: soft limit 200, the direct link fails, link_game packs and links
+LOW_LIMIT_LINK = """
+import os, resource, subprocess, sys
+import setup
+zig, work, objs = sys.argv[1], sys.argv[2], sys.argv[3:]
+hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+resource.setrlimit(resource.RLIMIT_NOFILE, (200, hard))
+target = ["-target", "x86_64-linux-gnu.2.35"]
+p = subprocess.run([zig, "cc"] + target + objs + ["-o", os.path.join(work, "fails")], stdout=subprocess.PIPE,
+                   stderr=subprocess.STDOUT)
+if p.returncode and b"ProcessFdQuotaExceeded" in p.stdout:
+    print("direct link: ProcessFdQuotaExceeded")
+tc = setup.Toolchain([zig, "cc"] + target, [zig, "cc"] + target, [zig, "ar"], kind="zig")
+setup.IS_LINUX = setup.IS_MAC = False  # (no host link options: the same line as the direct link)
+setup.link_game(tc, {"link": []}, [], work, os.path.join(work, "packed"), recipe=["{decomp_glue}", "-o", "{out}"],
+                glue=objs)
+"""
+
+
+class DecompChoice(unittest.TestCase):
+    """Setup's one choice (setup.py GAME_VERSIONS, 2026-11-17): the recompiled version or the decomp version, only the
+    chosen one built and started; an install an earlier setup built both for keeps both, starting what it started,
+    until setup runs with a choice."""
+    MANIFEST = {"version": "test", "platform": "fixture", "toolchain": {}, "exe": "wwhd", "decomp": {"tree_sha256": ""}}
+
+    def ctx_for(self, state, decomp=None):
+        ctx = mock.Mock(manifest=self.MANIFEST, args=mock.Mock(decomp=decomp, decomp_plain=False), defaults_dir=None)
+        ctx.state.return_value = state
+        return ctx
+
+    def test_choice_default_remembered_and_legacy(self):
+        v = lambda state, decomp=None: setup.game_version(self.ctx_for(state, decomp))
+        self.assertEqual(v({}), "recomp")                                         # the default
+        self.assertEqual(v({}, True), "decomp")                                   # --decomp / the window's choice
+        self.assertEqual(v({"game_version": "decomp", "decomp": True}), "decomp")  # remembered by repairs, updates
+        self.assertEqual(v({"game_version": "decomp"}, False), "recomp")         # --recomp: switch
+        self.assertEqual(v({"game_version": "recomp"}), "recomp")
+        # an earlier setup built both ("Also build the decomp version"): both until a choice is made
+        legacy = {"decomp": True, "exe": "bin/wwhd", "decomp_exe": "bin/wwhd-decomp", "start_decomp": True}
+        self.assertEqual(v(legacy), "both")
+        self.assertEqual(v(legacy, False), "recomp")
+        self.assertEqual(v(legacy, True), "decomp")
+        self.assertTrue(setup.decomp_wanted(self.ctx_for(legacy)))
+        # what the window preselects for it: the version that starts now
+        self.assertTrue(setup.decomp_selected(self.ctx_for(legacy)))
+        self.assertFalse(setup.decomp_selected(self.ctx_for(dict(legacy, start_decomp=False))))
+        self.assertTrue(setup.decomp_selected(self.ctx_for({"game_version": "decomp"})))
+        # not offered: always the recompiled version
+        ctx = self.ctx_for({"game_version": "decomp"}, True)
+        ctx.manifest = {k: x for k, x in self.MANIFEST.items() if k != "decomp"}
+        self.assertEqual(setup.game_version(ctx), "recomp")
+        # what an install.json says was built
+        self.assertEqual(setup.installed_version({}), "recomp")
+        self.assertEqual(setup.installed_version(legacy), "both")
+        self.assertEqual(setup.installed_version({"game_version": "decomp", "decomp_exe": "x"}), "decomp")
+        self.assertEqual(setup.installed_version({"game_version": "recomp"}), "recomp")
+
+    def test_steps_decomp_only(self):
+        for kind in ("image", "archive", "folder", "installed"):
+            steps = setup.plan_steps(kind, True, False)
+            self.assertNotIn("translate", steps, kind)
+            self.assertNotIn("compile", steps, kind)
+            self.assertEqual(steps[-3:], ["decomp", "app", "shaders"], kind)
+            self.assertEqual(steps.count("decomp"), 1)
+        self.assertEqual(setup.plan_steps("update", True, False), ["compiler", "transfer", "decomp", "app", "shaders"])
+        both = setup.plan_steps("installed", True)  # (an install with both: as before)
+        self.assertEqual(both, ["compiler", "translate", "compile", "app", "shaders", "decomp"])
+        self.assertNotIn("decomp", setup.plan_steps("installed", False))
+
+    # install() end to end with the builds replaced: what is built, what install.json says, what is removed
+    def run_install(self, d, decomp, before=None, fail_decomp=False, code_mods_on="0", portable=True, **more_args):
+        from pathlib import Path
+        from types import SimpleNamespace
+        root = Path(d)
+        game = root / "game"
+        (game / "code").mkdir(parents=True, exist_ok=True)
+        (game / "code/cking.rpx").write_bytes(b"synthetic fingerprint input")
+        (root / "sdk").mkdir(exist_ok=True)
+        data = root / "data"
+        data.mkdir(exist_ok=True)
+        if before is not None:
+            setup.write_state(str(data), before)
+        tc = SimpleNamespace(cc=["test-compiler"], cxx=["test-compiler"], env={}, desc="fixture")
+        args = SimpleNamespace(code_mods=code_mods_on, jobs=4, shortcuts=False, keep_work=False, decomp=decomp,
+                               decomp_plain=False, skip_shader_prebuild=False, model_sweep=False, **more_args)
+        ctx = SimpleNamespace(data_dir=str(data), game_dir=str(game), args=args, manifest=dict(self.MANIFEST),
+                              exe=str(data / "bin/wwhd"), exe_dir=str(data / "bin"), version="test", defaults_dir=None,
+                              state=lambda: setup.read_state(str(data)))
+        calls = {"recompile": 0, "decomp": [], "shaders": [], "notebook": []}
+
+        def translate(game, gen, hooks=False, cache_root=None):
+            calls["recompile"] += 1
+            Path(gen).mkdir()
+            return 1
+
+        def link(tc, manifest, objs, work, target, **kw):
+            Path(target).write_bytes(b"synthetic executable")
+
+        def decomp_build(s, ctx_, tc_, jobs, mode="fast", code_mods=False, step=None, before_probe=None):
+            calls["decomp"].append({"mode": mode, "code_mods": code_mods})
+            if fail_decomp:
+                raise setup.SetupError("compiling d_a_player.cpp failed")
+            exe = setup.decomp_setup.exe_path(str(data), setup.PORTABLE)
+            os.makedirs(os.path.dirname(exe), exist_ok=True)
+            Path(exe).write_bytes(b"synthetic decomp executable")
+            if before_probe:
+                before_probe(exe)
+            return exe, "2c1deae" + "0" * 33, 862, {"mode": mode, "code_mods": bool(code_mods)}
+
+        def shaders(game, template, exe, *a, **kw):
+            calls["shaders"].append(exe)
+            return {"status": "ready"}
+
+        with mock.patch.multiple(setup, PKG=root, PORTABLE=portable, IS_MAC=False, IS_LINUX=True), \
+                mock.patch.object(setup, "valid_game_folder", return_value=True), \
+                mock.patch.object(setup, "game_folder_title", return_value=None), \
+                mock.patch.object(setup, "check_game_version"), \
+                mock.patch.object(setup, "write_game_icon", return_value=None), \
+                mock.patch.object(setup, "get_toolchain", return_value=tc), \
+                mock.patch.object(setup, "run_logged", return_value="fixture compiler"), \
+                mock.patch.object(setup, "free_space", return_value=20 << 30), \
+                mock.patch.object(setup, "recompile", side_effect=translate), \
+                mock.patch.object(setup, "compile_gamecode", return_value=[]), \
+                mock.patch.object(setup, "link_game", side_effect=link), \
+                mock.patch.object(setup, "write_guest_build_config"), \
+                mock.patch.object(setup, "say"), mock.patch.object(setup, "step"), \
+                mock.patch.object(setup, "prepare_shaders_nonfatal", side_effect=shaders), \
+                mock.patch.object(setup, "install_story_notebook",
+                                  side_effect=lambda st, dd: calls["notebook"].append(st["exe"])), \
+                mock.patch.object(setup.decomp_setup, "build", side_effect=decomp_build):
+            state = setup.install(ctx, ("installed", str(game)))
+        return state, calls, data
+
+    def test_portable_repair_refreshes_its_shortcut(self):
+        # issue #660: a shortcut made before (without the game's icon) is written again, and stays remembered
+        with tempfile.TemporaryDirectory() as d:
+            made = os.path.join(d, "Wind Waker HD.lnk")
+            open(made, "w").close()
+            for before, refreshed in (({"shortcut": made}, True), ({}, False)):
+                with mock.patch.object(setup, "create_shortcut", return_value=made) as create:
+                    state, _calls, data = self.run_install(d, False, before=dict(before, version="test"))
+                if refreshed:
+                    create.assert_called_once_with(str(data), os.path.join(d, "game"))
+                    self.assertEqual(setup.read_state(str(data))["shortcut"], made)
+                else:
+                    create.assert_not_called()
+                    self.assertNotIn("shortcut", setup.read_state(str(data)))
+
+    def test_desktop_entry_choice_is_saved_and_kept(self):
+        # issue #625: an install outside a portable folder (an AppImage, a source build) on Linux
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if k not in ("APPIMAGE", "APPDIR")}
+            env.update(XDG_DATA_HOME=os.path.join(d, "xdg"), XDG_CONFIG_HOME=os.path.join(d, "config"),
+                       WWHD_SETTINGS=os.path.join(d, "settings.ini"))
+            entry = os.path.join(d, "xdg", "applications", "wwhd.desktop")
+            with mock.patch.dict(os.environ, env, clear=True):
+                state, _calls, data = self.run_install(d, False, portable=False, no_shortcuts=False, desktop_entry=None)
+                self.assertTrue(state["desktop_entry"])
+                self.assertTrue(setup.read_state(str(data))["desktop_entry"])
+                self.assertTrue(os.path.isfile(entry))
+                state, _calls, data = self.run_install(d, False, portable=False, no_shortcuts=False, desktop_entry=False)
+                self.assertFalse(setup.read_state(str(data))["desktop_entry"])  # --no-desktop-entry: saved
+                self.assertFalse(os.path.exists(entry))                         # and setup's own entry removed
+                self.assertTrue((data / "play.sh").is_file())
+                state, _calls, data = self.run_install(d, False, portable=False, no_shortcuts=False, desktop_entry=None)
+                self.assertFalse(state["desktop_entry"])                        # an update or repair keeps "no"
+                self.assertFalse(os.path.exists(entry))
+
+    def test_decomp_only_builds_and_starts_only_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, calls, data = self.run_install(d, True, code_mods_on="1")
+            dexe = str(data / "bin" / ("wwhd-decomp" + setup.decomp_setup.decomp_platform.EXE_SUFFIX))  # wwhd-decomp.exe on Windows
+            self.assertEqual(calls["recompile"], 0)                 # no recompiled version
+            self.assertEqual(len(calls["decomp"]), 1)               # one build
+            self.assertTrue(calls["decomp"][0]["code_mods"])        # with the install's code-mod choice
+            self.assertEqual(calls["notebook"], [dexe])             # the Story Notebook with that game, before its probe
+            self.assertEqual(calls["shaders"], [dexe])              # shaders prepared with it
+            self.assertFalse((data / "bin" / "wwhd").exists())
+            self.assertTrue((data / "bin" / "portable.txt").is_file())
+            saved = setup.read_state(str(data))                    # the choice is persisted
+            self.assertEqual(saved["game_version"], "decomp")
+            self.assertEqual((saved["exe"], saved["decomp_exe"]), (dexe, dexe))
+            self.assertTrue(saved["start_decomp"])
+            with open(data / "install.json") as f:
+                self.assertEqual(json.load(f)["exe"], "bin/wwhd-decomp" + setup.decomp_setup.decomp_platform.EXE_SUFFIX)
+            active = json.loads((data / "code-mods-active.json").read_text())
+            self.assertEqual((active["state"], active["hooks"]), ("ready", True))
+            # a repair (no choice given) builds the decomp version again, only that one
+            state, calls, data = self.run_install(d, None)
+            self.assertEqual((calls["recompile"], len(calls["decomp"])), (0, 1))
+            self.assertEqual(setup.read_state(str(data))["game_version"], "decomp")
+
+    def test_recomp_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, calls, data = self.run_install(d, None)
+            self.assertEqual((calls["recompile"], calls["decomp"]), (1, []))
+            saved = setup.read_state(str(data))
+            self.assertEqual(saved["game_version"], "recomp")
+            self.assertFalse(saved.get("decomp_exe"))
+            self.assertFalse(saved["start_decomp"])
+            self.assertEqual(calls["shaders"], [str(data / "bin" / "wwhd")])
+
+    def legacy(self, data, start_decomp):
+        os.makedirs(os.path.join(data, "bin"), exist_ok=True)
+        for name in ("wwhd", "wwhd-decomp"):
+            open(os.path.join(data, "bin", name), "w").close()
+        return {"version": "older", "exe": os.path.join(data, "bin", "wwhd"), "game_dir": "game",
+                "decomp_exe": os.path.join(data, "bin", "wwhd-decomp"), "decomp": True, "start_decomp": start_decomp,
+                "decomp_mode": "fast", "code_mods": False}
+
+    def test_install_with_both_keeps_its_launch_target(self):
+        for start_decomp in (True, False):
+            with tempfile.TemporaryDirectory() as d:
+                data = os.path.join(d, "data")
+                state, calls, _ = self.run_install(d, None, before=self.legacy(data, start_decomp))
+                self.assertEqual((calls["recompile"], len(calls["decomp"])), (1, 1))  # both, as before
+                saved = setup.read_state(data)
+                self.assertNotIn("game_version", saved)            # still an install with both
+                self.assertEqual(setup.installed_version(saved), "both")
+                self.assertEqual(bool(saved["start_decomp"]), start_decomp)  # no surprise switch
+                self.assertTrue(os.path.isfile(saved["exe"]) and os.path.isfile(saved["decomp_exe"]))
+                started = []
+                with mock.patch.object(setup.subprocess, "Popen", lambda a, **kw: started.append(a[0])), \
+                        mock.patch.object(setup, "say"), mock.patch.object(setup, "IS_MAC", False):
+                    setup.launch(saved, data)
+                self.assertEqual(started, [saved["decomp_exe"] if start_decomp else saved["exe"]])
+
+    def test_install_with_both_then_a_choice(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "data")
+            state, calls, _ = self.run_install(d, True, before=self.legacy(data, False))
+            self.assertEqual((calls["recompile"], len(calls["decomp"])), (0, 1))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin", "wwhd")))     # the recompiled version went
+            self.assertEqual(setup.read_state(data)["game_version"], "decomp")
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "data")
+            state, calls, _ = self.run_install(d, False, before=self.legacy(data, True))
+            self.assertEqual((calls["recompile"], len(calls["decomp"])), (1, 0))
+            # the decomp version went (from bin.previous too, where the build before this one is kept)
+            self.assertFalse(os.path.exists(os.path.join(data, "bin", "wwhd-decomp")))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin.previous", "wwhd-decomp")))
+            saved = setup.read_state(data)
+            self.assertEqual((saved["game_version"], saved["start_decomp"]), ("recomp", False))
+            self.assertFalse(saved.get("decomp_exe"))
+
+    def test_switching(self):
+        dname = "wwhd-decomp" + setup.decomp_setup.decomp_platform.EXE_SUFFIX  # wwhd-decomp.exe on Windows
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "data")
+            self.run_install(d, None)                                           # recompiled
+            self.run_install(d, None)                                           # a repair: bin.previous has one too
+            self.assertTrue(os.path.isfile(os.path.join(data, "bin", "wwhd")))
+            self.assertTrue(os.path.isfile(os.path.join(data, "bin.previous", "wwhd")))
+            _, calls, _ = self.run_install(d, True)                             # -> decomp
+            self.assertEqual((calls["recompile"], len(calls["decomp"])), (0, 1))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin", "wwhd")))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin.previous", "wwhd")))
+            self.assertTrue(os.path.isfile(os.path.join(data, "bin", dname)))
+            self.assertEqual(setup.read_state(data)["exe"], os.path.join(data, "bin", dname))
+            _, calls, _ = self.run_install(d, False)                            # -> recompiled again
+            self.assertEqual((calls["recompile"], len(calls["decomp"])), (1, 0))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin", dname)))
+            self.assertFalse(os.path.exists(os.path.join(data, "bin.previous", dname)))
+            saved = setup.read_state(data)
+            self.assertEqual((saved["game_version"], saved["exe"]), ("recomp", os.path.join(data, "bin", "wwhd")))
+
+    def test_failed_switch_keeps_the_installed_game(self):
+        with tempfile.TemporaryDirectory() as d:
+            data = os.path.join(d, "data")
+            self.run_install(d, None)
+            before = open(os.path.join(data, "install.json")).read()
+            with self.assertRaises(setup.SetupError) as e:
+                self.run_install(d, True, fail_decomp=True)
+            self.assertIn("could not be built", str(e.exception))
+            self.assertIn("installed before is unchanged", str(e.exception))
+            self.assertEqual(open(os.path.join(data, "install.json")).read(), before)
+            self.assertTrue(os.path.isfile(os.path.join(data, "bin", "wwhd")))
+        with tempfile.TemporaryDirectory() as d:  # a new install: nothing to fall back to, says what to do
+            with self.assertRaises(setup.SetupError) as e:
+                self.run_install(d, True, fail_decomp=True)
+            self.assertIn("choose the recompiled version", str(e.exception))
+            self.assertFalse(os.path.exists(os.path.join(d, "data", "install.json")))
+
+    def test_launch_decomp_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            dexe = os.path.join(d, "bin", "wwhd-decomp")
+            os.makedirs(os.path.dirname(dexe))
+            open(dexe, "w").close()
+            st = {"exe": dexe, "decomp_exe": dexe, "game_version": "decomp", "start_decomp": True}
+            started, said = [], []
+            with mock.patch.object(setup.subprocess, "Popen", lambda a, **kw: started.append(a[0])), \
+                    mock.patch.object(setup, "say", lambda *a: said.append(" ".join(a))), \
+                    mock.patch.object(setup, "IS_MAC", False):
+                setup.launch(st, d)
+                setup.launch(st, d, decomp=False)
+                with mock.patch("randomizer_seeds.playing", return_value="abcd"):
+                    setup.launch(st, d)
+            self.assertEqual(started, [dexe] * 3)
+            self.assertTrue(any("recompiled version" in t for t in said))
+
+    def test_randomizer_needs_the_recompiled_version(self):
+        import randomizer_seeds
+        with self.assertRaises(setup.SetupError) as e:
+            setup.check_randomizer_version({"game_version": "decomp", "decomp_exe": "x", "exe": "x"})
+        self.assertIn("Recompiled version", str(e.exception))
+        setup.check_randomizer_version({"game_version": "recomp"})
+        setup.check_randomizer_version({"decomp_exe": "x", "exe": "y"})  # (an install with both: as before)
+        ctx = mock.Mock(manifest={}, game_dir="g")
+        ctx.state.return_value = {"game_version": "decomp", "exe": "x", "decomp_exe": "x"}
+        with self.assertRaises(setup.SetupError):
+            randomizer_seeds.check_base(setup, ctx)
+        with self.assertRaises(setup.SetupError):
+            randomizer_seeds.select(setup, ctx, "vanilla", False)
+
+    def test_code_mod_switch_rebuilds_only_the_decomp_version(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as d:
+            data = Path(d)
+            dexe = data / "bin" / "wwhd-decomp"
+            dexe.parent.mkdir()
+            dexe.write_bytes(b"old")
+            setup.write_state(str(data), {"exe": str(dexe), "decomp_exe": str(dexe), "game_version": "decomp",
+                                          "decomp_mode": "fast", "code_mods": False})
+            ctx = SimpleNamespace(data_dir=str(data), game_dir=str(data / "game"), manifest={"toolchain": {}, "exe": "wwhd"},
+                                  args=SimpleNamespace(jobs=4), version="test")
+            built = []
+
+            def decomp_build(s, ctx_, tc_, jobs, mode="fast", code_mods=False, **kw):
+                built.append((mode, code_mods))
+                dexe.write_bytes(b"new")
+                return str(dexe), "r" * 40, 1, {"mode": mode, "code_mods": code_mods}
+            status = data / "status.json"
+            with mock.patch.object(setup, "PORTABLE", True), \
+                    mock.patch.object(setup, "get_toolchain", return_value=SimpleNamespace(cc=["cc"], env={})), \
+                    mock.patch.object(setup, "recompile", side_effect=AssertionError("no recompiled variant")), \
+                    mock.patch.object(setup.decomp_setup, "build", side_effect=decomp_build):
+                result = setup.code_mods.rebuild(setup, ctx, True, str(status))
+            self.assertEqual(built, [("fast", True)])
+            self.assertEqual((result["state"], result["decomp"]), ("ready", "ready"))
+            self.assertEqual(json.loads(status.read_text())["decomp"], "ready")
+            active = json.loads((data / "code-mods-active.json").read_text())
+            self.assertEqual((active["state"], active["hooks"]), ("ready", True))
+            saved = setup.read_state(str(data))
+            self.assertEqual((saved["exe"], saved["decomp_code_mods"]), (str(dexe), True))
+            # a failed rebuild is the switch's failure; the game built before stays
+            with mock.patch.object(setup, "PORTABLE", True), \
+                    mock.patch.object(setup, "get_toolchain", return_value=SimpleNamespace(cc=["cc"], env={})), \
+                    mock.patch.object(setup.decomp_setup, "build", side_effect=setup.SetupError("link failed")):
+                with self.assertRaises(setup.SetupError):
+                    setup.code_mods.rebuild(setup, ctx, False, str(status))
+            self.assertEqual(json.loads(status.read_text())["state"], "error")
+            self.assertEqual(dexe.read_bytes(), b"new")
+
+
+class DecompDesktop(unittest.TestCase):
+    """The decomp version on Linux (the Steam Deck too) and Windows (decomp_platform.py, 2026-11-16): the per-OS
+    disassembler, names, path limit, unit merge commands and the decl_lint compiler; elf_localize.py (Linux's
+    llvm-objcopy --localize-hidden) on a hand-made object. tools/decomp_build/test_unit_merge.py runs the merge with
+    the real pinned toolchains in the release jobs."""
+    dp = setup.decomp_setup.decomp_platform
+    ZIG = ["/z/zig", "c++", "-target", "x86_64-linux-gnu.2.35"]
+
+    def test_capstone_pins(self):
+        dp = self.dp
+        for system, machine, tag in (("linux", "x86_64", "manylinux_2_17_x86_64"),
+                                     ("linux", "aarch64", "manylinux_2_17_aarch64"),
+                                     ("windows", "AMD64", "win_amd64"), ("darwin", "arm64", "macosx_11_0_arm64"),
+                                     ("darwin", "x86_64", "macosx_10_9_x86_64")):
+            pin = dp.capstone_pin(system, machine)
+            self.assertIn(tag, pin["url"])
+            self.assertTrue(pin["url"].startswith("https://files.pythonhosted.org/packages/"))
+            self.assertIn("/capstone-5.0.7-py3-none-", pin["url"])
+            self.assertRegex(pin["sha256"], "^[0-9a-f]{64}$")
+            self.assertGreater(pin["size"], 1000000)
+        self.assertIsNone(dp.capstone_pin("windows", "ARM64"))  # no wheel: fast mode not offered on Windows on ARM
+        self.assertEqual(dp.capstone_pin("linux", "arm64"), dp.capstone_pin("linux", "aarch64"))
+        # macOS: the pins #597 shipped, unchanged
+        self.assertEqual(dp.capstone_pin("darwin", "arm64")["sha256"],
+                         "acb89f5bf6f625745a104a3a44819d3acea173228055c1eadc60d2282ae490bb")
+        self.assertEqual(dp.capstone_pin("darwin", "x86_64")["sha256"],
+                         "a9f64e3d75d8c4d7b3d26bba153b2992aadcf6b8d57674b4ef176b4ecdd9822f")
+
+    def test_exe_names(self):
+        dp = self.dp
+        with mock.patch.object(dp, "EXE_SUFFIX", ".exe"):
+            self.assertTrue(dp.exe_path("D", True).endswith(os.path.join("bin", "wwhd-decomp.exe")))
+            self.assertTrue(dp.exe_path("D", False).endswith(os.path.join("decomp", "bin", "wwhd.exe")))
+        with mock.patch.object(dp, "EXE_SUFFIX", ""):
+            self.assertEqual(dp.exe_path("D", True), os.path.join("D", "bin", "wwhd-decomp"))
+            self.assertEqual(dp.exe_path("D", False), os.path.join("D", "decomp", "bin", "wwhd"))
+        self.assertIs(setup.decomp_setup.exe_path, dp.exe_path)
+
+    def test_windows_path_limit(self):
+        dp = self.dp
+        most = setup.WINDOWS_MAX_PATH - 1 - dp.DEEPEST_DECOMP_PATH
+        self.assertEqual(most, 164)
+        self.assertEqual(dp.WINDOWS_MAX_PATH, setup.WINDOWS_MAX_PATH)
+        self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * (most - 3), windows=True, long_paths=False))
+        msg = dp.windows_path_problem("C:\\" + "x" * (most - 2), windows=True, long_paths=False)
+        self.assertIn("too long", msg)
+        self.assertIn("at most %d" % most, msg)
+        self.assertIn("C:\\Games\\WindWakerHD", msg)
+        # given as an extended-length path, or with a trailing separator: the same folder
+        self.assertIsNone(dp.windows_path_problem("\\\\?\\C:\\" + "x" * (most - 3) + "\\", windows=True, long_paths=False))
+        self.assertIsNotNone(dp.windows_path_problem("\\\\?\\UNC\\s\\h\\" + "x" * most, windows=True,
+                                                     long_paths=False))
+        # Windows with long paths enabled (LongPathsEnabled): nothing is too deep
+        self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True, long_paths=True))
+        with mock.patch.object(dp, "long_paths_enabled", return_value=True):
+            self.assertIsNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True))
+        with mock.patch.object(dp, "long_paths_enabled", return_value=False):
+            self.assertIsNotNone(dp.windows_path_problem("C:\\" + "x" * 400, windows=True))
+        self.assertIsNone(dp.windows_path_problem("/" + "x" * 400, windows=False))
+
+    def test_long_paths_enabled(self):
+        # HKLM\SYSTEM\CurrentControlSet\Control\FileSystem LongPathsEnabled, read only (a stand-in winreg)
+        dp = self.dp
+        opened = []
+
+        class Key:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(value=None, missing=False):
+            def open_key(root, path, *a):
+                opened.append((root, path, a))
+                if missing:
+                    raise FileNotFoundError(path)
+                return Key()
+            return SimpleNamespace(HKEY_LOCAL_MACHINE="HKLM", OpenKey=open_key,
+                                   QueryValueEx=lambda k, name: (value, 4) if name == "LongPathsEnabled" else None)
+        with mock.patch.object(dp, "IS_WIN", True):
+            for reg, want in ((fake(1), True), (fake(0), False), (fake(missing=True), False)):
+                with mock.patch.dict(sys.modules, {"winreg": reg}):
+                    self.assertIs(dp.long_paths_enabled(), want)
+        self.assertEqual({o[:2] for o in opened}, {("HKLM", "SYSTEM\\CurrentControlSet\\Control\\FileSystem")})
+        self.assertEqual({o[2] for o in opened}, {()})  # (the default access: KEY_READ)
+        with mock.patch.object(dp, "IS_WIN", False):
+            self.assertIs(dp.long_paths_enabled(), False)
+
+    def test_windows_path_reported_folder(self):
+        # the reported setup (v0.5.3-devel, 2026-11-29): the release unzipped by Extract All into Downloads, a folder of
+        # the same name inside one; gen.py stopped at a unit spec 273 characters deep ("spec include not found"). Its
+        # data folder is within the limit: with the specs read through \\?\ paths the build goes on there
+        dp = self.dp
+        name = "WindWakerHD-v0.5.3-devel.7f6854ca-windows-x86_64"
+        pkg = "C:\\Users\\player\\Downloads\\%s\\%s" % (name, name)
+        spec = (pkg + "\\data\\decomp-src\\78fc1fc0043b\\tools\\verify\\units\\lib2_agl_18\\nulltrap_witness_000_parameter_"
+                "spatial_frame_camera_colors_tilted_027CEB24_s1_i0_n1000.txt")
+        self.assertGreater(len(spec), setup.WINDOWS_MAX_PATH)
+        self.assertTrue(dp.nested_folder(pkg))
+        self.assertFalse(dp.nested_folder("C:\\Games\\WindWakerHD"))
+        self.assertFalse(dp.nested_folder("C:\\WindWakerHD"))  # (a drive root is no folder of that name)
+        self.assertIsNone(dp.windows_path_problem(pkg + "\\data", windows=True, package=pkg, long_paths=False))
+        # a longer account name: too long; the message names the release folder, the place to move it to and that
+        # it is a folder inside a folder of the same name
+        deeper = pkg.replace("player", "player" + "x" * 40)
+        msg = dp.windows_path_problem(deeper + "\\data", windows=True, package=deeper, long_paths=False)
+        self.assertIn("This folder's path is too long for building the decomp version on Windows (%d characters, at most "
+                      "%d work)" % (len(deeper), 164 - len("\\data")), msg)
+        self.assertIn("C:\\Games\\WindWakerHD", msg)
+        self.assertIn("not a folder inside a folder of the same name", msg)
+        self.assertIn("inside a folder of the same name (%s\\%s)" % (name, name), msg)
+        # unzipped once: no word of a nested folder
+        single = deeper.rsplit("\\", 1)[0] + "x" * 49
+        msg = dp.windows_path_problem(single + "\\data", windows=True, package=single, long_paths=False)
+        self.assertNotIn("It is now inside", msg)
+        # an install folder outside the release
+        msg = dp.windows_path_problem("D:\\" + "d" * 200, windows=True, package=pkg, long_paths=False)
+        self.assertIn("The data folder's path is too long for building the decomp version on Windows (203 characters, "
+                      "at most 164 work)", msg)
+
+    def test_decomp_path_checked_before_the_first_step(self):
+        # setup.install with the decomp version wanted stops before its first step (no download, no game extraction)
+        dp = self.dp
+        ctx = SimpleNamespace(args=SimpleNamespace(), manifest={}, data_dir="C:\\" + "d" * 200)
+        with mock.patch.object(setup, "setup_code_mods", return_value=False), \
+                mock.patch.object(setup, "model_sweep_wanted", return_value=False), \
+                mock.patch.object(setup, "desktop_entry_offered", return_value=False), \
+                mock.patch.object(setup, "game_version", return_value="decomp"), \
+                mock.patch.object(dp, "IS_WIN", True), mock.patch.object(dp, "long_paths_enabled", return_value=False), \
+                mock.patch.object(setup, "plan_steps", side_effect=AssertionError("a step was planned")), \
+                mock.patch.object(setup.LOG, "write"):
+            with self.assertRaises(setup.SetupError) as cm:
+                setup.install(ctx, ("image", "C:\\game.wud"))
+        self.assertIn("too long for building the decomp version", str(cm.exception))
+
+    def test_deepest_decomp_path(self):
+        # the constant against the decompilation in the submodule: its source below DATA\decomp-src\<12 hex>\ and the
+        # glued copies below DATA\decomp-work\gen\glued\ (gen.py)
+        root = os.path.join(os.path.dirname(os.path.abspath(setup.__file__)), "..", "..", "decomp")
+        if not os.path.isdir(os.path.join(root, "wwhd_src")):
+            self.skipTest("no decompilation (git submodule update --init decomp)")
+        deepest = 0
+        for top in ("wwhd_src", os.path.join("tools", "verify", "include"), os.path.join("tools", "verify", "src")):
+            for dp_, _, fns in os.walk(os.path.join(root, top)):
+                for fn in fns:
+                    rel = os.path.relpath(os.path.join(dp_, fn), root)
+                    deepest = max(deepest, len("decomp-src\\" + "0" * 12 + "\\" + rel),
+                                  # (a glued source is written as NAME.tmp first: gen.py write_if_changed)
+                                  len("decomp-work\\gen\\glued\\" + rel) + (0 if fn.endswith(".h") else len(".tmp")),
+                                  # a unit's object (decomp_setup.build_once: units\<unit>\<k>_<source name>.o)
+                                  len("decomp-work\\units\\0000\\00_" + fn + ".o"))
+                    if top == "wwhd_src" and rel.startswith(os.path.join("wwhd_src", "include") + os.sep):
+                        # gen.py --hcall / --ptr-ic: the rewritten headers (OUT\hinc)
+                        deepest = max(deepest, len("decomp-work\\gen\\hinc\\" + rel[len("wwhd_src/include/"):]) + 4)
+        self.assertLessEqual(deepest, self.dp.DEEPEST_DECOMP_PATH)
+
+    def test_link_flags_extra(self):
+        """#178: setup's Linux decomp version is a PIE (above 4 GB, apart from the guest addresses); the others as before"""
+        dp = self.dp
+        zig = setup.Toolchain(["/z/zig", "cc", "-target", "x86_64-linux-gnu.2.35"], self.ZIG, ["/z/zig", "ar"], kind="zig")
+        mac = setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], kind="xcode-clt")
+        mingw = setup.Toolchain(["c"], ["c++"], ["ar"], rsp=True, kind="llvm-mingw")
+        self.assertEqual(dp.link_flags_extra(zig), ["-pie"])
+        self.assertEqual(dp.link_flags_extra(mac), [])
+        self.assertEqual(dp.link_flags_extra(mingw), [])
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "exe")
+            for data, want in ((b"\x7fELF\x02\x01" + bytes(10) + b"\x03\x00", 3), (b"\x7fELF\x02\x01" + bytes(10) + b"\x02\x00", 2),
+                               (b"\x7fELF\x02\x02" + bytes(10) + b"\x00\x03", 3), (b"\xcf\xfa\xed\xfe" + bytes(20), None),
+                               (b"\x7fELF\x01\x01" + bytes(12), None), (b"\x7fELF", None)):
+                with open(p, "wb") as f:
+                    f.write(data)
+                self.assertEqual(dp.elf_type(p), want, data)
+
+    def test_merge_commands(self):
+        dp = self.dp
+        objs = ["/w/a.o", "/w/b.o"]
+        tools = os.path.join("/pkg", "tools", "decomp_build")
+        zig = setup.Toolchain(["/z/zig", "cc", "-target", "x86_64-linux-gnu.2.35"], self.ZIG, ["/z/zig", "ar"], kind="zig")
+        self.assertEqual(dp.merge_commands(zig, "/pkg", "/w/u.o", objs, True, python="py"),
+                         [["/z/zig", "ld.lld", "-r", "--lto-O2", "--thinlto-jobs=1", "-o", "/w/u.o"] + objs,
+                          ["py", os.path.join(tools, "elf_localize.py"), "/w/u.o"]])
+        self.assertEqual(dp.merge_commands(zig, "/pkg", "/w/u.o", objs, False, python="py")[0],
+                         ["/z/zig", "ld.lld", "-r", "-o", "/w/u.o"] + objs)
+        with tempfile.TemporaryDirectory() as d:
+            cxx = os.path.join(d, "x86_64-w64-mingw32-clang++.exe")
+            mingw = setup.Toolchain([cxx], [cxx], [os.path.join(d, "llvm-ar.exe")], rsp=True, kind="llvm-mingw")
+            with mock.patch.dict(os.environ, {"WWHD_DECOMP_LIBLLVM": ""}):
+                with self.assertRaises(OSError):  # (an llvm-mingw without its LLVM library)
+                    dp.merge_commands(mingw, "/pkg", "/w/u.o", objs, True, python="py")
+                dll = os.path.join(d, "libLLVM-23.dll")
+                open(dll, "w").close()
+                for fast in (True, False):
+                    self.assertEqual(dp.merge_commands(mingw, "/pkg", "/w/u.o", objs, fast, python="py"),
+                                     [["py", os.path.join(tools, "unit_ir.py"), "/w/u.o", "--libllvm", dll, "--cc", cxx,
+                                       "--native"] + objs])
+        # macOS: the commands #597 ran
+        mac = setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["xcrun", "ar"], kind="xcode-clt")
+        self.assertEqual(dp.merge_commands(mac, "/pkg", "/w/u.o", objs, True),
+                         [["xcrun", "clang++", "-r", "-nostdlib", "-flto=thin", "-o", "/w/u.o"] + objs])
+        self.assertEqual(dp.merge_commands(mac, "/pkg", "/w/u.o", objs, False), [["xcrun", "ld", "-r", "-o", "/w/u.o"] + objs])
+        with mock.patch.object(dp, "tool_path", return_value="/cl/clang++"):
+            self.assertEqual(dp.merge_commands(mac, "/pkg", "/w/u.o", objs, True, lto=True, liblto="/l/libLTO.dylib",
+                                               python="py"),
+                             [["py", os.path.join(tools, "unit_ir.py"), "/w/u.o", "--liblto", "/l/libLTO.dylib", "--cc",
+                               "/cl/clang++"] + objs])
+
+    def test_unit_flags_and_whole_lto(self):
+        dp, ds = self.dp, setup.decomp_setup
+        mingw = setup.Toolchain(["c"], ["x86_64-w64-mingw32-clang++.exe"], ["ar"], kind="llvm-mingw")
+        zig = setup.Toolchain(["z"], self.ZIG, ["ar"], kind="zig")
+        self.assertEqual(dp.unit_flags_extra(mingw, False), ["-flto=thin"])  # (Windows: units are bitcode)
+        self.assertEqual(dp.unit_flags_extra(mingw, True), [])               # (fast mode's flags have it)
+        self.assertEqual(dp.unit_flags_extra(zig, False), [])
+        for tc in (mingw, zig):
+            self.assertEqual(ds.whole_lto(tc), (False, None, "the whole-image link is macOS-only"))
+        self.assertEqual(dp.toolchain_kind(setup.Toolchain(["xcrun", "clang"], ["xcrun", "clang++"], ["ar"])), "xcode-clt")
+        self.assertEqual(dp.toolchain_kind(setup.Toolchain(["/z/zig"], ["/z/zig", "c++"], ["ar"])), "zig")
+        self.assertEqual(dp.toolchain_kind(setup.Toolchain(["c"], [r"C:\t\bin\aarch64-w64-mingw32-clang++.exe"], ["ar"])),
+                         "llvm-mingw")
+
+    def test_get_toolchain_kind(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"WWHD_TOOLCHAIN_DIR": d}):
+            os.makedirs(os.path.join(d, "bin"))
+            for n in ("zig", "bin/x86_64-w64-mingw32-clang.exe", "bin/x86_64-w64-mingw32-clang++.exe", "bin/llvm-ar.exe", "bin/libLLVM-23.dll"):
+                open(os.path.join(d, n), "w").close()
+            self.assertEqual(setup.get_toolchain("zig-0.16.0", d, None).kind, "zig")
+            self.assertEqual(setup.get_toolchain("llvm-mingw-20260922", d, None).kind, "llvm-mingw")
+
+    def test_clangxx_for_decl_lint(self):
+        dp = self.dp
+        with tempfile.TemporaryDirectory() as d:
+            zig = setup.Toolchain(["z"], self.ZIG, ["ar"], kind="zig")
+            b = dp.clangxx_dir(zig, d)
+            script = os.path.join(b, "clang++")
+            with open(script) as f:
+                text = f.read()
+            self.assertTrue(text.startswith("#!/bin/sh\n"))
+            self.assertIn('exec /z/zig c++ -target x86_64-linux-gnu.2.35 "$@" ;;\n', text)
+            self.assertIn('err=$(/z/zig c++ -target x86_64-linux-gnu.2.35 "$@" 2>&1 >/dev/null)\n', text)
+            if os.name != "nt":
+                self.assertTrue(os.access(script, os.X_OK))
+            bin_ = os.path.join(d, "llvm-mingw", "bin")
+            os.makedirs(bin_)
+            for n in ("x86_64-w64-mingw32-clang++.exe", "clang++.exe"):
+                open(os.path.join(bin_, n), "w").close()
+            mingw = setup.Toolchain(["c"], [os.path.join(bin_, "x86_64-w64-mingw32-clang++.exe")], ["ar"], kind="llvm-mingw")
+            with mock.patch.object(dp, "EXE_SUFFIX", ".exe"):
+                self.assertEqual(dp.clangxx_dir(mingw, d), bin_)
+
+    @unittest.skipIf(os.name == "nt", "a POSIX shell script (Linux)")
+    def test_clangxx_drops_zigs_file_not_found(self):
+        """#178: zig c++ -fsyntax-only ends every check with "<source>:1:1: error: FileNotFound" (it looks for the object
+        the check does not write); decl_lint.py took that for a compile error of every unit. The script drops it and
+        keeps clang's own diagnostics and result; the folders have spaces (a release in "Wind Waker HD" on an SD card)"""
+        with tempfile.TemporaryDirectory() as d:
+            rel = os.path.join(d, "SD card", "Wind Waker HD")
+            os.makedirs(os.path.join(rel, "tu"))
+            fake = os.path.join(rel, "fake zig")  # as zig 0.16: clang's output, then its own error, exit 1
+            with open(fake, "w") as f:
+                f.write('#!/bin/sh\nshift\nfor a; do src="$a"; done\necho "args: $*" >&2\n'
+                        'case "$src" in *bad*) echo "$src:1:9: error: use of undeclared identifier \'x\'" >&2;; esac\n'
+                        'echo "$src:1:2: warning: \'call<int>\' is deprecated: gabi-decl-audit" >&2\n'
+                        'echo "$src:1:1: error: FileNotFound" >&2\nexit 1\n')
+            os.chmod(fake, 0o755)
+            zig = setup.Toolchain([fake, "cc"], [fake, "c++", "-target", "x86_64-linux-gnu.2.35"], ["ar"], kind="zig")
+            clangxx = os.path.join(self.dp.clangxx_dir(zig, os.path.join(rel, "data", "work")), "clang++")
+            src = os.path.join(rel, "tu", "0a1b_d a.cpp")
+            r = subprocess.run([clangxx, "-std=c++20", "-fsyntax-only", src], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("FileNotFound", r.stderr)
+            self.assertIn("%s:1:2: warning: 'call<int>' is deprecated: gabi-decl-audit" % src, r.stderr)
+            self.assertIn("args: -target x86_64-linux-gnu.2.35 -std=c++20 -fsyntax-only %s" % src, r.stderr)
+            bad = os.path.join(rel, "tu", "bad.cpp")  # a real error still fails
+            r = subprocess.run([clangxx, "-fsyntax-only", bad], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("%s:1:9: error: use of undeclared identifier 'x'" % bad, r.stderr)
+            self.assertNotIn("FileNotFound", r.stderr)
+            r = subprocess.run([clangxx, "--version"], capture_output=True, text=True)  # other uses: zig as it is
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("error: FileNotFound", r.stderr)
+
+    @unittest.skipIf(os.name == "nt" or not shutil.which("zig"), "needs zig on PATH (POSIX)")
+    def test_clangxx_with_real_zig(self):
+        """the script with a real zig (when there is one): a -fsyntax-only check in a folder with spaces reports clang's
+        diagnostic and no error (before #178's fix: "error: FileNotFound" for every source)"""
+        with tempfile.TemporaryDirectory() as d:
+            rel = os.path.join(d, "Wind Waker HD")
+            os.makedirs(rel)
+            target = "%s-linux-gnu" % ("aarch64" if platform.machine() in ("arm64", "aarch64") else "x86_64")
+            zig = setup.Toolchain(["zig", "cc"], [shutil.which("zig"), "c++", "-target", target], ["ar"], kind="zig")
+            clangxx = os.path.join(self.dp.clangxx_dir(zig, os.path.join(rel, "work")), "clang++")
+            src = os.path.join(rel, "a unit.cpp")
+            with open(src, "w") as f:
+                f.write('[[deprecated("gabi-decl-audit")]] int g();\nint f() { return g(); }\n')
+            # (zig's own cache: the target's libc++, which zig builds for any C++ check, is made there once)
+            r = subprocess.run([clangxx, "-fsyntax-only", "-Wno-everything", "-Wdeprecated-declarations", src],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("%s:2:18: warning: 'g' is deprecated: gabi-decl-audit" % src, r.stderr)
+            self.assertNotIn(": error:", r.stderr)
+
+    def test_total_memory(self):
+        self.assertGreater(self.dp.total_memory(), 1 << 30)
+
+    @staticmethod
+    def elf(symbols, relocs, group_sig, addrsig):
+        """a small ELF64 relocatable: .text, .rela.text, .group (GRP_COMDAT, signature group_sig), .symtab, .strtab,
+        .llvm_addrsig, .shstrtab; symbols (name, bind, vis, defined); relocs and addrsig as symbol indices"""
+        import struct
+        strtab, names = b"\0", []
+        for n, _, _, _ in symbols:
+            names.append(len(strtab))
+            strtab += n.encode() + b"\0"
+        nlocal = 1 + sum(1 for _, b, _, _ in symbols if b == 0)
+        syms = b"\0" * 24 + b"".join(struct.pack("<IBBHQQ", names[i], (b << 4) | 2, v, 1 if d else 0, 0, 0)
+                                     for i, (n, b, v, d) in enumerate(symbols))
+        rela = b"".join(struct.pack("<QQq", 4 * k, (s << 32) | 2, 0) for k, s in enumerate(relocs))
+        group = struct.pack("<II", 1, 1)
+
+        def uleb(v):
+            out = bytearray()
+            while True:
+                b, v = v & 0x7F, v >> 7
+                out.append(b | (0x80 if v else 0))
+                if not v:
+                    return bytes(out)
+        sh_names = [b"", b".text", b".rela.text", b".group", b".symtab", b".strtab", b".llvm_addrsig", b".shstrtab"]
+        shstr, offs = b"\0", []
+        for n in sh_names:
+            offs.append(shstr.find(n + b"\0") if n == b"" else len(shstr))
+            if n:
+                shstr += n + b"\0"
+        bodies = [b"", b"\x90" * 16, rela, group, syms, strtab, b"".join(uleb(a) for a in addrsig), shstr]
+        # name type flags addr offset size link info addralign entsize
+        meta = [(0, 0, 0, 0, 0, 0), (1, 6, 0, 0, 16, 0), (4, 0x40, 4, 1, 8, 24), (17, 0, 4, group_sig, 4, 4),
+                (2, 0, 5, nlocal, 8, 24), (3, 0, 0, 0, 1, 0), (0x6FFF4C03, 0x80000000, 4, 0, 1, 0), (3, 0, 0, 0, 1, 0)]
+        data, offsets = bytearray(64), []
+        for body in bodies:
+            while len(data) % 8:
+                data.append(0)
+            offsets.append(len(data))
+            data += body
+        while len(data) % 8:
+            data.append(0)
+        shoff = len(data)
+        for i, (typ, flags, link, info, align, ent) in enumerate(meta):
+            data += struct.pack("<IIQQQQIIQQ", offs[i], typ, flags, 0, offsets[i] if i else 0, len(bodies[i]), link, info,
+                                align, ent)
+        hdr = b"\x7fELF\x02\x01\x01" + b"\0" * 9 + struct.pack("<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, shoff, 0, 64, 0, 0, 64,
+                                                                 len(meta), 7)
+        data[:64] = hdr
+        return bytes(data)
+
+    def test_elf_localize(self):
+        import struct
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(setup.__file__)), "..", "decomp_build"))
+        import elf_localize
+        # 1 f: global hidden defined, 2 g: global default defined, 3 h: global hidden UNDEFINED, 4 w: weak hidden defined
+        # (the group's signature), 5 x: global default undefined
+        syms = [("f", 1, 2, True), ("g", 1, 0, True), ("h", 1, 2, False), ("w", 2, 2, True), ("x", 1, 0, False)]
+        obj = self.elf(syms, relocs=[1, 2, 3, 5], group_sig=4, addrsig=[1, 4, 2])
+        out, n = elf_localize.localize_hidden(obj)
+        self.assertEqual(n, 2)  # f and w
+        shoff, = struct.unpack_from("<Q", out, 0x28)
+        sh = [struct.unpack_from("<IIQQQQIIQQ", out, shoff + 64 * i) for i in range(8)]
+        st, strt = sh[4], sh[5]
+        name = lambda off: out[strt[4] + off:out.index(b"\0", strt[4] + off)].decode()
+        table = [(name(x[0]), x[1] >> 4) for x in struct.iter_unpack("<IBBHQQ", out[st[4]:st[4] + st[5]])]
+        self.assertEqual(table, [("", 0), ("f", 0), ("w", 0), ("g", 1), ("h", 1), ("x", 1)])  # locals first, in order
+        self.assertEqual(st[7], 3)  # sh_info: the first global
+        rel = [table[info >> 32][0] for _, info, _ in struct.iter_unpack("<QQq", out[sh[2][4]:sh[2][4] + sh[2][5]])]
+        self.assertEqual(rel, ["f", "g", "h", "x"])  # every relocation still names its symbol
+        self.assertEqual(table[sh[3][7]][0], "w")  # the group's signature, renumbered
+        self.assertEqual(struct.unpack_from("<I", out, sh[3][4])[0] & 1, 0)  # GRP_COMDAT dropped: its signature is local
+        self.assertEqual([table[i][0] for i in out[sh[6][4]:sh[6][4] + sh[6][5]]], ["f", "w", "g"])  # .llvm_addrsig
+        self.assertEqual(elf_localize.localize_hidden(out), (out, 0))  # nothing left to do
+        with self.assertRaises(elf_localize.ElfError):
+            elf_localize.localize_hidden(b"\xcf\xfa\xed\xfe" + b"\0" * 60)  # Mach-O
 
 
 class GameOptions(unittest.TestCase):
@@ -2436,6 +3969,85 @@ class StoryNotebookStep(unittest.TestCase):
         ok, _, text = self.run_step(raise_error=setup.subprocess.TimeoutExpired("wwhd", 600))
         self.assertFalse(ok)
         self.assertIn("Mods menu", text)
+
+
+class ScriptsAreAscii(unittest.TestCase):
+    def test_setup_scripts_read_the_same_in_every_windows_language(self):
+        # issue #552 (where it was not the cause): the scripts setup runs and hashes stay plain ASCII, so a tool
+        # that reads one with the Windows language encoding gets the same text, and no file needs a BOM
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        names = []
+        for folder in ("tools", os.path.join("tools", "recomp"), os.path.join("tools", "installer")):
+            for name in sorted(os.listdir(os.path.join(root, folder))):
+                if name.endswith(".py") and not name.startswith("test_"):
+                    with open(os.path.join(root, folder, name), "rb") as f:
+                        if not f.read().isascii():
+                            names.append(os.path.join(folder, name))
+        self.assertEqual(names, [])
+
+
+class PublishBuildRetry(unittest.TestCase):
+    """Issues #672, #674: right after the check run, Windows can keep the new game open for a moment, so the
+    bin.staging -> bin rename is denied although nothing runs; setup waits and tries again."""
+
+    def _staged(self, d, with_previous_bin=False):
+        data = os.path.join(d, "data")
+        staging = os.path.join(data, setup.STAGING_DIR)
+        os.makedirs(staging)
+        with open(os.path.join(staging, setup.STAGING_MARK), "w") as f:
+            json.dump({"state": "verified"}, f)
+        with open(os.path.join(staging, "game.exe"), "w") as f:
+            f.write("new")
+        exe_dir = os.path.join(data, "bin")
+        if with_previous_bin:
+            os.makedirs(exe_dir)
+            with open(os.path.join(exe_dir, "game.exe"), "w") as f:
+                f.write("old")
+        return data, staging, exe_dir
+
+    def _flaky_replace(self, failures):
+        real = os.replace
+        left = {"n": failures}
+
+        def replace(src, dst):
+            if left["n"] > 0:
+                left["n"] -= 1
+                raise PermissionError(5, "Access is denied", src)
+            return real(src, dst)
+        return replace
+
+    def test_a_briefly_locked_staging_folder_is_published_after_retrying(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(3)), \
+                    mock.patch.object(setup.time, "sleep") as sleep:
+                setup.publish_build(staging, exe_dir, data)
+            self.assertFalse(os.path.exists(staging))
+            with open(os.path.join(exe_dir, "game.exe")) as f:
+                self.assertEqual(f.read(), "new")
+            self.assertEqual(sleep.call_count, 3)
+
+    def test_an_update_keeps_the_previous_game_after_retrying(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d, with_previous_bin=True)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(2)), \
+                    mock.patch.object(setup.time, "sleep"):
+                setup.publish_build(staging, exe_dir, data)
+            with open(os.path.join(exe_dir, "game.exe")) as f:
+                self.assertEqual(f.read(), "new")
+            with open(os.path.join(data, setup.PREVIOUS_DIR, "game.exe")) as f:
+                self.assertEqual(f.read(), "old")
+
+    def test_a_folder_that_stays_locked_reports_it_and_names_the_antivirus(self):
+        with tempfile.TemporaryDirectory() as d:
+            data, staging, exe_dir = self._staged(d)
+            with mock.patch.object(setup.os, "replace", side_effect=self._flaky_replace(1000)), \
+                    mock.patch.object(setup.time, "sleep"):
+                with self.assertRaises(setup.SetupError) as cm:
+                    setup.publish_build(staging, exe_dir, data)
+            self.assertIn("is in use", str(cm.exception))
+            self.assertIn("antivirus", str(cm.exception))
+            self.assertTrue(os.path.isdir(staging))  # nothing half-published
 
 
 if __name__ == "__main__":

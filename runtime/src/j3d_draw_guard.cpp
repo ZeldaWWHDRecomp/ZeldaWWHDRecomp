@@ -71,6 +71,7 @@ bool entered_already(uint32_t packet, const char* entry) {
             packet, slot, entry, n);
     return true;
 }
+#if WWHD_ONLINE
 uint32_t g_marking = 0;
 std::unordered_map<uint32_t, uint32_t> g_marks;  // packet: its alpha (float bits)
 void mark(uint32_t packet) {
@@ -103,12 +104,17 @@ bool any_marked(uint32_t buffer) {
             if (g_marks.count(pk)) return true;
     return false;
 }
+#else
+void mark(uint32_t) {}
+#endif
 }  // namespace
 
+#if WWHD_ONLINE
 namespace j3d_draw_guard {
 void set_marking(uint32_t alpha_bits) { g_marking = alpha_bits; }
 void clear_marks() { g_marks.clear(); }
 }  // namespace j3d_draw_guard
+#endif
 
 extern "C" void hook_027F0C14(Cpu* c) {
     if (entered_already(c->r[4], "entryZSort")) { c->r[3] = 1; return; }
@@ -128,12 +134,16 @@ extern "C" void hook_027F0E04(Cpu* c) {
 
 extern "C" void hook_027F10CC(Cpu* c) {
     cut_loops(c->r[3], "drawHead");
+#if WWHD_ONLINE
     if (any_marked(c->r[3])) return walk_marked(c, false);
+#endif
     f_027F10CC_orig(c);
 }
 extern "C" void hook_027F1174(Cpu* c) {
     cut_loops(c->r[3], "drawTail");
+#if WWHD_ONLINE
     if (any_marked(c->r[3])) return walk_marked(c, true);
+#endif
     f_027F1174_orig(c);
 }
 extern "C" void hook_027F093C(Cpu* c) {

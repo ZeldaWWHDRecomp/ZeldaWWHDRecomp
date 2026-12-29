@@ -305,7 +305,7 @@ std::atomic<int> g_go_to{-1};  // the menu's "Go to": the player to be taken bes
 uint32_t g_cut_over = 0;  // guest: when the host's was over (0: not yet)
 // a room of the stage is loaded here (its status's mFlags bit 0: as door10's openProc waits for)
 bool room_loaded(int room) {
-    return room >= 0 && room < 64 && (ld8(GD(rmc::kStatus + rmc::mFlags) + rmc::kStatusSize * (uint32_t)room) & 1);
+    return room >= 0 && room < 64 && (ld8(rmc::kStatus + rmc::mFlags + rmc::kStatusSize * (uint32_t)room) & 1);
 }
 // (a guest) the host stands within 3000 of this game's Link, in its stage (not on a ship's deck: another frame)
 bool host_near(uint32_t link) {

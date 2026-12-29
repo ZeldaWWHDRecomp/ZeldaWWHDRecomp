@@ -23,8 +23,11 @@ inline constexpr double kDemoFps = 30;  // demo frames are the game's 30 Hz cuts
 //  "warnings"?: what the demo can't show (demo_warnings)
 Value demo_lanes(const Value& manifest, const Value& step);
 // What the step can't show although the game plays it: an actor whose position keys never come into
-// the demo camera's view, Link without a position key (he stays where he stands). One line each.
-std::vector<std::string> demo_warnings(const Value& step);
+// the demo camera's view, Link without a position key (he stays where he stands); and at each spoken line with a
+// "speaker" (a demo actor): the speaker out of the camera's view or turned away from it, Link not facing them. One line each.
+// `standing`: Link's place when the demo starts, if known (the scene preview has the game's): Link without position
+// keys stands there, his keys with "position_relative" are offsets from it; without it Link isn't judged.
+std::vector<std::string> demo_warnings(const Value& step, const WorldPoint* standing = nullptr);
 
 // The demo at `frame`: {"camera"?: {"eye", "target", "fovy", "roll"}, "actors": [{"id", "position"?,
 // "rotation"?, "scale"?}]} in world coordinates (`origin` and `angle` place an "origin": "link" demo:
@@ -39,6 +42,15 @@ bool demo_set_key(Value& step, const std::string& lane, unsigned frame, const Va
 bool demo_move_key(Value& step, const std::string& lane, unsigned frame, unsigned to, std::string& why);
 bool demo_remove_key(Value& step, const std::string& lane, unsigned frame, std::string& why);
 bool demo_set_curve(Value& step, const std::string& lane, const std::string& curve, std::string& why);
+// Many keys at once: `lanes` {lane: [{frame, value}, ...] or {"keys": [...], "curve": ...}}; with `replace` each named
+// lane's keys go first. All or nothing (the caller edits a copy). `count`: the keys set. Up to kDemoKeysMax.
+inline constexpr unsigned kDemoKeysMax = 5000;
+bool demo_set_keys(Value& step, const Value& lanes, bool replace, unsigned& count, std::string& why);
+// Many events at once: `events` [{list, actor?, event}, ...] as demo_add_event's (clips, modes, data with their actor;
+// messages, sounds, particles, attach, detach, time, weather, doors); with `replace` each (list, actor) named loses its
+// old events first. All or nothing (the caller edits a copy). `count`: the events added. Up to kDemoEventsMax.
+inline constexpr unsigned kDemoEventsMax = 2000;
+bool demo_add_events(Value& step, const Value& events, bool replace, unsigned& count, std::string& why);
 
 // Events of a list ("clips", "modes", "data" need `actor`): added in frame order; edit sets fields
 // (null removes one) and keeps the order; remove by index (0-based, as demo_lanes lists them).

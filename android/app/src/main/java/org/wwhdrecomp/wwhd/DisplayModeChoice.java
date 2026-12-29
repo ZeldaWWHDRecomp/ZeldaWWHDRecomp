@@ -7,6 +7,8 @@ package org.wwhdrecomp.wwhd;
  * 120 fps picks 120 Hz, not 144. 40 fps picks a rate that is a whole multiple of 40, so every frame
  * stays on screen equally long: the lowest one above 60 Hz (80, else 120), and 40 Hz only without
  * one (a Xiaomi 14 kept 60 Hz when the app preferred its 40 Hz mode; its 120 Hz mode is granted).
+ * 90 fps picks a whole multiple of 90 (90, then 180 Hz) before the lowest other rate above it (a 120 Hz mode,
+ * which shows 90 evenly only with an adaptive refresh rate).
  * 0 leaves the choice to the system (60 fps or 30, or no match).
  */
 final class DisplayModeChoice {
@@ -19,6 +21,14 @@ final class DisplayModeChoice {
         for (int[] m : modes) {
             if (m.length < 4 || m[1] != width || m[2] != height) continue;
             if (m[3] >= hz - 1 && m[3] < bestRate && (hz > 60 || multipleOf(m[3], hz))) { best = m[0]; bestRate = m[3]; }
+        }
+        if (hz == 90 && !multipleOf(bestRate, 90)) {  // 90 fps: 90 or 180 Hz first (even), else the lowest above
+            int even = 0, evenRate = Integer.MAX_VALUE;
+            for (int[] m : modes) {
+                if (m.length < 4 || m[1] != width || m[2] != height) continue;
+                if (m[3] >= 89 && m[3] < evenRate && multipleOf(m[3], 90)) { even = m[0]; evenRate = m[3]; }
+            }
+            if (even != 0) return even;
         }
         if (hz < 60 && bestRate <= 61) {  // 40 fps: a multiple above 60 Hz first, if there is one
             int above = 0, aboveRate = Integer.MAX_VALUE;

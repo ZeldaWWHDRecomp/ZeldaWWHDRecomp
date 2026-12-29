@@ -15,6 +15,11 @@ name: android
 on:
   push:
     branches: ["**"]   # not on tag pushes: a release tag points at a commit CI already tested
+    # Markdown-only pushes (changelog, README, docs) start no build; docs/mod-editor.md is read by a test
+    paths:
+      - "**"
+      - "!**.md"
+      - "docs/mod-editor.md"
   pull_request:
 
 permissions:
@@ -39,6 +44,10 @@ jobs:
       - name: Validate the Gradle wrapper
         uses: gradle/actions/wrapper-validation@v4
 
+      - name: Gradle downloads (cached; .github/actions/gradle-cache)
+        uses: ./.github/actions/gradle-cache
+
+      - uses: ./.github/actions/apt-timeouts  # apt timeouts and retries
       - name: Install the NDK and SDK packages
         timeout-minutes: 15  # a stalled download fails fast instead of hanging until GitHub's 6 h limit
         run: |
@@ -61,8 +70,14 @@ jobs:
           build/android-user-directory-test
           javac -d build/setup-policy-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPolicy.java tools/android/SetupPolicyTest.java
           java -cp build/setup-policy-test SetupPolicyTest
+          javac -d build/setup-restart-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupRestartPolicy.java tools/android/SetupRestartPolicyTest.java
+          java -cp build/setup-restart-test SetupRestartPolicyTest
           javac -d build/models-step-test android/app/src/main/java/org/wwhdrecomp/wwhd/ModelsStep.java tools/android/ModelsStepTest.java
           java -cp build/models-step-test ModelsStepTest
+          javac -d build/randomizer-progress-test android/app/src/main/java/org/wwhdrecomp/wwhd/RandomizerProgress.java android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPresentation.java tools/android/RandomizerProgressTest.java
+          java -cp build/randomizer-progress-test RandomizerProgressTest
+          javac -d build/randomized-games-test android/app/src/main/java/org/wwhdrecomp/wwhd/RandomizedGames.java tools/android/RandomizedGamesTest.java
+          java -cp build/randomized-games-test RandomizedGamesTest
           javac -d build/tga-image-test android/app/src/main/java/org/wwhdrecomp/wwhd/TgaImage.java tools/android/TgaImageTest.java
           java -cp build/tga-image-test TgaImageTest
           javac -d build/resource-verifier-test android/app/src/main/java/org/wwhdrecomp/wwhd/ResourceVerifier.java tools/android/ResourceVerifierTest.java
@@ -77,6 +92,8 @@ jobs:
           java -cp build/setup-job-cleanup-test org.wwhdrecomp.wwhd.SetupJobCleanupTest
           javac -d build/setup-picker-test android/app/src/main/java/org/wwhdrecomp/wwhd/SetupPicker.java tools/android/SetupPickerTest.java
           java -cp build/setup-picker-test org.wwhdrecomp.wwhd.SetupPickerTest
+          javac -d build/save-sync-test android/app/src/main/java/org/wwhdrecomp/wwhd/SaveSync.java android/app/src/test/java/org/wwhdrecomp/wwhd/SaveSyncTest.java
+          java -ea -cp build/save-sync-test org.wwhdrecomp.wwhd.SaveSyncTest
           javac -d build/fold-layout-test android/app/src/main/java/org/wwhdrecomp/wwhd/FoldLayout.java tools/android/FoldLayoutTest.java
           java -cp build/fold-layout-test FoldLayoutTest
           javac -d build/guest-tools-config-test android/app/src/main/java/org/wwhdrecomp/wwhd/GuestToolsConfig.java tools/android/GuestToolsConfigTest.java
@@ -112,14 +129,26 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: In-app randomizer (cached)
+        id: rando
+        uses: ./.github/actions/android-rando
+        with:
+          abi: arm64-v8a
+
       - name: APK
         working-directory: android
-        run: ./gradlew --no-daemon assembleRelease
+        run: ./gradlew --no-daemon -PwwhdRandoDir="${{ steps.rando.outputs.package }}" assembleRelease
 
       - name: Legal check of the APK
         run: |
           ls -la android/app/build/outputs/apk/release/
           python3 tools/release/guard.py android/app/build/outputs/apk/release/*.apk
+          # the in-app randomizer (Settings > Randomizer: "This app has no randomizer." without these)
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            for f in assets/rando-apk.json lib/arm64-v8a/libwwhd-rando-driver.so; do
+              unzip -l "$apk" "$f" > /dev/null || { echo "::error::$f missing in $apk"; exit 1; }
+            done
+          done
 
       - name: Keep the APK for a few days (placeholder code, not a release)
         uses: actions/upload-artifact@v5

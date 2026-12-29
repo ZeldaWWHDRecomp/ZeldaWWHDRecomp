@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace ss::convenience {
 
@@ -96,6 +97,18 @@ struct AutoSaveTimer {
 inline bool last_session_enabled(const char* last_session_env, bool scripted) {
     if (last_session_env && *last_session_env) return std::strcmp(last_session_env, "0") != 0;
     return !scripted;
+}
+
+// ---- Last session when Link's place can't be saved at the quit (a game menu still set, a cutscene, a loading
+// screen): the newest Auto save written in this run, when it is newer than the Last session already there, still
+// becomes the Last session (the player comes back where the game last saved, not to an older session); else none.
+struct StateFile { int slot = 0; long long mtime = 0; };  // mtime: seconds; 0: no file
+inline int last_session_fallback(const std::vector<StateFile>& auto_saves, long long last_session_mtime, long long run_started) {
+    int best = 0;
+    long long newest = 0;
+    for (const auto& f : auto_saves)
+        if (is_auto_save(f.slot) && f.mtime >= run_started && f.mtime > last_session_mtime && f.mtime > newest) best = f.slot, newest = f.mtime;
+    return best;
 }
 
 // ---- the settings file (<states>/save_options.cfg): "start=...", "autosave=..." lines ----

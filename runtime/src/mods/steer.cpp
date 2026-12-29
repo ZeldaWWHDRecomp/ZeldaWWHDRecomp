@@ -10,6 +10,16 @@
 //   cameraSwing (WWHD_CAMERA_SWING)      the camera swings behind Link while he runs (default off)
 //   directBoatSpeed (WWHD_DIRECT_BOAT)   the direct camera turns as fast on the boat as on foot (default on)
 //   touchPinchFov (WWHD_PINCH_FOV)       Android: two fingers pinch the field of view (default on)
+//   cameraStickPitch (WWHD_CAM_STICK_PITCH)  right stick up/down: 0 zoom as the game (default), 1 look up and down
+//                                        (camera.cpp look_pitch, issue #661)
+//   cameraZoomHold (WWHD_CAM_ZOOM_HOLD)  with Look up and down, the stick zooms while this Wii U button is held:
+//                                        0 off, 1 L (default), 2 ZL (camera_zoom_hold.h, issue #688)
+//   wheelZoomSmoothing (WWHD_WHEEL_ZOOM_SMOOTH)  Mouse wheel: Zoom's ease: 0 off (instant), 1..4 a catch-up time of
+//                                        0.15 / 0.3 (default) / 0.5 / 1 s (mouse_wheel.h, issue #696)
+//   wheelZoomStyle (WWHD_WHEEL_ZOOM_STYLE)  Mouse wheel: Zoom's style: 0 Original (the game's zoom), 1 Distance only
+//                                        (default; the distance alone; mouse_wheel.h, issue #696)
+//   aimLeftStick (WWHD_AIM_LEFT_STICK)   first-person aiming: 0 right stick as HD (default), 1 left stick as the
+//                                        GameCube (camera.cpp aim_stick_filter, aim_stick.h, issue #666)
 // WWHD_STEER_LOG=1 logs the camera, Link's facing and the kept angle ("[steer] ...").
 //
 // Idea from the GreenNaugahyde Android fork (GreenNaugahyde/ZeldaWWHDRecompAndroid, MPL-2.0); reimplemented.
@@ -22,11 +32,16 @@
 #include <mutex>
 #include <string>
 
+#include "aim_stick.h"
+#include "camera_zoom_hold.h"
+#include "mouse_wheel.h"
 #include "guest_addr.h"
 #include "mods.h"
 #include "play_context.h"
 #include "../aspect.h"
+#include "../console_language.h"
 #include "../overlay/hostui.h"
+#include "../port_points.h"
 #include "../runtime.h"
 
 namespace mods {
@@ -64,6 +79,11 @@ Option g_mode{"WWHD_STEER_MODE", "steerMode", steer::kOff, steer::kStickHeld};
 Option g_swing{"WWHD_CAMERA_SWING", "cameraSwing", 0, 1};
 Option g_boat{"WWHD_DIRECT_BOAT", "directBoatSpeed", 1, 1};
 Option g_pinch{"WWHD_PINCH_FOV", "touchPinchFov", 1, 1};
+Option g_pitch{"WWHD_CAM_STICK_PITCH", "cameraStickPitch", 0, 1};
+Option g_zoom_hold{"WWHD_CAM_ZOOM_HOLD", "cameraZoomHold", camera_zoom_hold::kDefault, camera_zoom_hold::kChoiceCount - 1};
+Option g_aim_left{"WWHD_AIM_LEFT_STICK", "aimLeftStick", 0, 1};
+Option g_wheel_smooth{"WWHD_WHEEL_ZOOM_SMOOTH", "wheelZoomSmoothing", mouse_wheel::kSmoothDefault, mouse_wheel::kSmoothCount - 1};
+Option g_wheel_style{"WWHD_WHEEL_ZOOM_STYLE", "wheelZoomStyle", mouse_wheel::kStyleDefault, mouse_wheel::kStyleCount - 1};
 
 steer::Options options() {
     steer::Options o;
@@ -132,6 +152,22 @@ bool direct_boat_speed() { return g_boat.get() != 0; }
 void set_direct_boat_speed(bool on) { g_boat.set(on); }
 bool pinch_fov_on() { return g_pinch.get() != 0; }
 void set_pinch_fov_on(bool on) { g_pinch.set(on); }
+bool camera_stick_pitch() { return g_pitch.get() != 0; }
+void set_camera_stick_pitch(bool look) { g_pitch.set(look); }
+int camera_zoom_hold() { return g_zoom_hold.get(); }
+void set_camera_zoom_hold(int choice) { g_zoom_hold.set(choice); }
+bool aim_left_stick() { return g_aim_left.get() != 0; }
+int wheel_zoom_smoothing() { return g_wheel_smooth.get(); }
+void set_wheel_zoom_smoothing(int choice) { g_wheel_smooth.set(choice); }
+int wheel_zoom_style() { return g_wheel_style.get(); }
+void set_wheel_zoom_style(int choice) { g_wheel_style.set(choice); }
+void set_aim_left_stick(bool left) { g_aim_left.set(left); }
+// input::read() picks the new choice up on its next read (camera.cpp aim_stick_filter): no stick state is kept
+std::string switch_aim_stick() {
+    const bool left = !aim_left_stick();
+    set_aim_left_stick(left);
+    return aim_stick::notice(left, console_language());
+}
 
 // camera.cpp filter_pad, once per logic step: the swing's degrees for the camera's angle (0 none).
 // `player_camera`: the player turned the camera in this read (right stick, mouse, swipe)
@@ -184,6 +220,20 @@ bool steer_pinch(int phase, float d) {
 
 extern "C" void site_023F35BC(Cpu* c) { mods::walk(c); }
 extern "C" void site_023F3610(Cpu* c) { mods::walk(c); }
+
+#if WWHD_PORT_POINTS  // (port_points.h: the decomp build and the tests that drive the points)
+// Decomp build: the decompiled setStickData asks at the same place (the decompilation's port_hooks.h PORT_STEER_WALK;
+// tools/decomp_build/port_sites.py; one statement there, which the compiled code has twice: both sites): Link in r31,
+// the camera angle in r3, the stick angle in r10, the walking direction (their sum) in r9, which the handler may replace.
+extern "C" unsigned wwhd_steer_walk(Cpu* c, unsigned sp, unsigned site, unsigned link, unsigned cam, unsigned stick,
+                                    unsigned value) {
+    if (site != 0x023F35BC && site != 0x023F3610) port_points::unknown("steering", site);
+    port_points::run(c, sp, site == 0x023F35BC ? site_023F35BC : site_023F3610,
+                     [&](Cpu& r) { r.r[31] = link; r.r[3] = cam; r.r[10] = stick; r.r[9] = value; },
+                     [&](Cpu& r) { value = r.r[9]; });
+    return value;
+}
+#endif  // WWHD_PORT_POINTS
 
 #ifdef __ANDROID__
 #include <jni.h>

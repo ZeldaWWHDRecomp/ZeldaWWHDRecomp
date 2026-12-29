@@ -344,25 +344,28 @@ def build_detail(nb, art, out, track_box=None):
     seal.append(text(nb, "D_SenderInitial", pcx - pr, pcy - 11, 22, nb.SEAL, "?", bold=True, width=2 * pr, align="center",
                         parent=nb.centre(pcx - pr, pcy - pr, 2 * pr, 2 * pr), capacity=4, k=1.0))
     panes.append(nb.null("D_Sender", pcx - pr, pcy - pr, 2 * pr, 2 * pr, seal, root))
+    # two lines beside the seal (page.h framed_detail()): "From" and the name over the wave line's width (a long
+    # mod name ran into the step markers when they shared its line), under it the progress
     from_w = 40  # "From" in the bold menu style at 18 (the HUD's measure of it)
-    panes.append(text(nb, "D_From", pcx + pr + 10, pcy - 11, 18, FROM_BLUE, "From", bold=True, width=from_w + 8, capacity=8))
+    panes.append(text(nb, "D_From", pcx + pr + 10, pcy - 21, 18, FROM_BLUE, "From", bold=True, width=from_w + 8, capacity=8))
     nx = pcx + pr + 10 + from_w + 8
-    panes.append(text(nb, "D_SenderName", nx, pcy - 12, 20, nb.INK, "", width=uw - 2 * pr - 70, capacity=96))
+    panes.append(text(nb, "D_SenderName", nx, pcy - 22, 20, nb.INK, "", width=ux + uw - nx, capacity=96))
     # "Step n of m" ends at the wave line's right end; the markers run left from it, one per step
     label_w = 118  # "Step 99 of 99" bold at 20 (the HUD keeps this much room for the label)
     lx = ux + uw - label_w
-    panes.append(text(nb, "D_Progress", lx, pcy - 11, 20, nb.INK_SOFT, "", bold=True, width=label_w + 40, capacity=32))
+    py = pcy + 1
+    panes.append(text(nb, "D_Progress", lx, py, 20, nb.INK_SOFT, "", bold=True, width=label_w + 40, capacity=32))
     steps = []
     for j in range(STEPS):  # slot j: the j-th marker left of the label (the last step in slot 0)
         sx = lx - 6 - 26 * (j + 1)
-        sc = nb.centre(sx, pcy - 11 + 2, 18, 18)
-        kids = [nb.pic("D_Step%d%s" % (j, st), sx, pcy - 11 + 2, 18, 18, "M_DStep" + st, sc, visible=False)
+        sc = nb.centre(sx, py + 2, 18, 18)
+        kids = [nb.pic("D_Step%d%s" % (j, st), sx, py + 2, 18, 18, "M_DStep" + st, sc, visible=False)
                 for st in ("Done", "Now", "Todo")]
         if j > 0:  # the link to the marker on its right
-            kids.append(nb.pic("D_Step%dLink" % j, sx + 18, pcy - 1, 6, 2, "M_DStepLink", sc, visible=False))
-        steps.append(nb.null("D_Step%d" % j, sx, pcy - 11 + 2, 18, 18, kids, root, visible=False))
+            kids.append(nb.pic("D_Step%dLink" % j, sx + 18, py + 10, 6, 2, "M_DStepLink", sc, visible=False))
+        steps.append(nb.null("D_Step%d" % j, sx, py + 2, 18, 18, kids, root, visible=False))
     panes += steps
-    panes.append(text(nb, "D_DoneBefore", pcx - pr, pcy + pr + 4, 17, INK_LIGHT, "", width=uw, capacity=128, visible=False))
+    panes.append(text(nb, "D_DoneBefore", pcx - pr, pcy + pr + 6, 17, INK_LIGHT, "", width=uw, capacity=128, visible=False))
 
     # ---- the three bands: icon, head, the band, its text (wrapped by the port) ----
     for i, (r_, (m_band, s_band)) in enumerate(zip(D_BANDS, bands)):

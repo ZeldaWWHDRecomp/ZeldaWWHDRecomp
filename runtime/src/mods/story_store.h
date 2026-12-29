@@ -41,6 +41,12 @@ uint8_t* memory_block();
 uint8_t* area();
 // the record view of it (a null Book before set_memory)
 story_mail::Book book();
+// Quest Log `log`'s area as last saved (the copy cking.sav gets; null before set_memory or for no Quest Log)
+const uint8_t* saved_area(unsigned log);
+// portable save states (savestate.cpp, portable_mod_progress.h): the loaded Quest Log's area becomes these
+// kAreaSize bytes, as when a Quest Log is loaded, and the mods are told progress was loaded. The saved copies
+// (and so cking.sav) stay as they are until the game saves.
+void load_area(const uint8_t* bytes);
 
 // the file side (hle/fs.cpp): the game's save files that carry the block
 bool is_save_file(const std::string& guest_path);

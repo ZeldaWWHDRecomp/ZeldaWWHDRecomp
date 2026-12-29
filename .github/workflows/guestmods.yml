@@ -3,6 +3,11 @@ name: guestmods
 on:
   push:
     branches: ["**"]   # not on tag pushes: a release tag points at a commit CI already tested
+    # Markdown-only pushes (changelog, README, docs) start no build; docs/mod-editor.md is read by a test
+    paths:
+      - "**"
+      - "!**.md"
+      - "docs/mod-editor.md"
   pull_request:
 jobs:
   public-headers:
@@ -30,9 +35,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: ./.github/actions/apt-timeouts  # apt timeouts and retries
+        if: runner.os == 'Linux'
       - name: PowerPC clang and lld (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang lld
+        timeout-minutes: 15  # a stalled mirror fails fast instead of hanging until GitHub's 6 h limit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
       - name: PowerPC clang and lld (macOS)
         if: runner.os == 'macOS'
         run: brew install llvm lld

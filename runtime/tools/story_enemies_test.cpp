@@ -177,7 +177,23 @@ int main(int argc,char**argv){using namespace story_enemies;const bool drowning_
  Spec oq{Kind::Octorok,"m","oq","oq.dead",{}, {},1};const Token octo=declare(oq,why);assert(octo);
  std::map<Kind,Token> table;for(const auto&n:story_enemies_more::kNatives){if((n.kind==Kind::Stalfos||n.kind==Kind::Wizzrobe||n.kind==Kind::BigOcto)&&!weapons){Spec t{n.kind,"m",n.name,"st.dead",{}, {},1};assert(!declare(t,why));continue;}  // its club is an owned child: only with the child routes
   Spec t{n.kind,"m",n.name,std::string(n.name)+".dead",{}, {},1,n.kind==Kind::WallCannon?0xFFC0FFFFu:0u};table[n.kind]=declare(t,why);/* a wall cannon on mod path 0xC0 */assert(table[n.kind]&&supported(n.kind)==n.offered);}
- {std::array<uint32_t,story_enemy_ownership::kKindCount> storage{Arena+0xB000,Arena+0xB030,Arena+0xB060,Arena+0xB090,Arena+0xB0C0,Arena+0xB0F0,Arena+0xB120,Arena+0xB150,Arena+0xB180,Arena+0xB1B0,Arena+0xB1E0,Arena+0xB210};uint32_t slot=0;for(const auto&n:story_enemies_more::kNatives){storage[unsigned(n.kind)]=Arena+0xB240+0x30*slot;st32(GD(0x101F3EE0)+n.descriptor.native_profile*4,Actor+0x9000+0x100*slot);st32(Actor+0x9010+0x100*slot,n.descriptor.bytes);++slot;}configure(original,invoke,storage);}assert(install([](uint32_t){return std::string();},[](uint32_t f,void(*fn)(Cpu*)){const uint32_t canonical=f-STORY_ENEMIES_TEST_CODE_DELTA;assert(known_address(canonical)&&!hooks.count(canonical));hooks[canonical]=fn;}));assert(hooks.size()==75+4*std::size(story_enemies_more::kNatives)+4*std::size(story_enemies_more::kChildClasses));
+ {std::array<uint32_t,story_enemy_ownership::kKindCount> storage{Arena+0xB000,Arena+0xB030,Arena+0xB060,Arena+0xB090,Arena+0xB0C0,Arena+0xB0F0,Arena+0xB120,Arena+0xB150,Arena+0xB180,Arena+0xB1B0,Arena+0xB1E0,Arena+0xB210};uint32_t slot=0;for(const auto&n:story_enemies_more::kNatives){storage[unsigned(n.kind)]=Arena+0xB240+0x30*slot;st32(GD(0x101F3EE0)+n.descriptor.native_profile*4,Actor+0x9000+0x100*slot);st32(Actor+0x9010+0x100*slot,n.descriptor.bytes);++slot;}configure(original,invoke,storage);}
+ {  // Each kind whole or not at all. A code mod replaces the Peahat's step: only the Peahat stays out (none of its four functions
+    // is hooked), every other kind is installed whole, and the reason names the function and the mod
+  const uint32_t taken=GC(0x023CC070);char hex[16];std::snprintf(hex,sizeof hex,"%08X",unsigned(taken));
+  std::set<uint32_t> got;std::string why;
+  assert(install([&](uint32_t f){return f==taken?std::string("rime-observatory"):std::string();},[&](uint32_t f,void(*)(Cpu*)){got.insert(f);},&why));
+  assert(!kind_installed(Kind::Peahat)&&kind_installed(Kind::Keese)&&kind_installed(Kind::ChuChu)&&kind_installed(Kind::Octorok));  // (the weapon kinds aren't offered in this test)
+  for(uint32_t f:{GC(0x023CF600),taken,GC(0x023C9994),GC(0x023CEF04)})assert(!got.count(f));
+  assert(got.count(GC(0x021C9B1C))&&got.count(GC(0x020402C8)));  // the Moblin's step, a helper every kind uses
+  const auto out=left_out();assert(out.size()==1&&out[0].first==Kind::Peahat&&out[0].second.find(hex)!=std::string::npos&&out[0].second.find("rime-observatory")!=std::string::npos);
+  forget_install();
+  // a helper every kind uses (the ice helper): no kind can be whole, so nothing is installed, and why says so
+  const uint32_t shared=GC(0x020402C8);std::snprintf(hex,sizeof hex,"%08X",unsigned(shared));why.clear();
+  assert(!install([&](uint32_t f){return f==shared?std::string("another-mod"):std::string();},[](uint32_t,void(*)(Cpu*)){assert(!"installed despite a clash");},&why));
+  assert(why.find(hex)!=std::string::npos&&why.find("another-mod")!=std::string::npos&&!kind_installed(Kind::Keese));
+  forget_install();}
+ assert(install([](uint32_t){return std::string();},[](uint32_t f,void(*fn)(Cpu*)){const uint32_t canonical=f-STORY_ENEMIES_TEST_CODE_DELTA;assert(known_address(canonical)&&!hooks.count(canonical));hooks[canonical]=fn;}));assert(hooks.size()==75+4*std::size(story_enemies_more::kNatives)+4*std::size(story_enemies_more::kChildClasses));
  fire_keese_test(fire_keese);
  seahat_test(seahat);
  boko_baba_test(baba);boko_baba_hold_test(baba2);

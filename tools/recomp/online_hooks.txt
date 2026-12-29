@@ -1,0 +1,28 @@
+# Online co-op (mods/coop_*.cpp; from Galvakron/ZeldaWWHDRecompMP, MPL-2.0): Link's pose, puppets drawn from it
+023D5548  # daPy_lk_c::createHeap: a copy of each of Link's models for every puppet, on his heap
+023D4BB8  # daPy_lk_c::initModel: which file each of Link's models is (what he holds, for the puppets)
+025E38E0  # mDoExt_J3DModel__create: the models Link's createHeap makes
+023D8DF0  # daPy_lk_c::entryDLSetLight: each model Link draws (his pose, once a step), the puppets' after it
+023D8454  # daPy_lk_c::updateDLSetLight: the same
+023D9820  # daPy_lk_c::draw: the puppets' models Link did not draw himself, after him
+025E2E5C  # mDoExt_modelEntryDL: Link's body, entered straight (his pose)
+025E2DE0  # mDoExt_modelUpdateDL: the same
+027F583C  # J3DModel entry of one material's shapes: Link's face, the puppets' copies after his
+027F50F8  # J3DModel texture lists (viewCalc): Link's body texture in each wearer's tunic colour
+026066C4  # dComIfG_getObjectRes: which file of Link's archive a model is (his items')
+025D5928  # fopAcM_fastCreate: the boat's own cannon ball and Link's items, for the other players (mods/coop_world.cpp)
+# Online co-op, the session (mods/coop_sync.cpp)
+025202F8  # dComIfG_resetToOpening: a guest's way back to the title
+0252012C  # dComIfGp_setNextStage: a guest going into a stage the host isn't in waits for the host
+# Online co-op, shared progress (mods/coop_progress.cpp): another player's doors moving, shown here
+021262D8  # door10 openInit: a player's shutter opening, shown on the others
+02126334  # door10 closeInit: closing
+02128430  # door12 openInit
+0212848C  # door12 closeInit
+021A3AA0  # daKnob00 openInit: a player's knob door swinging, shown on the others
+# Online co-op, the placed monsters (mods/coop_monsters.cpp, mods/coop_world.cpp)
+025D475C  # fopAc_Execute: a placed monster a co-op game runs goes for the nearest player, takes the others' hits
+025BA6A4  # dSv_info_c::isActor: a placed monster killed while a co-op player was in its stage is not made again
+025D99E8  # fopAcM_createDisappear: a co-op monster another player killed drops nothing on its owner's game
+# Online co-op: party members on the Sea Chart (mods/coop_radar.cpp)
+02678B74  # hdSeaChartMenu_c::updateProgressIcons: the chart open and settled, its area's matrix taken

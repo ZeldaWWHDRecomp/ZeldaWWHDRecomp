@@ -15,6 +15,8 @@
 
 // ax.cpp's sound trace reads the host clock; Windows' linker keeps that code (no section GC there)
 namespace timebase { uint64_t now() { return 0; } }
+// ax.cpp's test step clock (WWHD_TEST_STEP_CLOCK, fixed_seed.cpp): off, the AX frames run on the host clock
+namespace fixed_seed { bool step_clock() { return false; } }
 namespace hostui {
 bool get(const char *, std::string &value) {
     value = "surround";
@@ -24,7 +26,12 @@ void set(const char *, const std::string &) {}
 } // namespace hostui
 namespace mods {
 bool fast_forward_mute() { return false; }
+bool fast_forward_skipping() { return false; }
 } // namespace mods
+namespace remote_pad {
+bool audio_wanted() { return false; }
+void send_audio(const int32_t *, const int32_t *, int) {}
+} // namespace remote_pad
 void log_msg(const char *, ...) {}
 namespace mem {
 uint32_t runtime_alloc(uint32_t size, uint32_t align) {

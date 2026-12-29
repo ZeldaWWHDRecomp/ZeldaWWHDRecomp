@@ -54,9 +54,16 @@ inline float pass_fraction(int phase, int n, bool exact) {
     return phase < n ? float(phase + 1) / float(n + 1) : 1.0f;
 }
 
-// Frame rates frame interpolation offers: 40, 60, 120, 240 (anything else rounds down to one of
+// Frame rates frame interpolation offers: 40, 60, 90, 120, 240 (anything else rounds down to one of
 // them; below 40, 60)
-inline int valid_fps(int f) { return f >= 240 ? 240 : f >= 120 ? 120 : f >= 60 ? 60 : f >= 40 ? 40 : 60; }
+inline int valid_fps(int f) { return f >= 240 ? 240 : f >= 120 ? 120 : f >= 90 ? 90 : f >= 60 ? 60 : f >= 40 ? 40 : 60; }
+// 90 fps: 3 frames a logic step (2 in-between frames at t = 1/3 and 2/3), 11.12 ms apart. It runs on
+// the virtual vsync of 120 fps (2 ticks a frame, 8 a step: the step keeps its 33.37 ms) and its
+// frames are spaced evenly where they are presented (EvenSchedule, frame interval = step / 3). Only a
+// display that refreshes when a frame comes (VRR: the Switch 2's handheld screen) or one at a whole
+// multiple of 90 Hz shows them evenly; a fixed 120 Hz screen would keep them for 1, 1 and 2
+// refreshes, so there 60 fps are drawn (cap_fps).
+inline bool is_fps90(int fps) { return fps == 90; }
 
 // 40 fps: 3 logic steps over 4 frames (a frame every 1.5 vsyncs of 59.94 Hz, 25.03 ms). In each
 // group of 3 steps one step gets an in-between frame (its logic pass blended, its record pass
@@ -122,12 +129,15 @@ inline bool even_on_display(int fps, int hz) {
 
 // The frame rate drawn for a chosen one on a display with refresh rate hz (0: unknown) when
 // presenting waits for the display's vsync: the highest offered rate the display can show (a
-// 144 Hz display gets 120, a 90 Hz one 60), never below 60. Without vsync, or with the rate unknown,
-// the chosen rate.
-inline int cap_fps(int fps, int hz, bool vsync) {
+// 144 Hz display gets 120, a 90 Hz one 60 for 120 fps), never below 60. Without vsync, or with the
+// rate unknown, the chosen rate. 90 fps: where the display shows it evenly (any_rate: it refreshes
+// when a frame comes, VRR, or uneven frames are allowed; else a whole multiple of 90 Hz), 60
+// elsewhere (a fixed 120 Hz screen: 60 fps there are 2 refreshes each, 90 would be 1, 1, 2).
+inline int cap_fps(int fps, int hz, bool vsync, bool any_rate = false) {
     fps = valid_fps(fps);
     if (!vsync || hz <= 0) return fps;
     if (is_fps40(fps)) return fps;  // 40 fps is drawn on any display (even_on_display says if it looks even)
+    if (is_fps90(fps)) return hz >= 89 && (any_rate || even_on_display(90, hz)) ? 90 : 60;
     const int shown = hz >= 238 ? 240 : hz >= 118 ? 120 : 60;  // (119.88 Hz and 239.76 Hz modes count)
     return std::min(fps, shown);
 }
@@ -155,6 +165,36 @@ inline int even_in_between(int n, int refreshes) {
         if (refreshes % (k + 1) == 0) return k;
     return 1;
 }
+
+// Sticky in-between count (90 fps): fewer in-between frames are taken at once (a step must not run late); more only
+// after they have fitted for `steps` steps in a row, one at a time, so a scene on the line between two counts does not
+// flip between them (90 and 60 fps in turn). steps 0: the plan as it is.
+struct StickyCount {
+    int n = 0, up = 0;
+    uint64_t drops = 0, rises = 0;
+    int plan(int fit, int steps) {
+        if (steps <= 0) {
+            n = up = 0;
+            return fit;
+        }
+        if (n <= 0 || fit < n) {  // fewer fit: at once
+            drops += n > 0 && fit < n;
+            n = fit;
+            up = 0;
+            return n;
+        }
+        if (fit > n) {
+            if (++up >= steps) {  // more have fitted for a while: one more
+                n++;
+                up = 0;
+                rises++;
+            }
+        } else {
+            up = 0;
+        }
+        return n;
+    }
+};
 
 // The first exact step normally needs only its record pass (at 40 fps the
 // logic frame itself records). After Fast Forward, fill the available slots

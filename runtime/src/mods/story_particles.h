@@ -43,4 +43,8 @@ bool burst(Cpu*,const Burst&);
 // Synchronous named facade for actor/place/scene integration. Unknown, disabled
 // or unavailable effects return false; no identity or placement is retained.
 bool burst_named(Cpu*,std::string_view effect,const Placement&,Options={});
+// A continuous emitter (particle_emitter.h): a resident effect (no 0x8000) set once with the caller's own callback
+// (constructed by the game's constructor in guest memory: its setup keeps the emitter and makes it continuous, its
+// execute moves it to `position`, a guest cXyz the caller keeps updating). Returns the emitter, 0 when refused.
+uint32_t set_kept(Cpu*,uint16_t effect,uint8_t group,uint32_t position,uint32_t scale,uint8_t alpha,uint32_t callback,int32_t room);
 }

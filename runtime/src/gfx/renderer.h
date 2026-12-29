@@ -7,13 +7,16 @@
 //   --renderer=metal|vulkan (or --renderer metal|vulkan)   command line
 //   WWHD_RENDERER_RUNTIME=metal|vulkan                      environment (tests)
 //   Graphics > Renderer                                     saved setting (display.plist, "renderer")
-//   Metal                                                   default
+//   default (default_api in renderer.cpp): with both renderers Vulkan (MoltenVK), but Metal while the
+//   iPhone GamePad is on (WWHD_REMOTE_PAD or "remotePad": its picture needs Metal); else the one built in
 // If Vulkan cannot start (no Vulkan loader / MoltenVK / suitable device), the game starts with Metal
 // and says why (log, window title, a sheet on the TV window).
 // A platform port can add its own renderer as Api::Platform (renderer_ext.h).
 #pragma once
 #include <cstdint>
 #include <string>
+
+#include "aa_choice.h"
 
 namespace render {
 
@@ -56,6 +59,7 @@ struct Backend {
     // graphics options (Graphics menu, hotkeys)
     float (*res_scale)();          // requested internal resolution factor
     void (*set_res_scale)(float);
+    float (*drawn_res_scale)();    // the factor drawn this frame: res_scale, or less where the device's images are smaller
     int (*ao_mode)();
     void (*set_ao_mode)(int);
     bool (*ao_hires)();
@@ -86,11 +90,13 @@ struct Backend {
     // buffer, whose pass is the open one; `seq` names the cloud snapshot. Draws the horizon-haze grade.
     void (*sky_clouds_begin)(const uint32_t* regs, uint32_t seq);
     // optional, render thread, 60 fps (generated) (framegen.h; Vulkan: gfx/vulkan/reproj.cpp): the
-    // frame's camera (OP_FRAMEGEN_CAMERA payload), and a layout root about to be drawn into the colour
-    // target at `colorBase` (guest width x height) with the depth buffer at `depthBase` bound
-    // (OP_FRAMEGEN_LAYOUT). Only called while framegen::requested().
+    // frame's camera (OP_FRAMEGEN_CAMERA payload). Called while framegen::requested() or render::taa() (gfx/taa.h).
     void (*framegen_camera)(const uint32_t* words, uint32_t n);
-    void (*framegen_layout)(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
+    // optional, render thread: a layout root about to be drawn into the colour target at `colorBase`
+    // (guest width x height) with the depth buffer at `depthBase` bound (OP_HUD_LAYOUT). The first one
+    // on the TV picture ends its scene: 60 fps (generated) copies it aside, FXAA smooths it there
+    // (fxaa_before_hud). Only called while hud_layout::marked() (hud_layout.h).
+    void (*hud_layout)(uint32_t colorBase, uint32_t width, uint32_t height, uint32_t depthBase);
     // Optional: bracket ONLY P_BgPattern_00 DrawSelf. Duplicate its original GPU
     // draws into an isolated transparent backdrop; never redirect or alter the
     // original draw. Source target recognition and texture lifetime are backend-owned.
@@ -98,7 +104,7 @@ struct Backend {
     void (*gamepad_backdrop_scope)(const uint32_t* regs, bool begin) = nullptr;
 };
 enum Feature : int { kFeatureAO, kFeatureAOHires, kFeatureAniso, kFeatureFXAA, kFeatureScaleFilter, kFeatureCapture,
-                     kFeatureShaderHeadStart };
+                     kFeatureShaderHeadStart, kFeatureShadowBlur, kFeatureSMAA, kFeatureTAA };
 
 extern const Backend* g_backend;
 #ifdef WWHD_HAS_METAL
@@ -167,6 +173,8 @@ inline void request_capture() { g_backend->request_capture(); }
 void shutdown();         // once, on the way out (Quit, window closed, WWHD_EXIT_AT_FRAME)
 
 inline float res_scale() { return g_backend->res_scale(); }
+// the factor the picture is drawn at this frame (gfx/res_limit.h: less than res_scale where it does not fit)
+inline float drawn_res_scale() { return g_backend->drawn_res_scale ? g_backend->drawn_res_scale() : g_backend->res_scale(); }
 inline void set_res_scale(float f) { g_backend->set_res_scale(f); }
 inline int ao_mode() { return g_backend->ao_mode(); }
 inline void set_ao_mode(int m) { g_backend->set_ao_mode(m); }
@@ -177,6 +185,21 @@ inline void set_aniso(bool v) { g_backend->set_aniso(v); }
 // Bloom intensity multiplier: 0 off, 1 original, 2 double. Shared by both renderers.
 float bloom_strength();
 void set_bloom_strength(float strength);
+// Depth of field: the game's blur of distant objects, on by default (the original game); WWHD_DOF=0 turns it
+// off. Both renderers (depth_of_field.cpp).
+bool depth_of_field();
+void set_depth_of_field(bool on);
+// Sharpening (#746): contrast-adaptive sharpening of the TV picture's scene before the HUD, 0 off (default)
+// .. 1 full; WWHD_SHARPEN=0..1. Colour saturation: 1 the original (default), 0 grey, 1.3 "Vivid", 2 at most;
+// WWHD_VIBRANCE=0..2. Both renderers, after FXAA (gfx/post_color.h). post_color_active: either is on.
+float sharpen();
+void set_sharpen(float strength);
+float vibrance();
+void set_vibrance(float saturation);
+bool post_color_active();
+// Tall grass draw distance (Vulkan): patches farther than this from the camera are not drawn; 0 draws all, as the original.
+int grass_distance();
+void set_grass_distance(int distance);
 // Horizon haze, the pale band low in the sky: 1 original, 0 removed (a deeper blue sky). Shared by both
 // renderers; below 1 the sky-cloud hook (cloud_proto.cpp) is active.
 float horizon_haze();
@@ -191,11 +214,58 @@ void set_cloud_shadows(bool on);
 // gfx/area_sample.h.
 bool full_light();
 void set_full_light(bool on);
+// Sharper text: the game's glyphs keep crisp edges at internal resolutions above 1x instead of being
+// magnified soft (on by default; no change at 1x; off: the original game). WWHD_SHARP_TEXT=0|1. gfx/sharp_text.h.
+bool sharp_text();
+void set_sharp_text(bool on);
+// Shadow blur, the Graphics menu's original / depth-aware / hybrid. shadow_edges: the game's blur of the sun shadow
+// mask skips taps at another depth, so lit foreground objects leave no unshadowed border on what is behind
+// them, the outer halo (gfx/area_sample.h). Off by default, the console's blur (original);
+// WWHD_SHADOW_EDGES=1 turns it on.
+bool shadow_edges();
+void set_shadow_edges(bool on);
+// shadow_rims: with shadow edges, hybrid mode keeps the game's original blur on interiors and near sides
+// of outlines (exact inner halos) while substituting depth-aware softening where a nearer silhouette would
+// cast an outer halo. On by default; WWHD_SHADOW_RIMS=0 keeps every surface to its own shadow both ways
+// (depth-aware).
+bool shadow_rims();
+void set_shadow_rims(bool on);
 void set_horizon_haze(float haze);
 // The bloom extract shader's remapped[2].z is cThresholdParam.z (intensity).
 void scale_bloom_uniforms(void* remapped, size_t size);
 inline bool fxaa() { return g_backend->fxaa(); }
 inline void set_fxaa(bool v) { g_backend->set_fxaa(v); }
+// FXAA (#587): with it on, the TV picture's scene is smoothed at the first HUD layout drawn into it
+// (OP_HUD_LAYOUT, hud_layout.h), so the HUD and text stay sharp, and the window composition does not
+// smooth that picture again; a picture without a HUD layout (cutscenes, title 2D) is smoothed when
+// it is shown, as before. WWHD_FXAA_HUD=1 (read once): the old way, FXAA over the whole picture
+// when it is shown.
+bool fxaa_over_hud();
+inline bool fxaa_before_hud() { return g_backend && g_backend->fxaa && g_backend->fxaa() && !fxaa_over_hud(); }
+// Anti-aliasing (#1033, #1056; the choices and their saved form: aa_choice.h): Original (the game's own FXAA, the
+// default), Off, FXAA, SMAA or Temporal. FXAA's own on/off stays the backends' (its saved setting keeps its meaning);
+// the others are kept here, for both renderers; set_aa_mode keeps them exclusive. Every choice but Original
+// neutralises the game's FXAA pass (game_fxaa.cpp). SMAA smooths the TV picture's scene where FXAA does (before the
+// HUD, fxaa_over_hud), and a picture without a HUD layout when it is shown.
+// WWHD_SMAA=1 starts with SMAA on; WWHD_AA_OFF=1 with Off.
+// Temporal (experimental, gfx/taa.h): the scene jittered by a sub-pixel each presented frame and accumulated over
+// frames by the renderer's temporal scaler (Metal: MetalFX; Vulkan: AMD FSR 3), the HUD drawn after it. WWHD_TAA=1
+// starts with it on.
+bool smaa();
+bool taa();
+bool aa_off();  // Off chosen (with FXAA on, FXAA is: aa_mode)
+void set_smaa(bool on);
+inline int aa_mode() {
+    return taa()                                                     ? kAaTemporal
+           : smaa()                                                  ? kAaSmaa
+           : (g_backend && g_backend->fxaa && g_backend->fxaa()) ? kAaFxaa
+           : aa_off()                                                ? kAaOff
+                                                                     : kAaOriginal;
+}
+void set_aa_mode(int mode);
+// key 8 and the menus' cycle: the next mode this renderer has (Original, Off, FXAA, SMAA, Temporal)
+int next_aa_mode();
+inline bool smaa_before_hud() { return smaa() && !fxaa_over_hud(); }
 inline bool feature_available(Feature f) { return g_backend->feature_available(f); }
 inline std::string device() { return g_backend && g_backend->device ? g_backend->device() : std::string(); }
 

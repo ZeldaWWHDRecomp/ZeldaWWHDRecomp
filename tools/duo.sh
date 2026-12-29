@@ -3,6 +3,8 @@
 # Online co-op on one Mac (after Galvakron/ZeldaWWHDRecompMP's tools/duo.sh, MPL-2.0): a host and a guest, both
 # headless and muted, each with its own user, save, state and shader-cache folders, joined over 127.0.0.1.
 #
+# DUO_BIN must be an online build (recomp.py --online-hooks, -DWWHD_ONLINE=ON; docs/online-coop.md).
+#
 #   tools/duo.sh NAME [SECONDS]      runs into $DUO_RUNS/NAME (default ../wt-online-runs), at most SECONDS (240)
 #
 # Each game boots into the save given by DUO_SAVE (a folder, copied; default the checkout's save/) with A presses, as

@@ -21,6 +21,8 @@ struct GameUi {
     // CKingMsg, 4 the picture font CKingPic) into `face`; characters the font lacks are marked missing.
     // False if the font isn't loaded (yet).
     bool (*glyphs)(Cpu* c, int slot, const std::vector<uint32_t>& cps, font::Face& face) = nullptr;
+    // which font a slot has now (a number from its object and the data it points to), 0 while none is loaded
+    uint32_t (*font)(int slot) = nullptr;
     // The game's named sound effect (its menu sounds: SE_MENU_CURSOR, ...)
     void (*sound)(Cpu* c, const char* label) = nullptr;
     // The menu art (story_notebook_style.h) from the item menu's layout that is open now (`menu`:

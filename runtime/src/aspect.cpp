@@ -23,14 +23,17 @@
 // switches its render-target factors at the matching swap (the value travels with the swap
 // command), so a change never lands in the middle of a frame.
 #include "aspect.h"
-#include "framegen.h"
+#include "hud_layout.h"
 #include "savestate.h"
 #include "gfx/stereo.h"
 #include "gfx/gamepad_backdrop.h"
 #include "button_glyphs.h"
 #include "aspect_panes.h"
 #include "aspect_picto.h"
+#include "pane_name_filter.h"
+#include "shared_patch.h"
 #include "mods/cemu_pack.h"
+#include "mods/cutscene_skip_host.h"
 #include "mods/play_context.h"
 #include "mods/mods.h"
 
@@ -67,13 +70,28 @@ int parse_env_mode(float& custom) {
     custom = a;
     return kCustom;
 }
+int parse_env_hud_mode() {
+    const char* e = getenv("WWHD_HUD_ASPECT");
+    if (!e || !*e || !strcmp(e, "match") || !strcmp(e, "display") || !strcmp(e, "window")) return kHudMatch;
+    if (!strcmp(e, "32:9")) return kHud32x9;
+    if (!strcmp(e, "21:9")) return kHud21x9;
+    if (!strcmp(e, "16:9")) return kHud16x9;
+    return kHudMatch;
+}
 float g_custom = kBase;
 std::atomic<int> g_mode{parse_env_mode(g_custom)};
+std::atomic<int> g_hud_mode{parse_env_hud_mode()};
 std::atomic<float> g_window{kBase};
 // aspect of the frame being built: written by the main thread at the swap, read by the threads
 // that compute and record the frame
 std::atomic<float> g_game{kBase};
-std::atomic<float> g_fov_requested{1.0f}, g_fov_game{1.0f};
+// WWHD_FOV_SCALE=1.5 starts with that gameplay FOV scale (tests; it wins over the saved one)
+float env_fov_scale() {
+    const char* e = getenv("WWHD_FOV_SCALE");
+    const float v = e && *e ? strtof(e, nullptr) : 1.0f;
+    return std::isfinite(v) ? std::clamp(v, 0.75f, 2.5f) : 1.0f;
+}
+std::atomic<float> g_fov_requested{env_fov_scale()}, g_fov_game{1.0f};
 
 float gameplay_fov_scale() {
     const float scale=g_fov_game.load();
@@ -83,10 +101,10 @@ float gameplay_fov_scale() {
     // excluded. Never write the camera's authored FOV back into guest memory.
     const uint32_t play=GD(0x1046F0B0);
     const char* stage=reinterpret_cast<const char*>(mem::ptr(play+0x5134));
-    const uint32_t link=ld32(play+0x5B34);
+    const uint32_t link=ld32(play+GI(0x5B34));
     if(!*stage || !std::strncmp(stage,"sea_T",8) || !std::strncmp(stage,"Name",8) ||
-       !std::strncmp(stage,"ENDumi",8) || !link || ld32(play+0x5B2C)!=link ||
-       ld8(play+0x5292) || ld8(play+0x5BB2) || ld8(play+0x5BB3) ||
+       !std::strncmp(stage,"ENDumi",8) || !link || ld32(play+GI(0x5B2C))!=link ||
+       ld8(play+0x5292) || ld8(play+GI(0x5BB2)) || ld8(play+GI(0x5BB3)) ||
        ld8(play+0x5140+12) || ld32(GD(0x101F36CC)) || ld8(GD(0x101EA069)))return 1.0f;
     return scale;
 }
@@ -183,6 +201,52 @@ void set_mode(int m) {
     g_mode = m;
     LOG("[aspect] %s", mode_name(m));
 }
+int hud_mode() { return g_hud_mode.load(std::memory_order_relaxed); }
+void set_hud_mode(int m) {
+    if (m < 0 || m >= kHudModes) return;
+    if (g_hud_mode.load(std::memory_order_relaxed) == m) return;
+    g_hud_mode = m;
+    // No tree-wide dirty: calculate_aspect_pane marks a HUD pane dirty whenever the transform or the
+    // offset applied to it changes (set_offset), including back to the authored place, so a pane picks
+    // the new shape up on its next calculation, after a menu or a pause too.
+    LOG("[aspect] HUD constrain %s", hud_mode_name(m));
+}
+const char* hud_mode_name(int m) {
+    static const char* n[kHudModes] = {"Match display aspect ratio", "32:9", "21:9", "16:9"};
+    return m >= 0 && m < kHudModes ? n[m] : "?";
+}
+float hud_mode_value(int m) {
+    switch (m) {
+    case kHud32x9: return 32.0f / 9.0f;
+    case kHud21x9: return 64.0f / 27.0f;  // (as mode_value)
+    case kHud16x9: return kBase;
+    default: return 0;  // kHudMatch: the picture's own shape
+    }
+}
+bool hud_mode_fits(int m, float display) {
+    if (m == kHudMatch) return true;
+    const float v = hud_mode_value(m);
+    return v > 0.0f && (!(display > 0.0f) || v <= display + 1.0e-3f);
+}
+namespace {
+float hud_aspect(float display) {
+    if (!(display > 0.5f)) display = kBase;
+    float h = hud_mode_value(hud_mode());
+    if (!(h > 0.0f) || h > display) h = display;  // never wider than the picture the HUD sits in
+    return h;
+}
+}
+void hud_factors(float display, float& kx, float& ky) {
+    if (!(display > 0.5f)) display = kBase;
+    const float h = hud_aspect(display);
+    if (h == display) { factors(display, kx, ky); return; }  // Match/unapplied: exactly the picture's factors
+    ky = display >= kBase ? 1.0f : kBase / display;
+    kx = (h / kBase) * ky;  // (h/kBase on a wide picture; on a tall one the HUD shares its vertical growth)
+}
+float hud_shape() { return hud_aspect(game()); }
+float hud_anchor_extra(float base_width) {
+    return 0.5f * base_width * (hud_aspect(game()) / kBase - 1.0f);
+}
 void set_window_aspect(float a) {
     if (!(a > 0.1f && a < 20.0f)) return;
     // Continuous resizes keep coarse steps, but exact preset-shaped windows must agree with
@@ -196,8 +260,16 @@ void set_window_aspect(float a) {
 float requested() {
     if(float pack=mods::cemu::aspect_ratio())return pack;
     int m = mode();
-    return clamp_aspect(m == kWindow ? g_window.load(std::memory_order_relaxed) /
-        (stereo::requestedMode == stereo::FullSBS ? 2.0f : 1.0f) : mode_value(m));
+    const float window = g_window.load(std::memory_order_relaxed) /
+        (stereo::requestedMode == stereo::FullSBS ? 2.0f : 1.0f);
+    if (m == kWindow) return clamp_aspect(window);
+    float v = mode_value(m);
+    // Monitors sold under one name differ (21:9 is 2560x1080 = 64:27 but 3440x1440 = 43:18),
+    // so a preset within 1 % of the window fills it instead of leaving thin bars. g_window is
+    // quantised by set_window_aspect, so the choice is stable while a window is resized.
+    if ((m == k4x3 || m == k16x10 || m == k21x9 || m == k32x9) && std::fabs(window - v) <= 0.01f * v)
+        v = window;
+    return clamp_aspect(v);
 }
 float game() { return g_game; }
 float fov_scale() { return g_fov_requested.load(); }
@@ -264,7 +336,10 @@ extern "C" void site_024FFD60(Cpu* c) { adjust_projection_args(c, 1, 2); }
 // f4 mAspect), the projection the HD renderer draws the scene with (its matrices at camera+0x8B8,
 // +0x8F8). The aspect reaches it through view.mAspect, the fovy only through this hook: without it
 // a taller screen got the 16:9 picture cropped at the sides instead of Vert+.
-extern "C" void site_0250007C(Cpu* c) { adjust_projection_args(c, 3, 4, true); }
+extern "C" void site_0250007C(Cpu* c) {
+    aspect::g_hd_projection.store(c->r[3], std::memory_order_relaxed);  // (temporal AA's jitter, taa.h)
+    adjust_projection_args(c, 3, 4, true);
+}
 // view_setup: mDoLib_clipper::setup(f1 fovy, f2 aspect, f3 near, f4 far)
 static void stereo_clipper(Cpu* c) {
     adjust_projection_args(c, 1, 2);
@@ -278,6 +353,7 @@ static void stereo_clipper(Cpu* c) {
     c->f[2].ps0 *= 1.0f+margin;
     c->f[2].ps1 = c->f[2].ps0;
 }
+void aspect::clipper_setup_args(Cpu* c) { stereo_clipper(c); }
 extern "C" void site_024F811C(Cpu* c) { stereo_clipper(c); }
 extern "C" void site_024F8168(Cpu* c) { stereo_clipper(c); }
 // dScnName_c::setView: C_MTXPerspective (file select)
@@ -415,6 +491,7 @@ void f_02877100_orig(Cpu* c);
 namespace aspect {
 namespace {
 constexpr uint32_t kPaneFlags = 0x44, kPaneMtxDirty = 0x10, kPaneGlobal = 0x48;
+constexpr uint32_t kPaneAlpha = 0x45;
 constexpr uint32_t kPaneParent = 0x0C, kPaneChildren = 0x14, kPaneTrans = 0x1C, kPaneScale = 0x34, kPaneSize = 0x3C, kPaneName = 0x80;
 
 std::mutex g_root_mu;
@@ -458,12 +535,18 @@ bool anchor_changed(uint32_t root, bool anchor) {
 }
 
 // offsets applied to anchored panes in their last matrix calculation (root children and placed
-// roots): the draw hook tells panes the game parked off the 16:9 screen from panes we moved there
+// roots): the draw hook tells panes the game parked off the 16:9 screen from panes we moved there.
+// Returns true when the pane's matrix was built with another offset: an offset that goes back to
+// zero (the HUD constraint, a rule that stopped applying) leaves a stale matrix that must be
+// recomputed just as a new offset does; the draw hook would otherwise take it for a parked pane.
 std::unordered_map<uint32_t, std::pair<float, float>> g_offsets;
-void set_offset(uint32_t pane, float dx, float dy) {
+bool set_offset(uint32_t pane, float dx, float dy) {
     std::lock_guard<std::mutex> lk(g_root_mu);
-    if (dx == 0.0f && dy == 0.0f) g_offsets.erase(pane);
-    else g_offsets[pane] = {dx, dy};
+    if (dx == 0.0f && dy == 0.0f) return g_offsets.erase(pane) != 0;
+    auto it = g_offsets.find(pane);
+    if (it != g_offsets.end() && it->second.first == dx && it->second.second == dy) return false;
+    g_offsets[pane] = {dx, dy};
+    return true;
 }
 std::pair<float, float> offset_of(uint32_t pane) {
     std::lock_guard<std::mutex> lk(g_root_mu);
@@ -496,6 +579,12 @@ const panes::PaneRule* rule_of(uint32_t pane) {
 bool moved_root_child(const panes::PaneRule* r) {
     return r && (r->rule == panes::Rule::Hud || r->rule == panes::Rule::Projected);
 }
+// HUD-only rules follow the constrained HUD aspect; full-screen fills, frames and world markers keep
+// the picture's own aspect.
+bool hud_rule(const panes::PaneRule* r) {
+    return r && (r->rule == panes::Rule::Hud || r->rule == panes::Rule::Anchored ||
+                 r->rule == panes::Rule::Slide);
+}
 
 bool has_world_anchor(uint32_t pane, int depth = 0) {
     if (depth > 32) return false;
@@ -506,18 +595,92 @@ bool has_world_anchor(uint32_t pane, int depth = 0) {
     return false;
 }
 
+// ---- The player's own HUD layout (mods/hud_layout_parts.h; #937): parts of the HUD moved, resized or hidden, on
+// top of the anchoring. As the anchoring, only for the calculation. What each changed part was last calculated
+// with, by pane; no entry: as the game has it.
+struct PartDrawn {
+    float k = 1, shown = 1;  // its size; how much of it shows (0: not drawn)
+    bool operator==(const PartDrawn&) const = default;
+};
+std::unordered_map<uint32_t, PartDrawn> g_parts;  // (g_root_mu)
+bool set_part(uint32_t pane, const PartDrawn& d) {  // true: calculated with something else before
+    std::lock_guard<std::mutex> lk(g_root_mu);
+    if (d == PartDrawn{}) return g_parts.erase(pane) != 0;
+    auto [it, fresh] = g_parts.try_emplace(pane, d);
+    if (!fresh && it->second == d) return false;
+    it->second = d;
+    return true;
+}
+// the changed part a pane is or sits in (0: none), only looked for once a part was changed
+uint32_t part_around(uint32_t pane, PartDrawn& d) {
+    if (!mods::hud_parts_used()) return 0;
+    std::lock_guard<std::mutex> lk(g_root_mu);
+    if (g_parts.empty()) return 0;
+    for (int i = 0; i < 32 && pane; i++, pane = ld32(pane + kPaneParent))
+        if (auto it = g_parts.find(pane); it != g_parts.end()) return d = it->second, pane;
+    return 0;
+}
+// the change for a part's pane now; x, y, sx, sy: the game's own translation and scale; hkx, hky: the HUD's factors
+mods::hudparts::Change part_change(uint32_t root, uint32_t pane, int part, float x, float y, float sx, float sy,
+                                   float hkx, float hky, PartDrawn& d) {
+    const auto place = mods::hud_part_place(part);
+    // the TV's HUD; in One screen mode's Off-TV Play the GamePad's picture is the game's
+    if (!mods::hudparts::changed(place) || !(root_on_tv(root) || mods::one_screen_off_tv())) return {0, 0, 1};
+    float px = 1, py = 1;  // the parents' scale, and x, y as the game has them on its screen
+    for (uint32_t p = ld32(pane + kPaneParent); p && p != root; p = ld32(p + kPaneParent)) {
+        const float psx = (float)ldf32(p + kPaneScale), psy = (float)ldf32(p + kPaneScale + 4);
+        const auto moved = offset_of(p);  // (the parents hold their anchored places while their children calculate)
+        x = (float)ldf32(p + kPaneTrans) - moved.first + psx * x;
+        y = (float)ldf32(p + kPaneTrans + 4) - moved.second + psy * y;
+        px *= psx, py *= psy;
+    }
+    const auto c = mods::hudparts::change(part, place, sx, sy, px, py, hkx, hky);
+    d = {c.k, place.hide ? 0.f : mods::hudparts::shown(x, y)};
+    return c;
+}
+
 thread_local uint32_t t_root = 0;   // layout root whose matrices are being computed
 thread_local bool t_anchor = false; // ... and it is a TV layout at another aspect ratio
 }  // namespace
 }  // namespace aspect
+
+// a part of the HUD the player can change (hud_part_of): the anchoring, then the player's own change. Held through
+// shared_patch.h: two game threads can calculate the button cluster at once (#326).
+static void calculate_hud_part(Cpu* c, int part, bool anchor, float kx, float ky, float hkx, float hky) {
+    using namespace aspect;
+    const uint32_t pane = c->r[3];
+    const float tx = shared_patch::authored_float(pane + kPaneTrans), ty = shared_patch::authored_float(pane + kPaneTrans + 4);
+    const float sx = shared_patch::authored_float(pane + kPaneScale), sy = shared_patch::authored_float(pane + kPaneScale + 4);
+    panes::Transform t{tx, ty, sx, sy};
+    if (const panes::PaneRule* rule = anchor ? rule_of(pane) : nullptr) {
+        const float w = (float)ldf32(pane + kPaneSize) * std::fabs(sx), h = (float)ldf32(pane + kPaneSize + 4) * std::fabs(sy);
+        t = panes::apply(*rule, tx, ty, sx, sy, w, h, hud_rule(rule) ? hkx : kx, hud_rule(rule) ? hky : ky);
+    }
+    PartDrawn drawn;
+    const auto own = part_change(t_root, pane, part, tx, ty, sx, sy, anchor ? hkx : 1, anchor ? hky : 1, drawn);
+    t.x += own.dx, t.y += own.dy, t.sx *= own.k, t.sy *= own.k;
+    const bool changed = set_part(pane, drawn), offset = set_offset(pane, t.x - tx, t.y - ty);
+    if (changed || offset || t.x != tx || t.y != ty || t.sx != sx || t.sy != sy)
+        st8(pane + kPaneFlags, ld8(pane + kPaneFlags) | kPaneMtxDirty);
+    std::vector<shared_patch::Held> held;
+    if (t.x != tx) shared_patch::hold_float(held, pane + kPaneTrans, t.x);
+    if (t.y != ty) shared_patch::hold_float(held, pane + kPaneTrans + 4, t.y);
+    if (t.sx != sx) shared_patch::hold_float(held, pane + kPaneScale, t.sx);
+    if (t.sy != sy) shared_patch::hold_float(held, pane + kPaneScale + 4, t.sy);
+    if (drawn.shown < 1)
+        shared_patch::hold(held, pane + kPaneAlpha, 1, [&](uint32_t a) { return uint32_t(float(a) * drawn.shown); });
+    f_028766CC_orig(c);
+    shared_patch::release(held);
+}
 
 // Pane::CalculateMtx(this, DrawInfo&, bool parentDirty)
 static void calculate_aspect_pane(Cpu* c) {
     using namespace aspect;
     uint32_t pane = c->r[3];
     uint32_t parent = ld32(pane + kPaneParent);
-    float kx, ky;
+    float kx, ky, hkx, hky;
     factors(g_game, kx, ky);
+    hud_factors(g_game, hkx, hky);
     if (!parent) {  // a layout's root: decide for the whole tree
         uint32_t saveRoot = t_root;
         bool saveAnchor = t_anchor;
@@ -546,6 +709,7 @@ static void calculate_aspect_pane(Cpu* c) {
         t_anchor = saveAnchor;
         return;
     }
+    if (const int part = mods::hud_part_of(pane); part >= 0) return calculate_hud_part(c, part, t_anchor, kx, ky, hkx, hky);
     if (!t_anchor) {
         if (parent == t_root) set_offset(pane, 0, 0);
         f_028766CC_orig(c);
@@ -557,10 +721,11 @@ static void calculate_aspect_pane(Cpu* c) {
     const panes::PaneRule* rule = rule_of(pane);
     if (rule) {
         float w = (float)ldf32(pane + kPaneSize) * std::fabs(sx), h = (float)ldf32(pane + kPaneSize + 4) * std::fabs(sy);
-        auto t = panes::apply(*rule, tx, ty, sx, sy, w, h, kx, ky);
+        const float rkx = hud_rule(rule) ? hkx : kx, rky = hud_rule(rule) ? hky : ky;
+        auto t = panes::apply(*rule, tx, ty, sx, sy, w, h, rkx, rky);
         nx = t.x; ny = t.y; nsx = t.sx; nsy = t.sy;
     }
-    bool moved = nx != tx || ny != ty, scaled = nsx != sx || nsy != sy;
+    bool moved = nx != tx || ny != ty, scaled = nsx != sx || nsy != sy, offset_changed = false;
     // debug: WWHD_ASPECT_LOG=1 logs each moved or stretched pane once per layout root and name
     static const bool log_panes = getenv("WWHD_ASPECT_LOG") != nullptr;
     if (log_panes && (moved || scaled)) {
@@ -571,8 +736,8 @@ static void calculate_aspect_pane(Cpu* c) {
         if (seen[key]++ == 0) LOG("[aspect] %s '%s' %.1f,%.1f x%.3f,%.3f -> %.1f,%.1f x%.3f,%.3f", scaled ? "stretched" : "moved",
                                   key.c_str(), tx, ty, sx, sy, nx, ny, nsx, nsy);
     }
-    if (parent == t_root || rule) set_offset(pane, nx - tx, ny - ty);
-    if (moved || scaled) st8(pane + kPaneFlags, ld8(pane + kPaneFlags) | kPaneMtxDirty);  // recompute with the offsets
+    if (parent == t_root || rule) offset_changed = set_offset(pane, nx - tx, ny - ty);
+    if (moved || scaled || offset_changed) st8(pane + kPaneFlags, ld8(pane + kPaneFlags) | kPaneMtxDirty);  // recompute with the offsets
     if (moved) { stf32(pane + kPaneTrans, nx); stf32(pane + kPaneTrans + 4, ny); }
     if (scaled) { stf32(pane + kPaneScale, nsx); stf32(pane + kPaneScale + 4, nsy); }
     f_028766CC_orig(c);
@@ -584,6 +749,12 @@ extern "C" void hook_028766CC(Cpu* c) {
     // HUD fades (mods/hud_fade.h): the hearts, rupees and magic bar fade by their own alpha (+0x45), which
     // the calculation passes on to the children that inherit alpha; set only for the call
     const uint32_t pane = c->r[3];
+    if (mods::unpainted_step() && !ld32(pane + aspect::kPaneParent)) {  // the layout stays marked for the next painted step
+        if (c->r[5]) st8(pane + aspect::kPaneFlags, ld8(pane + aspect::kPaneFlags) | aspect::kPaneMtxDirty);
+        return;
+    }
+    // a pane no fade or prompt check is about (pane_name_filter.h)
+    if (pane_name_filter::skip((const char*)mem::ptr(pane + kPaneName))) return calculate_aspect_pane(c);
     const float fade = mods::hud_fade_alpha_of(pane);
     if (fade < 1.f) {
         const uint8_t a0 = ld8(pane + 0x45);
@@ -633,7 +804,9 @@ static void trace_gamepad_backdrop_pane(const char* stage, uint32_t pane) {
 // Pane::Draw(this, DrawInfo&): the render thread reports where each layout root is drawn. The
 // game thread can't tell: TV and GamePad layouts share DrawInfos and are recorded on threads that
 // don't bind the targets.
+#if WWHD_ONLINE
 namespace mods::coop::sync { bool hud_hidden(); }  // online co-op (mods/coop_sync.cpp)
+#endif
 extern "C" void hook_02877100(Cpu* c) {
     using namespace aspect;
     uint32_t pane = c->r[3];
@@ -649,11 +822,14 @@ extern "C" void hook_02877100(Cpu* c) {
         };
         if (!ld32(pane+kPaneParent)) trace(trace,pane,0);
     }
-    mods::play_context_pane(pane);  // the message's parts, the Picto Box screens... (returns at once unless wanted)
+    // a pane no play-context, hiding or prompt check is about (pane_name_filter.h)
+    const bool plain = pane_name_filter::skip((const char*)mem::ptr(pane + kPaneName));
+    if (!plain || mods::play_context_logs_panes())
+        mods::play_context_pane(pane);  // the message's parts, the Picto Box screens... (returns at once unless wanted)
     {
         // the game's HUD parts the port hides: a faded-out heart / rupee / magic display, the button cluster
         // while the touch controls show the context buttons (only TV layouts: the GamePad keeps its own)
-        const int hide = mods::hud_pane_hide(pane);
+        const int hide = plain ? 0 : mods::hud_pane_hide(pane);
         if (hide == 1) return;
         if (hide == 2) {
             uint32_t root = pane;
@@ -661,11 +837,20 @@ extern "C" void hook_02877100(Cpu* c) {
             if (root != pane && root_on_tv(root)) return;
         }
     }
-    // 60 fps (generated, framegen.h): the first layout on the TV picture ends its scene (only while on)
-    if (framegen::requested() && !ld32(pane + kPaneParent)) gx2::emit(gx2::OP_FRAMEGEN_LAYOUT, {});
-    if (original()) { button_glyphs::draw_pane(c, f_02877100_orig); return; }
+    // a part the player hides, or a moved one the game slid off the screen (its position is known since its last
+    // calculation, which the game does before it draws)
+    PartDrawn part;
+    const uint32_t part_pane = part_around(pane, part);
+    if (part_pane == pane && part.shown <= 0) return;
+    // 60 fps (generated, framegen.h), FXAA before the HUD: the first layout on the TV picture ends its
+    // scene (only while one of them is on; hud_layout.h)
+    if (!ld32(pane + kPaneParent) && hud_layout::marked()) gx2::emit(gx2::OP_HUD_LAYOUT, {});
+    // (at 16:9 only the player's own HUD layout asks which screen a layout is on)
+    if (original() && !ld32(pane + kPaneParent) && mods::hud_parts_used()) gx2::emit(gx2::OP_LAYOUT_ROOT, {pane});
+    if (original()) { plain ? f_02877100_orig(c) : button_glyphs::draw_pane(c, f_02877100_orig); return; }
     uint32_t parent = ld32(pane + kPaneParent);
     if (!parent) {
+#if WWHD_ONLINE
         // online co-op: a guest sent back to the title keeps the HUD's screens (they live until shutdown): not drawn
         // until it plays again (the HUD's root holds N_TV_00 / N_Default_00 / N_DRC_00)
         if (mods::coop::sync::hud_hidden()) {
@@ -674,6 +859,7 @@ extern "C" void hook_02877100(Cpu* c) {
                 for (const char* n : {"N_TV_00", "N_Default_00", "N_DRC_00"})
                     if (!strncmp((const char*)mem::ptr(ch + kPaneName), n, 24)) return;
         }
+#endif
         gx2::emit(gx2::OP_LAYOUT_ROOT, {pane});
     } else {
         // Preserve the existing hiding rule for anchored HUD/world markers. Menu containers
@@ -682,7 +868,8 @@ extern "C" void hook_02877100(Cpu* c) {
         for (int i = 0; i < 16 && ld32(root + kPaneParent); i++) { child = root; root = ld32(root + kPaneParent); }
         bool world = !ld32(root + kPaneParent) &&
             (ldf32(root + kPaneTrans) != 0 || ldf32(root + kPaneTrans + 4) != 0) && has_world_anchor(root);
-        if (!ld32(root + kPaneParent) && root_on_tv(root) && (world || moved_root_child(rule_of(child)))) {
+        // (a changed HUD part may be drawn anywhere; part.shown knows when the game parked it)
+        if (!part_pane && !ld32(root + kPaneParent) && root_on_tv(root) && (world || moved_root_child(rule_of(child)))) {
             // where the game put it: the drawn position less every offset applied on the way down
             float gx = (float)ldf32(pane + kPaneGlobal + 12), gy = (float)ldf32(pane + kPaneGlobal + 28);
             for (uint32_t p = pane; p; p = ld32(p + kPaneParent)) {
@@ -693,7 +880,7 @@ extern "C" void hook_02877100(Cpu* c) {
             if (panes::parked_hud(gx, gy)) return;
         }
     }
-    button_glyphs::draw_pane(c, f_02877100_orig);
+    plain ? f_02877100_orig(c) : button_glyphs::draw_pane(c, f_02877100_orig);
 }
 
 // the projection matrix uploaded during `fn` is tagged: the render thread narrows it (rows x and y
@@ -707,7 +894,12 @@ static void with_tv_projection(Cpu* c, void (*fn)(Cpu*)) {
 }
 namespace aspect {
 bool tagged_projection() { return t_tag > 0; }
-void layout_root_target(uint32_t root, bool tv) { set_root_tv(root, tv); }
+void layout_root_target(uint32_t root, bool tv) {
+    // The renderers know the TV's targets by their widened shape, so never at 16:9: there, by the size of the
+    // colour target bound now (mmCB_COLOR0_TILE, mmCB_COLOR0_FRAG: its guest width and height, gx2_resources.cpp)
+    if (original() && mods::hud_parts_used()) tv = hud_layout::tv_picture(gx2::regs()[0xA030] & 0xFFFF, gx2::regs()[0xA038]);
+    set_root_tv(root, tv);
+}
 }  // namespace aspect
 
 // DrawInfo::LoadProjectionMtx(this): TV layouts are drawn into the wider screen undistorted
@@ -723,6 +915,7 @@ extern "C" void hook_028F8250(Cpu* c) { with_tv_projection(c, f_028F8250_orig); 
 void aspect::ss_reset() {
     std::lock_guard<std::mutex> lk(aspect::g_root_mu);
     aspect::g_root_calc.clear();
+    aspect::g_parts.clear();
 }
 
 // Scope clipping to DrawSelf, not the subtree: a background and menu content can be siblings
@@ -787,6 +980,7 @@ bool content_clip() { return g_content_clip; }
 namespace {
 struct ParticlePane { uint32_t pane; std::string name; float dx,dy; };
 std::pair<float,float> particle_pane_offset(uint32_t pane) {
+    const uint32_t at=pane;
     float dx=0,dy=0;
     for(unsigned depth=0;pane && depth<32;++depth,pane=ld32(pane+aspect::kPaneParent)) {
         const auto offset=aspect::offset_of(pane);
@@ -798,12 +992,22 @@ std::pair<float,float> particle_pane_offset(uint32_t pane) {
                 float(ldf32(parent+aspect::kPaneGlobal+20))*offset.second;
         } else { dx+=offset.first;dy+=offset.second; }
     }
+    // inside a part the player resized: how far the size moved the pane from where it would be
+    aspect::PartDrawn part;
+    if(const uint32_t p=aspect::part_around(at,part);p && p!=at) {
+        const float grown=1-1/part.k;
+        dx+=(float(ldf32(at+aspect::kPaneGlobal+12))-float(ldf32(p+aspect::kPaneGlobal+12)))*grown;
+        dy+=(float(ldf32(at+aspect::kPaneGlobal+28))-float(ldf32(p+aspect::kPaneGlobal+28)))*grown;
+    }
     return {dx,dy};
 }
 // HUD particles are separate from the layout draw tree. Follow the source pane's ancestors
 // explicitly so a sparkle emitted by a child inherits the counter/heart/magic fade as well.
-float particle_pane_fade(uint32_t pane) {
-    float alpha=1.f;
+float particle_pane_fade(uint32_t pane, float& size) {
+    aspect::PartDrawn part;
+    aspect::part_around(pane,part);
+    size=part.k;
+    float alpha=part.shown;
     for(unsigned depth=0;pane && depth<32;++depth,pane=ld32(pane+aspect::kPaneParent))
         alpha*=mods::hud_fade_alpha_of(pane);
     return alpha;
@@ -855,9 +1059,13 @@ extern "C" void hook_02704D2C(Cpu* c) {
 // The shared 2D/3D particle factory returns pooled emitters. Bind at creation,
 // before later UI queries can reuse the same coordinate for another pane.
 extern "C" void f_025A847C_orig(Cpu*);
+#if WWHD_ONLINE
 namespace mods::coop { void particle(Cpu* c); }  // online co-op: Link's particles, for the other players
+#endif
 extern "C" void hook_025A847C(Cpu* c) {
+#if WWHD_ONLINE
     mods::coop::particle(c);
+#endif
     const uint32_t group=c->r[4],position=c->r[6];
     ParticlePane source{};bool found=false;
     if(group>=7 && group<=10 && position) {
@@ -884,7 +1092,7 @@ extern "C" void hook_0282D9C0(Cpu* c) {
     const uint32_t group=ld8(emitter+0x262);
     if (group<7 || group>10) { f_0282D9C0_orig(c); return; }
     const float x=ldf32(emitter+0x22c), y=ldf32(emitter+0x230);
-    float dx=0,dy=0,fade=1.f;
+    float dx=0,dy=0,fade=1.f,size=1.f;
     {
         std::lock_guard<std::mutex> lock(particle_mu);
         const auto key=particle_key(x,y);
@@ -898,7 +1106,7 @@ extern "C" void hook_0282D9C0(Cpu* c) {
         if(bound!=particle_bindings.end()) {
             const auto& source=bound->second.source;
             if(aspect::name_of(source.pane)==source.name) {
-                fade=particle_pane_fade(source.pane);
+                fade=particle_pane_fade(source.pane,size);
                 const auto offset=particle_pane_offset(source.pane);
                 dx=offset.first-source.dx;
                 dy=source.dy-offset.second;
@@ -915,11 +1123,18 @@ extern "C" void hook_0282D9C0(Cpu* c) {
         if(fade<1.f)st8(emitter+0x247,alpha);
     };
     float kx,ky; aspect::factors(aspect::game(),kx,ky);
-    if (kx==1 && ky==1 && dx==0 && dy==0) { draw(); return; }
+    if (kx==1 && ky==1 && dx==0 && dy==0 && size==1) { draw(); return; }
     uint32_t saved[8];
     for (unsigned i=0;i<8;++i) saved[i]=ld32(projection+4*i);
+    if (size!=1) {  // a sparkle on a part the player resized: as large as the part, around its emitter
+        dx+=x*(1-size);dy+=y*(1-size);
+    }
     stf32(projection+12,float(ldf32(projection+12))+float(ldf32(projection))*dx);
     stf32(projection+28,float(ldf32(projection+28))+float(ldf32(projection+20))*dy);
+    if (size!=1) {
+        stf32(projection,float(ldf32(projection))*size);
+        stf32(projection+20,float(ldf32(projection+20))*size);
+    }
     for (unsigned i=0;i<4;++i) {
         stf32(projection+4*i,float(ldf32(projection+4*i))/kx);
         stf32(projection+16+4*i,float(ldf32(projection+16+4*i))/ky);

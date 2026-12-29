@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import notebook_model as base  # noqa: E402
 
 BuildError = base.BuildError
-MAX_SOURCE = 8 * 1024 * 1024
+MAX_SOURCE = 64 * 1024 * 1024  # static_model_validation.h kMaxSourceBytes
+MAX_ARCHIVE = 32 * 1024 * 1024  # kMaxArchiveBytes: a detailed model's 23 MiB of pictures, its vertices and the shaders
 MAX_VERTICES = 4096
 MAX_TRIANGLES = 8192
 VERSION = 2
@@ -78,6 +79,13 @@ def png(data):
     return base.decode_png(data)
 
 
+def png_size(data):
+    require(data[:8] == b'\x89PNG\r\n\x1a\n' and len(data) >= 33 and data[12:16] == b'IHDR', 'expected PNG texture')
+    w, h = struct.unpack_from('>II', data, 16)
+    require(0 < w <= HIGH_SIDE and 0 < h <= HIGH_SIDE and w % 64 == 0 and h % 8 == 0, 'texture dimensions must be multiples of 64 by 8, at most %d' % HIGH_SIDE)
+    return w, h
+
+
 def matrix_mul(a, b):
     return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
 
@@ -105,7 +113,7 @@ def node_matrix(node):
 
 
 def read_glb(path):
-    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source: data = source.read(MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
     version, length = struct.unpack_from('<II', data, 4)
@@ -202,7 +210,9 @@ def read_glb(path):
 MAX_MATERIALS = 16
 MAX_PRIMITIVES = 32
 MAX_TEXTURE_BYTES = 1024 * 1024  # all colour textures of one model, decoded RGBA8 (one 512 x 512 texture)
-KINDS = ('opaque', 'mask')
+KINDS = ('opaque', 'mask', 'blend', 'add')
+# a model with "detail": "high" (static_model_validation.h kHigh: Nintendo's own largest object models)
+HIGH_VERTICES, HIGH_TRIANGLES, HIGH_SIDE = 24576, 16384, 2048
 
 
 class Part:
@@ -229,12 +239,16 @@ def plain_material(material):
     return isinstance(material, dict) and material.get('alphaMode', 'OPAQUE') == 'OPAQUE' and material.get('doubleSided', False) is False
 
 
-def read_parts(path):
+def read_parts(path, high=False):
     """A rigid model with 1 to 16 materials. Each material has one embedded PNG base colour texture; each
     triangle primitive uses one material (several primitives may share one). Material kinds: opaque
-    (alphaMode OPAQUE) and cut-out (alphaMode MASK, alphaCutoff); a doubleSided material's faces are drawn
-    from both sides (the writer adds a mirrored back copy, lit from its own side)."""
-    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+    (alphaMode OPAQUE), cut-out (alphaMode MASK, alphaCutoff) and blended (alphaMode BLEND; extras "blend": "add"
+    for light, multi_material.py BLEND_KINDS); a doubleSided material's faces are drawn
+    from both sides (the writer adds a mirrored back copy, lit from its own side).
+    high: a model with "detail": "high" (HIGH_* limits). The runtime has decoded, checked and compressed its
+    pictures already, so only their sizes are read here."""
+    max_vertices, max_triangles = (HIGH_VERTICES, HIGH_TRIANGLES) if high else (MAX_VERTICES, MAX_TRIANGLES)
+    require(os.path.getsize(path) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
     with open(path, 'rb') as source: data = source.read(MAX_SOURCE + 1)
     require(len(data) >= 28 and data[:4] == b'glTF', 'expected GLB')
     version, length = struct.unpack_from('<II', data, 4)
@@ -272,7 +286,7 @@ def read_parts(path):
         a = doc['accessors'][integer(index)]
         require(a.get('type') == shape and a.get('componentType') in components and not a.get('normalized') and 'sparse' not in a, 'unsupported accessor')
         count = integer(a['count'], 1)
-        require(count <= (MAX_TRIANGLES * 3 if shape == 'SCALAR' else MAX_VERTICES), 'accessor count exceeds limit')
+        require(count <= (max_triangles * 3 if shape == 'SCALAR' else max_vertices), 'accessor count exceeds limit')
         v, body = view(a['bufferView']); offset = integer(a.get('byteOffset', 0))
         code, size = {5126: ('f',4),5123:('H',2),5125:('I',4),5121:('B',1)}[a['componentType']]
         width = {'VEC3':3,'VEC2':2,'SCALAR':1}[shape]; packed = width * size
@@ -294,8 +308,13 @@ def read_parts(path):
         label = 'material %d (%s)' % (mi, material.get('name', 'unnamed')) if isinstance(material, dict) else 'material %d' % mi
         require(isinstance(material, dict), label + ': invalid material')
         mode = material.get('alphaMode', 'OPAQUE')
-        require(mode != 'BLEND', label + ': blended transparency (alphaMode BLEND) is not supported; use MASK for cut-out leaves, fences and foliage cards, or OPAQUE')
-        require(mode in ('OPAQUE', 'MASK'), label + ': unknown alphaMode')
+        require(mode in ('OPAQUE', 'MASK', 'BLEND'), label + ': unknown alphaMode')
+        # a blended material (soft glows, beams, light spots): the texture's alpha blends it over what is behind;
+        # extras {"blend": "add"} adds its light instead (multi_material.py BLEND_KINDS)
+        extras = material.get('extras', {})
+        blend = extras.get('blend', 'alpha') if isinstance(extras, dict) else 'alpha'
+        require(blend in ('alpha', 'add'), label + ': extras blend must be "alpha" or "add"')
+        require(mode == 'BLEND' or not (isinstance(extras, dict) and 'blend' in extras), label + ': extras blend needs alphaMode BLEND')
         cutoff = material.get('alphaCutoff', 0.5)
         require(mode == 'MASK' or 'alphaCutoff' not in material, label + ': alphaCutoff needs alphaMode MASK')
         require(type(cutoff) in (int, float) and 0 < cutoff < 1, label + ': alphaCutoff must lie between 0 and 1')
@@ -310,7 +329,8 @@ def read_parts(path):
         require(isinstance(texture, dict) and type(texture.get('source')) is int and 0 <= texture['source'] < len(images), label + ': invalid texture')
         image = texture['source']
         if image not in used_images: used_images.append(image)
-        out_materials.append(Material(material.get('name', ''), used_images.index(image), 'mask' if mode == 'MASK' else 'opaque', float(cutoff), double))
+        kind = 'mask' if mode == 'MASK' else ('add' if blend == 'add' else 'blend') if mode == 'BLEND' else 'opaque'
+        out_materials.append(Material(material.get('name', ''), used_images.index(image), kind, float(cutoff), double))
     require(all(i in used_images for i in range(len(images))), 'every embedded image must be used by a material')
     require(used_textures == set(range(len(textures))), 'every texture must be used by a material')
     image_data, texture_bytes = [], 0
@@ -318,9 +338,9 @@ def read_parts(path):
         image = images[index]
         require(isinstance(image, dict) and image.get('mimeType') == 'image/png' and 'uri' not in image, 'image %d: embedded PNG required' % index)
         _, body = view(image['bufferView'])
-        w, h, _ = png(body)
+        w, h = png_size(body) if high else png(body)[:2]
         texture_bytes += w * h * 4
-        require(texture_bytes <= MAX_TEXTURE_BYTES, 'the textures of one model may take at most 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)')
+        require(high or texture_bytes <= MAX_TEXTURE_BYTES, 'the textures of one model may take at most 1 MiB (for example one 512 x 512, four 256 x 256 or sixteen 128 x 128 textures)')
         image_data.append(body)
     nodes, scenes = doc.get('nodes',[]), doc.get('scenes',[])
     require(len(scenes) == 1 and doc.get('scene',0) == 0, 'one active scene required')
@@ -343,7 +363,8 @@ def read_parts(path):
     for pi, prim in enumerate(prims):
         require(isinstance(prim, dict) and prim.get('mode',4) == 4 and not prim.get('targets') and not prim.get('extensions'), 'primitive %d: indexed triangles required' % pi)
         att = prim.get('attributes', {})
-        require(set(att) == {'POSITION','NORMAL','TEXCOORD_0'}, 'primitive %d: POSITION, NORMAL, TEXCOORD_0 required' % pi)
+        # vertex colours (COLOR_0, COLOR_1, ...) are allowed and not drawn: the game's shaders take colour and alpha from the texture
+        require({k for k in att if not k.startswith('COLOR_')} == {'POSITION','NORMAL','TEXCOORD_0'}, 'primitive %d: POSITION, NORMAL, TEXCOORD_0 required' % pi)
         require(type(prim.get('material')) is int and 0 <= prim['material'] < len(materials), 'primitive %d: needs one of the model\'s materials' % pi)
         pos = accessor(att['POSITION'],'VEC3',(5126,)); normals = accessor(att['NORMAL'],'VEC3',(5126,)); uv = accessor(att['TEXCOORD_0'],'VEC2',(5126,)); indices = accessor(prim['indices'],'SCALAR',(5121,5123,5125))
         require(len(pos) == len(normals) == len(uv), 'primitive %d: attribute counts differ' % pi)
@@ -351,8 +372,8 @@ def read_parts(path):
         # a double-sided material draws a mirrored back copy of its faces: they count twice toward the limits
         sides = 2 if out_materials[prim['material']].double_sided else 1
         vertices += sides * len(pos); triangles += sides * (len(indices) // 3); authored += len(indices) // 3
-        require(vertices <= MAX_VERTICES, 'the visible mesh has more than %d vertices (all primitives together; double-sided faces count twice)' % MAX_VERTICES)
-        require(triangles <= MAX_TRIANGLES, 'the visible mesh has more than %d triangles (all primitives together; double-sided faces count twice)' % MAX_TRIANGLES)
+        require(vertices <= max_vertices, 'the visible mesh has more than %d vertices (all primitives together; double-sided faces count twice)' % max_vertices)
+        require(triangles <= max_triangles, 'the visible mesh has more than %d triangles (all primitives together; double-sided faces count twice)' % max_triangles)
         placed = [tuple(100 * (sum(transform[r][k]*p[k] for k in range(3))+transform[r][3]) for r in range(3)) for p in pos]
         transformed = []
         for n in normals:
@@ -364,11 +385,13 @@ def read_parts(path):
         used_materials.add(prim['material'])
         parts.append(Part(placed, transformed, uv, indices, prim['material']))
     require(used_materials == set(range(len(materials))), 'every material must be used by a visible primitive')
-    w, h, _ = base.decode_png(image_data[0])
+    w, h = struct.unpack_from('>II', image_data[0], 16)
     info = {'vertices': sum(len(p.pos) for p in parts), 'triangles': authored, 'drawn_triangles': triangles, 'texture_width': w, 'texture_height': h,
             'materials': len(out_materials), 'textures': len(image_data), 'texture_bytes': texture_bytes,
             'cutout_materials': sum(m.kind == 'mask' for m in out_materials)}
-    return Parts(parts, out_materials, image_data), info
+    result = Parts(parts, out_materials, image_data)
+    result.sources = list(used_images)  # each image's index in the GLB (the runtime's compressed "image<n>")
+    return result, info
 
 
 def inspect(path):
@@ -434,18 +457,25 @@ def validate_bfres(data, identity, vertex_count, index_count):
     require(f.u32(surface + 0x20) == width * height * 4 and 0 <= f.rel(texture + 0xB0) <= len(data) - width * height * 4, 'output texture span invalid')
 
 
-def build(game, glb_path, identity, out, collision_out=None):
+def build(game, glb_path, identity, out, collision_out=None, textures=None):
+    """textures: a detailed model's compressed pictures (the runtime's file, actor_textures_bc.h pack): its colour
+    textures go in as they are (BC1/BC3 with smaller copies) and the HIGH_* limits apply."""
     require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}', identity) is not None, 'invalid archive identity')
     try:
         import collision_mesh
         with open(glb_path, 'rb') as source: source_bytes = source.read(MAX_SOURCE + 1)
-        require(len(source_bytes) <= MAX_SOURCE, 'GLB exceeds 8 MiB')
+        require(len(source_bytes) <= MAX_SOURCE, 'GLB exceeds 64 MiB')
         # Parse exactly the bytes hashed below, even if the author saves the
         # source again while the converter is running.
         with tempfile.TemporaryDirectory() as directory:
             snapshot = os.path.join(directory, 'source.glb')
             with open(snapshot, 'wb') as target: target.write(source_bytes)
-            glb,info,collision=collision_mesh.read_static(snapshot, collision=collision_out is not None)
+            glb,info,collision=collision_mesh.read_static(snapshot, collision=collision_out is not None, high=textures is not None)
+        pictures = None
+        if textures is not None:
+            import skinned_actor_model
+            pictures = dict(skinned_actor_model.read_pictures(textures))
+            with open(textures, 'rb') as source: pictures_bytes = source.read(MAX_ARCHIVE + 1)
     except (KeyError, IndexError, TypeError, ValueError, OverflowError, struct.error, RecursionError) as exc: raise BuildError('malformed GLB: '+str(exc)) from exc
     multi = not isinstance(glb, tuple)  # Parts (the module may run as __main__: no isinstance on its classes)
     # materials that ask for the island's own ground texture (island_texture.py): read from the player's room archive
@@ -471,6 +501,10 @@ def build(game, glb_path, identity, out, collision_out=None):
     with open(__file__, 'rb') as source: converter_source = source.read()
     with open(collision_mesh.__file__, 'rb') as source: collision_source = source.read()
     sources = [str(VERSION).encode(),converter_source,collision_source]
+    if pictures is not None:
+        import skinned_actor_model
+        with open(skinned_actor_model.__file__, 'rb') as source: sources.append(source.read())
+        sources.append(pictures_bytes)
     if multi:
         # Several materials: the opaque + cut-out template, the writer and the material copier it shares
         # with the building converter.
@@ -498,10 +532,10 @@ def build(game, glb_path, identity, out, collision_out=None):
     # Reuse only a complete, byte-verified cache for these exact inputs. Never
     # trust a metadata key alone: interrupted writes and damaged archives rebuild.
     try:
-        require(os.path.getsize(out) <= 16 * 1024 * 1024, 'cached archive oversized')
+        require(os.path.getsize(out) <= MAX_ARCHIVE, 'cached archive oversized')
         require(os.path.getsize(out+'.json') <= 4096, 'cached metadata oversized')
         with open(out+'.json') as source: cached = json.load(source)
-        with open(out,'rb') as source: packed = source.read(16 * 1024 * 1024 + 1)
+        with open(out,'rb') as source: packed = source.read(MAX_ARCHIVE + 1)
         expected = all(cached.get(key) == value for key,value in info.items())
         if collision_out:
             require(os.path.getsize(collision_out) == len(collision), 'cached collision size mismatch')
@@ -514,10 +548,11 @@ def build(game, glb_path, identity, out, collision_out=None):
         pass
     if multi:
         import multi_material
-        bfres=multi_material.build_bfres(template,glb,identity)
+        bfres=multi_material.build_bfres(template,glb,identity,pictures=pictures)
     else:
         bfres=build_bfres(template,glb,identity)
     packed=base.yaz0_stored(base.sarc({identity+'.bfres':bfres,identity+'.sharcfb':shaders}))
+    require(len(packed) <= MAX_ARCHIVE, 'the converted model is larger than %d MiB' % (MAX_ARCHIVE >> 20))
     info.update(archive_bytes=len(packed),archive_sha256=hashlib.sha256(packed).hexdigest())
     def publish(path, data):
         directory = os.path.dirname(os.path.abspath(path))
@@ -543,17 +578,17 @@ def build(game, glb_path, identity, out, collision_out=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--glb',required=True); parser.add_argument('--inspect',action='store_true'); parser.add_argument('--game'); parser.add_argument('--identity'); parser.add_argument('--out'); parser.add_argument('--collision-out'); parser.add_argument('--shoreline',action='store_true'); parser.add_argument('--shoreline-material',choices=('foam','water','pond','river','waterfall','lava'),default='foam')
+    parser.add_argument('--glb',required=True); parser.add_argument('--inspect',action='store_true'); parser.add_argument('--game'); parser.add_argument('--identity'); parser.add_argument('--out'); parser.add_argument('--collision-out'); parser.add_argument('--shoreline',action='store_true'); parser.add_argument('--textures'); parser.add_argument('--shoreline-material',choices=('foam','water','pond','river','waterfall','lava'),default='foam')
     args=parser.parse_args()
     try:
         if args.inspect: result=inspect(args.glb)
         else:
             require(all((args.game,args.identity,args.out)),'--game, --identity and --out required')
             if args.shoreline:
-                require(not args.collision_out,'shoreline is collision-free')
+                require(not args.collision_out and not args.textures,'shoreline is collision-free and standard')
                 import shoreline_model
                 result=shoreline_model.build(args.game,args.glb,args.identity,args.out,args.shoreline_material)
-            else: result=build(args.game,args.glb,args.identity,args.out,args.collision_out)
+            else: result=build(args.game,args.glb,args.identity,args.out,args.collision_out,args.textures)
     except (BuildError,OSError) as exc: parser.exit(1,'actor_model: '+str(exc)+'\n')
     print(json.dumps(result,sort_keys=True))
 

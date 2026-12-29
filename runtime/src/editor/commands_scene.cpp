@@ -2,6 +2,9 @@
 // walking paths, triggers, the native version, copy and paste of scenes and their steps, and previews in
 // the game. No game dependencies: the fly camera and the preview go through Host.
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -10,9 +13,12 @@
 #include <string>
 #include <vector>
 
+#include "../mods/mod_stages_scenes.h"
 #include "../mods/story_world_manifest.h"
+#include "../mods/mod_game_bgm.h"
 #include "commands.h"
 #include "scenes.h"
+#include "demo_camera_import.h"
 #include "demo_tracks.h"
 #include "demo_names.h"
 
@@ -180,6 +186,21 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         if (ok) r["trigger"] = trigger;
         return r;
     }
+    if (command == "list_game_music") {  // the game's tracks a music step's bgm names (mod_game_bgm.h)
+        const std::string has = text(p, "has");
+        Value& list = r["tracks"];
+        list.type = Value::Array;
+        for (const auto& t : mod_game_bgm::kTracks)
+            if (has.empty() || std::string(t.name).find(has) != std::string::npos) {
+                Value e;
+                e["name"] = std::string(t.name);
+                e["id"] = double(t.id);
+                list.array.push_back(e);
+            }
+        r["note"] = "a scene's music step plays one: {\"type\": \"music\", \"bgm\": NAME, \"action\": \"start\"}; action stop with fade_frames fades the game's music out";
+        ok = true;
+        return r;
+    }
     if (command == "add_scene_step") {
         Package* pkg = package(p, why);
         if (!pkg) return r;
@@ -205,6 +226,9 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             if (v.type == Value::Null) steps.front().object.erase(k);
             else steps.front()[k] = v;
         }
+        // a music step given a game track (bgm) plays that, not the default mod cue
+        if (text(p, "type") == "music" && p.get("fields").get("bgm").type == Value::String && p.get("fields").get("cue").type == Value::Null)
+            steps.front().object.erase("cue");
         const size_t count = sc->get("steps").array.size();
         size_t at = count ? count - 1 : 0;  // before the scene's last step (its end)
         if (p.get("at").type == Value::Number) {
@@ -424,6 +448,83 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             if (ok) { r["lane"] = lane; r["frame"] = int(frame); r["value"] = value; }
             return r;
         }
+        if (command == "set_demo_keys" || command == "set_demo_events") {
+            // many keys of many lanes, and many events, in one change (one undo step): a scene from a script or another tool
+            const bool replace = p.get("replace").boolean;
+            const bool keys = command == "set_demo_keys" && p.get("lanes").type != Value::Null, events = p.get("events").type != Value::Null;
+            if (command == "set_demo_events" && !events) return why = "\"events\": [{list, actor?, event}, ...]", r;
+            if (!keys && !events) return why = "\"lanes\" (and/or \"events\")", r;
+            unsigned count = 0, added = 0;
+            demo_change(events && !keys ? "Demo events" : "Demo keys", [&](Value& st, std::string& w) {
+                return (!keys || demo_set_keys(st, p.get("lanes"), replace, count, w)) && (!events || demo_add_events(st, p.get("events"), replace, added, w));
+            });
+            if (ok) {
+                if (keys) r["keys"] = int(count);
+                if (events) r["events"] = int(added);
+            }
+            return r;
+        }
+        if (command == "import_demo_camera") {
+            // a camera animated in Blender: its GLB's camera node as the demo's camera lanes (demo_camera_import.h)
+            const std::string file = text(p, "file");
+            std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+            if (file.empty() || !in) return why = "\"file\": a .glb with an animated camera (" + (file.empty() ? std::string("none given") : "can't read " + file) + ")", r;
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (bytes.size() > (64u << 20)) return why = "the GLB is over 64 MiB", r;
+            DemoCameraImport opt;
+            opt.camera = text(p, "camera");
+            if (p.get("distance").type == Value::Number) opt.distance = p.get("distance").number;
+            if (!(opt.distance >= 10 && opt.distance <= 100000)) return why = "\"distance\" is 10..100000 game units", r;
+            if (p.get("start").type == Value::Number) opt.start = unsigned(std::max(0.0, p.get("start").number));
+            if (p.get("origin").type != Value::Null) {
+                WorldPoint o;
+                if (!point_of(p.get("origin"), o)) return why = "\"origin\" is {x, y, z}: where the GLB's origin is, in the demo's coordinates", r;
+                opt.origin = {o.x, o.y, o.z};
+            }
+            DemoCameraKeys keys;
+            if (!demo_camera_from_glb(bytes, opt, keys, why)) return r;
+            Value lanes;
+            auto lane = [&](const char* name, const std::vector<std::pair<unsigned, std::array<double, 3>>>& ks) {
+                Value& l = lanes[name];
+                l["keys"].type = Value::Array;
+                for (const auto& [f, v] : ks) {
+                    Value k, pt;
+                    pt["x"] = std::round(v[0] * 10) / 10, pt["y"] = std::round(v[1] * 10) / 10, pt["z"] = std::round(v[2] * 10) / 10;
+                    k["frame"] = double(f), k["value"] = pt;
+                    l["keys"].array.push_back(k);
+                }
+                l["curve"] = p.get("curve").type == Value::String ? p.get("curve").text : std::string("linear");
+            };
+            lane("camera.eye", keys.eye);
+            lane("camera.target", keys.target);
+            if (keys.fovy > 0) {  // the camera's field of view (a glTF camera's yfov), held over the move
+                Value& l = lanes["camera.fovy"];
+                l["keys"].type = Value::Array;
+                for (unsigned f : {keys.eye.front().first, keys.eye.back().first}) {
+                    Value k;
+                    k["frame"] = double(f), k["value"] = std::round(keys.fovy * 10) / 10;
+                    l["keys"].array.push_back(k);
+                    if (keys.eye.front().first == keys.eye.back().first) break;
+                }
+            }
+            unsigned count = 0;
+            const bool replace = p.get("replace").type == Value::Bool ? p.get("replace").boolean : true;
+            demo_change("Demo camera from " + keys.camera, [&](Value& st, std::string& w) {
+                if (keys.frames > unsigned(st.get("frames").number))
+                    return w = "the camera's move ends at frame " + std::to_string(keys.frames) + ", after the demo's " +
+                               std::to_string(int(st.get("frames").number)) + " frames: lengthen the demo (edit_scene_step frames) or give an earlier \"start\"", false;
+                return demo_set_keys(st, lanes, replace, count, w);
+            });
+            if (ok) {
+                r["camera"] = keys.camera;
+                r["keys"] = int(keys.eye.size());
+                r["frames"] = int(keys.frames);
+                if (keys.fovy > 0) r["fovy"] = std::round(keys.fovy * 10) / 10;
+                r["note"] = "eye and target keys at the GLB's keyframes (30 frames a second), the target " + std::to_string(int(opt.distance)) +
+                            " units ahead; GLB metres are 100 game units, \"origin\" moves them";
+            }
+            return r;
+        }
         if (command == "move_demo_key") {
             const unsigned to = unsigned(std::max(0.0, p.get("to").number));
             demo_change("Move demo key " + lane, [&](Value& st, std::string& w) { return demo_move_key(st, lane, frame, to, w); });
@@ -602,9 +703,50 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         Package* pkg = package(p, why);
         if (!pkg) return r;
         if (!host_) return why = "the game is not running", r;
+        if (scene.rfind("stage:", 0) == 0) {
+            // a stage's own shot: the game's actor orders it when its switch comes on, as in play (the game's event
+            // manager plays it, not the scene runner): test mode, Link in the stage
+            std::vector<mod_stages::Stage> stages;
+            if (!mod_stages::parse(pkg->manifest, stages, why)) return r;
+            for (const auto& st : stages)
+                for (const auto& sc : mod_stages::stage_scenes(st)) {
+                    if (sc.id != scene) continue;
+                    if (sc.preview_switch < 0) return why = "it can't be previewed from the editor: " + sc.why_not, r;
+                    if (!host_->test_mode()) return why = "only in test mode (test_mode on): it turns the stage switch that orders it on", r;
+                    if (!host_->set_stage_switch(pkg->mod, unsigned(sc.preview_switch), true, why)) return r;
+                    r["scene"] = scene;
+                    r["source"] = "stage_event";
+                    r["switch"] = double(sc.preview_switch);
+                    r["note"] = "stage switch " + std::to_string(sc.preview_switch) + " is on: the " + sc.actor_kind +
+                                " orders " + sc.event + " and the game plays it (scene_state: game.event); set_stage_switch on false closes it again";
+                    if (!why.empty()) r["queued"] = true, why.clear();
+                    ok = true;
+                    return r;
+                }
+            return why = "no stage scene \"" + scene + "\" (list_scenes lists them)", r;
+        }
         if (host_->playing()) return why = "Stop first: a scene preview starts from the editor's view", r;
         const Value* s = by_id(pkg->manifest.get("scenes"), scene);
         if (!s) return why = "no scene \"" + scene + "\"", r;
+        {  // it plays where Link is: a scene whose trigger names its place (its characters are there) needs him there
+            const Value& trig = s->get("trigger");
+            if (trig.get("stage").type == Value::String) {
+                Location want;
+                want.stage = trig.get("stage").text;
+                want.room = trig.get("room").type == Value::Number ? int(trig.get("room").number) : 0;
+                std::string w;
+                const Place here = host_->link();
+                const bool room_given = trig.get("room").type == Value::Number;
+                if (here.valid && resolve_warp_stage(want, host_->mod_stages(), w) &&
+                    (here.stage != want.stage || (room_given && here.room != want.room))) {
+                    std::string place = "{\"stage\": \"" + trig.get("stage").text + "\"";
+                    if (room_given) place += ", \"room\": " + std::to_string(want.room);
+                    place += "}";
+                    return why = "scene " + scene + " plays at its trigger's place (" + trig.get("stage").text + (room_given ? " room " + std::to_string(want.room) : "") +
+                                 "), where its characters are; Link is in " + here.stage + " room " + std::to_string(here.room) + ": warp there first (warp with " + place + ")", r;
+                }
+            }
+        }
         Value play = *s;
         bool declared = false;
         if (p.get("from").type != Value::Null || p.get("to").type != Value::Null) {
@@ -645,8 +787,10 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
             r["note"] = "the edited steps play; the native version plays after the package is saved and the game starts again";
         // what its demo steps can't show (the status line says so while the scene plays)
         Value warnings = arr();
+        const Place at = host_->link();  // where Link stands now (the demo starts from there)
+        const WorldPoint standing{at.position.x, at.position.y, at.position.z};
         for (const auto& st : play.get("steps").array)
-            for (const auto& w : demo_warnings(st)) warnings.array.push_back(Value(w));
+            for (const auto& w : demo_warnings(st, at.valid ? &standing : nullptr)) warnings.array.push_back(Value(w));
         if (!warnings.array.empty()) {
             r["warnings"] = warnings;
             r["note"] = "Plays, but not in the picture: " + warnings.array.front().text + (warnings.array.size() > 1 ? " (and " + std::to_string(warnings.array.size() - 1) + " more)" : "");
@@ -673,6 +817,24 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         else if (what == "particles") named(particle_names());
         else if (what == "link_modes")
             for (const char* m : link_mode_names()) items.array.push_back(Value(std::string(m)));
+        else if (what == "link_faces") {
+            // Link's own player faces by number (daPyFace, his face table's btp + btk of LkAnm): the decomp's names where
+            // it has one; every number 0..172 works ("own": his own face again)
+            static const std::pair<int, const char*> kNamed[] = {{0, "TMABAA (his normal blink)"}, {2, "TMABAB"}, {3, "TMABAC"}, {4, "TMABACB"}, {6, "TMABACC"},
+                {9, "TMABAE"}, {14, "TMABAF"}, {15, "TMABAG"}, {16, "TMABAH"}, {18, "TMABAJ_TEYORIME (eyes together)"}, {64, "TDAMDASH (hurt dash)"},
+                {146, "TMABAH_TABEKOBE"}, {162, "TDASHKAZE (into the wind)"}, {163, "TIYAYA"}};
+            Value own;
+            own["face"] = std::string("own");
+            own["label"] = std::string("his own face again");
+            items.array.push_back(own);
+            for (const auto& [n, name] : kNamed) {
+                if (!q.empty() && !matches_query(std::string(name) + " " + std::to_string(n), q)) continue;
+                Value v;
+                v["face"] = double(n);
+                v["label"] = std::string(name);
+                items.array.push_back(v);
+            }
+        }
         else if (what == "actors") {
             // our short list, the residents and game objects the editor knows, then every other stage actor
             // name of the game's object name table (shown by its name)
@@ -729,6 +891,27 @@ Value Session::dispatch_scene(const std::string& command, const Value& p, std::s
         if (!host_) return why = "the game is not running", r;
         if (!host_->scene_control(command == "stop_scene", why)) return r;
         r["requested"] = true;
+        ok = true;
+        return r;
+    }
+    if (command == "answer_scene") {
+        // the preview waits at a message or a choice for the player: this is the player's press
+        if (!host_) return why = "the game is not running", r;
+        const Value st = host_->scene_state();
+        if (!st.get("playing").boolean) return why = "no scene is playing (preview_scene first)", r;
+        unsigned option = 0;
+        if (p.get("option").type != Value::Null) {
+            const Value& o = p.get("option");
+            if (o.type != Value::Number || o.number < 1 || o.number > 8 || o.number != std::floor(o.number)) return why = "option is 1..8 (the choice's options, 1 the first)", r;
+            option = unsigned(o.number);
+            const size_t count = st.get("options").array.size();
+            if (st.get("step_kind").string() != "choice") return why = "the scene is not at a choice (scene_state's step_kind is " + st.get("step_kind").string("none") + "): answer_scene without option goes on", r;
+            if (count && option > count) return why = "this choice has " + std::to_string(count) + " option(s)", r;
+        }
+        if (!host_->answer_scene(option, why)) return r;
+        r["requested"] = true;
+        if (option) r["option"] = int(option);
+        r["next"] = "scene_state: the step it goes on to";
         ok = true;
         return r;
     }

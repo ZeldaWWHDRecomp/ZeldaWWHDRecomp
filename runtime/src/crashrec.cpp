@@ -30,14 +30,18 @@
 namespace crashrec {
 namespace {
 
-constexpr char kMagic[8] = {'W', 'W', 'H', 'D', 'I', 'N', 'P', '1'};
+// INP2 (issue #858) adds the menu buttons to each record; an INP1 recording still plays (without them)
+constexpr char kMagic[8] = {'W', 'W', 'H', 'D', 'I', 'N', 'P', '2'};
+constexpr char kMagic1[8] = {'W', 'W', 'H', 'D', 'I', 'N', 'P', '1'};
 struct Record {
     uint32_t seq;
     uint8_t pad, touch, virt, unused;  // virt: input::kVirt* (Jump, moon jump); 0 in older records
     uint32_t buttons;
     float lx, ly, rx, ry, tx, ty;
+    uint32_t menu_on, menu_off;        // input::PadState::menu_on / menu_off (INP2)
 };
-static_assert(sizeof(Record) == 36, "record layout");
+static_assert(sizeof(Record) == 44, "record layout");
+constexpr size_t kRecordV1 = 36;
 
 std::string auto_dir() {
     std::string d = ss::states_dir() + "/auto";
@@ -60,6 +64,7 @@ bool g_save_pending = false;
 // replay
 int g_replay = 0;                // automatic state being replayed (0: none)
 FILE* g_play = nullptr;
+size_t g_play_record = sizeof(Record);  // the recording's record size (INP1: kRecordV1)
 bool g_play_started = false;
 uint64_t g_replay_at = 1500;
 
@@ -157,7 +162,9 @@ void service() {
         g_play_started = true;
         g_play = fopen(input_path(g_replay).c_str(), "rb");
         char m[8] = {};
-        if (!g_play || fread(m, 1, 8, g_play) != 8 || memcmp(m, kMagic, 8) != 0) {
+        const bool read = g_play && fread(m, 1, 8, g_play) == 8;
+        g_play_record = read && memcmp(m, kMagic1, 8) == 0 ? kRecordV1 : sizeof(Record);
+        if (!read || (memcmp(m, kMagic, 8) != 0 && memcmp(m, kMagic1, 8) != 0)) {
             LOG("[crashrec] no input recording %s; loading the state only", input_path(g_replay).c_str());
             if (g_play) fclose(g_play);
             g_play = nullptr;
@@ -199,18 +206,20 @@ input::PadState read(int pad) {
     if (g_replay) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_play && ss::last_load_frame() != 0) {
-            Record r;
-            if (fread(&r, sizeof r, 1, g_play) == 1) {
+            Record r{};
+            if (fread(&r, g_play_record, 1, g_play) == 1) {
                 if (r.pad == pad) {
                     input::PadState p;
                     p.buttons = r.buttons;
                     p.lx = r.lx; p.ly = r.ly; p.rx = r.rx; p.ry = r.ry;
                     p.touch = r.touch != 0;
                     p.virt = r.virt;
+                    p.menu_on = r.menu_on;
+                    p.menu_off = r.menu_off;
                     p.tx = r.tx; p.ty = r.ty;
                     return p;
                 }
-                fseek(g_play, -(long)sizeof r, SEEK_CUR);  // the other pad's read comes first: not ours yet
+                fseek(g_play, -(long)g_play_record, SEEK_CUR);  // the other pad's read comes first: not ours yet
             } else {
                 LOG("[crashrec] replay: recorded input ended, live input from now on");
                 fclose(g_play);
@@ -230,6 +239,8 @@ input::PadState read(int pad) {
             r.touch = p.touch;
             r.virt = (uint8_t)p.virt;
             r.buttons = p.buttons;
+            r.menu_on = p.menu_on;
+            r.menu_off = p.menu_off;
             r.lx = p.lx; r.ly = p.ly; r.rx = p.rx; r.ry = p.ry;
             r.tx = p.tx; r.ty = p.ty;
             fwrite(&r, sizeof r, 1, g_rec);

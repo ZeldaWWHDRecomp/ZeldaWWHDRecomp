@@ -38,6 +38,9 @@ public class SetupActivity extends Activity {
     private Button restore;
     private android.widget.CheckBox codeMods;
     private TextView codeModsDetail;
+    private android.widget.RadioButton recompVersion, decompVersion;
+    private android.widget.CheckBox startDecomp;
+    private TextView versionTitle, recompDetail, decompDetail;
     private android.widget.CheckBox models;
     private TextView modelsDetail;
     private Button cancelModels;
@@ -52,7 +55,9 @@ public class SetupActivity extends Activity {
     private volatile boolean checkingFolder;
     private String pickerJob;
     private String shaderWarmJob;
-    private static final int FOLDER = 10, ARCHIVE = 11, IMAGE = 12, DISC = 13, COMMON = 14, RESTORE = 15, SEED = 16;
+    private static final int FOLDER = 10, ARCHIVE = 11, IMAGE = 12, DISC = 13, COMMON = 14, RESTORE = 15, SEED = 16, SYNC = 17;
+    private android.widget.CheckBox syncFolder;
+    private TextView syncFolderDetail;
     static final String EXTRA_SHOW_SETUP = "org.wwhdrecomp.wwhd.SHOW_SETUP";
 
     /** A game is ready: an active phone build that needs no rebuild and no setup in progress, or the
@@ -131,10 +136,10 @@ public class SetupActivity extends Activity {
                 (state == null && Intent.ACTION_MAIN.equals(getIntent().getAction()) &&
                 !getIntent().getBooleanExtra(EXTRA_SHOW_SETUP, false) && readyToPlay())) {
             launchingGame = true;
-            CrashReports.offer(this, () -> {
+            CrashReports.offer(this, () -> syncThenPlay(() -> {
                 startActivity(QuestActivity.gameIntent(this));
                 finish();
-            });
+            }));
             return;
         }
         CrashReports.offer(this);
@@ -168,7 +173,7 @@ public class SetupActivity extends Activity {
         detail.setPadding(0, gap / 2, 0, gap);
         layout.addView(detail);
         // Play first: once a game is ready it is the main action
-        play = button(layout, getString(R.string.setup_play), () -> startActivity(QuestActivity.gameIntent(this)));
+        play = button(layout, getString(R.string.setup_play), () -> syncThenPlay(() -> startActivity(QuestActivity.gameIntent(this))));
         button(layout, "Share log", () -> LogShare.share(this));
         play.setTextSize(20);
         play.setTextColor(0xFFFFFFFF);
@@ -210,6 +215,42 @@ public class SetupActivity extends Activity {
         codeModsDetail.setText(R.string.setup_code_mods_detail);
         codeModsDetail.setPadding(0, 0, 0, gap);
         layout.addView(codeModsDetail);
+        // the desktop setup's "Which version of the game to build" (docs/decomp-build.md, GameVersion): the recompiled
+        // version (the default) or the decomp version, one line each. An install from before the choice has both
+        // ("both"): the version that starts is preselected and "Start the decomp version instead" stays until the
+        // player taps one (a tap on the preselected one chooses it too: click listeners, not check changes)
+        versionTitle = new TextView(this);
+        versionTitle.setText(R.string.setup_version_title);
+        versionTitle.setTextSize(16);
+        layout.addView(versionTitle);
+        android.widget.RadioGroup versions = new android.widget.RadioGroup(this);
+        recompVersion = new android.widget.RadioButton(this);
+        recompVersion.setId(android.view.View.generateViewId());
+        recompVersion.setText(R.string.setup_recomp);
+        recompVersion.setTextSize(16);
+        versions.addView(recompVersion);
+        recompDetail = new TextView(this);
+        recompDetail.setText(R.string.setup_recomp_detail);
+        versions.addView(recompDetail);
+        decompVersion = new android.widget.RadioButton(this);
+        decompVersion.setId(android.view.View.generateViewId());
+        decompVersion.setText(R.string.setup_decomp);
+        decompVersion.setTextSize(16);
+        versions.addView(decompVersion);
+        decompDetail = new TextView(this);
+        decompDetail.setText(R.string.setup_decomp_detail);
+        versions.addView(decompDetail);
+        versions.check((AndroidGame.startDecompChosen(this) ? decompVersion : recompVersion).getId());
+        recompVersion.setOnClickListener(view -> chooseVersion(GameVersion.RECOMP));
+        decompVersion.setOnClickListener(view -> chooseVersion(GameVersion.DECOMP));
+        layout.addView(versions);
+        startDecomp = new android.widget.CheckBox(this);
+        startDecomp.setText(R.string.setup_decomp_start);
+        startDecomp.setTextSize(16);
+        startDecomp.setChecked(AndroidGame.startDecompChosen(this));
+        startDecomp.setOnCheckedChangeListener((view, checked) -> chooseStartDecomp(checked));
+        startDecomp.setPadding(0, 0, 0, gap);
+        layout.addView(startDecomp);
         // the desktop setup's optional "Preparing shaders: models" step
         models = new android.widget.CheckBox(this);
         models.setText(R.string.setup_models);
@@ -221,6 +262,17 @@ public class SetupActivity extends Activity {
         modelsDetail.setText(R.string.setup_models_detail);
         modelsDetail.setPadding(0, 0, 0, gap);
         layout.addView(modelsDetail);
+        // Sync folder (SyncFolder): an extra copy of the saves and randomizer settings in a folder of the player's
+        syncFolder = new android.widget.CheckBox(this);
+        syncFolder.setText(R.string.sync_folder);
+        syncFolder.setTextSize(16);
+        syncFolder.setChecked(SyncFolder.on(this));
+        syncFolder.setOnClickListener(view -> chooseSyncFolder(syncFolder.isChecked()));
+        layout.addView(syncFolder);
+        syncFolderDetail = new TextView(this);
+        syncFolderDetail.setPadding(0, 0, 0, gap);
+        layout.addView(syncFolderDetail);
+        showSyncFolder();
         details = new Button(this, null, android.R.attr.borderlessButtonStyle);
         details.setText(R.string.setup_details_show);
         layout.addView(details);
@@ -300,36 +352,16 @@ public class SetupActivity extends Activity {
         importSeed.setOnClickListener(view -> { shownDialog.dismiss(); pick(SEED); });
     }
 
-    /** Import a seed: the chosen output folder is checked like a game folder, then a setup job copies it privately,
-     *  and the setup worker keeps only its files that differ from the installed game (tools/android/ondevice_setup.py
-     *  seed_import), checks and builds it; the game plays it from its next start, with its own saves. */
+    /** Import a seed: the chosen output folder of the official randomizer (AndroidRandomizer.importJob, the same job the
+     *  game's Settings > Randomizer starts); the game plays it from its next start, with its own saves. */
     private void importSeed(Uri uri) {
         if (checkingFolder) return;
         checkingFolder = true;
         android.content.Context context = getApplicationContext();
         new Thread(() -> {
             String refusal = null;
-            try {
-                AndroidGame.Selection current = AndroidGame.selected(context);
-                if (current == null || current.game == null) throw new java.io.IOException("No installed game");
-                SetupFolderCheck.Result found = SetupImport.checkFolder(context, uri,
-                    android.provider.DocumentsContract.getTreeDocumentId(uri));
-                if (!found.usable()) refusal = folderMessage(found);
-                else {
-                    if (!replaceable(SetupStore.current(context))) throw new Exception("Pause setup before changing input");
-                    context.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    synchronized (SetupJobCleanup.CREATION) {
-                        String id = UUID.randomUUID().toString().replace("-", "");
-                        File job = SetupStore.job(context, id);
-                        JSONObject source = new JSONObject().put("schema", 1).put("kind", "folder").put("uri", uri.toString())
-                            .put("seed_import", new JSONObject().put("installed", current.game.getAbsolutePath()));
-                        if (found.kind == SetupFolderCheck.Kind.SUBFOLDER) source.put("document", found.document);
-                        SetupStore.write(new File(job, "source.json"), source);
-                        SetupStore.write(new File(job, "host.json"), new JSONObject().put("schema", 1).put("state", "selected"));
-                        SetupStore.select(context, id);
-                    }
-                }
-            } catch (Exception failure) { refusal = "Import a seed: " + failure.getMessage(); }
+            try { AndroidRandomizer.importJob(context, uri); }
+            catch (Exception failure) { refusal = "Import a seed: " + failure.getMessage(); }
             String refused = refusal;
             runOnUiThread(() -> {
                 checkingFolder = false;
@@ -339,33 +371,51 @@ public class SetupActivity extends Activity {
         }, "wwhd-rando-import").start();
     }
 
+    /** Make it: AndroidRandomizer.makeJob (the same job the game's Settings > Randomizer starts). */
     private void makeRandomized(String preset, String seed, String permalink) {
         new Thread(() -> {
             String message = null;
-            try {
-                AndroidGame.Selection current = AndroidGame.selected(this);
-                if (current == null || current.game == null) throw new java.io.IOException("No installed game");
-                if (!permalink.isEmpty()) AndroidRandomizer.run(this, "load-permalink", permalink);
-                else {
-                    AndroidRandomizer.run(this, "preset", preset);
-                    if (seed.isEmpty()) AndroidRandomizer.run(this, "new-seed");
-                    else AndroidRandomizer.run(this, "set-seed", seed);
-                }
-                synchronized (SetupJobCleanup.CREATION) {
-                    String id = UUID.randomUUID().toString().replace("-", "");
-                    File job = SetupStore.job(this, id);
-                    SetupStore.write(new File(job, "source.json"), new org.json.JSONObject().put("schema", 1)
-                        .put("kind", "installed").put("path", current.game.getAbsolutePath()));
-                    SetupStore.write(new File(job, "host.json"), new org.json.JSONObject().put("schema", 1).put("state", "selected"));
-                    SetupStore.select(this, id);
-                }
-            } catch (Exception failure) { message = failure.getMessage(); }
+            try { AndroidRandomizer.makeJob(this, preset, seed, permalink); }
+            catch (Exception failure) { message = failure.getMessage(); }
             String shown = message;
             runOnUiThread(() -> {
                 if (shown != null) android.widget.Toast.makeText(this, "Randomized game: " + shown, android.widget.Toast.LENGTH_LONG).show();
                 else control(SetupService.RESUME);
             });
         }, "wwhd-rando-make").start();
+    }
+
+    /** The version choice: remembered; a different one rebuilds a finished setup now, as the Code mods switch does
+     *  (the game built before stays playable until the new one is ready, and when its build fails). The decomp
+     *  version plays no randomized game: with a randomized game's job selected, the game as it is is built
+     *  (RandomizedGames.follow). */
+    private void chooseVersion(String version) {
+        new Thread(() -> {
+            try {
+                AndroidGame.chooseVersion(this, version);
+                AndroidGame.followChoice(this, AndroidRandomizer.replaceable(SetupStore.current(this)));
+                File job = SetupStore.current(this);
+                File host = job == null ? null : new File(job, "host.json");
+                if (host != null && host.isFile() && SetupStore.read(host).optString("state").equals("complete") &&
+                        AndroidGame.needsRebuild(this))
+                    runOnUiThread(() -> {
+                        try { SetupService.start(this, null); }
+                        catch (Exception failure) { status.setText("Tap Resume to continue setup: " + failure.getMessage()); }
+                    });
+            } catch (Exception failure) {
+                runOnUiThread(() -> status.setText("The version choice could not be saved: " + failure.getMessage()));
+            }
+        }, "wwhd-game-version").start();
+    }
+
+    /** An install with both versions (from before the choice): which one starts, from the next game start. */
+    private void chooseStartDecomp(boolean start) {
+        new Thread(() -> {
+            try { AndroidGame.chooseStartDecomp(this, start); }
+            catch (Exception failure) {
+                runOnUiThread(() -> status.setText("The version choice could not be saved: " + failure.getMessage()));
+            }
+        }, "wwhd-start-decomp").start();
     }
 
     /** The Code mods switch: remembered for the next build; a finished setup builds again now (the
@@ -474,14 +524,7 @@ public class SetupActivity extends Activity {
         else if (progress >= 0) { bar.setIndeterminate(false); bar.setProgress(progress); }
     }
 
-    private boolean replaceable(File job) throws Exception {
-        if (job == null) return true;
-        File host = new File(job, "host.json");
-        if (!host.isFile()) return true;
-        String state = SetupStore.read(host).optString("state");
-        return state.equals("selected") || state.equals("failed") || state.equals("complete") ||
-            (state.equals("paused") && new File(job, "manual-pause.json").isFile());
-    }
+    private boolean replaceable(File job) throws Exception { return AndroidRandomizer.replaceable(job); }
 
     private void pick(int request) {
         try {
@@ -508,8 +551,111 @@ public class SetupActivity extends Activity {
         } catch (Exception failure) { actionMessage = "Cannot choose input: " + failure.getMessage(); }
     }
 
+    // ---- Sync folder (SyncFolder, SaveSync)
+    private void showSyncFolder() {
+        if (syncFolder == null) return;
+        boolean on = SyncFolder.on(this);
+        syncFolder.setChecked(on);
+        String text = getString(R.string.sync_folder_detail);
+        if (on) text += "\n" + getString(R.string.sync_folder_chosen, SyncFolder.folderName(this));
+        String last = SyncFolder.status(this);
+        if (on && !last.isEmpty()) text += "\n" + last;
+        syncFolderDetail.setText(text);
+    }
+
+    private void chooseSyncFolder(boolean on) {
+        if (!on) {
+            SyncFolder.turnOff(this);
+            android.widget.Toast.makeText(this, R.string.sync_folder_off, android.widget.Toast.LENGTH_LONG).show();
+            showSyncFolder();
+            return;
+        }
+        syncFolder.setChecked(false);  // on once a folder is chosen
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.putExtra(SetupPicker.EXTRA_SHOW_ADVANCED, true);
+        intent.putExtra(SetupPicker.EXTRA_SHOW_ADVANCED_LEGACY, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { startActivityForResult(intent, SYNC); }
+        catch (Exception failure) {
+            android.widget.Toast.makeText(this, "No folder picker: " + failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void syncFolderChosen(Uri uri) {
+        try { SyncFolder.choose(this, uri); }
+        catch (Exception failure) {
+            android.widget.Toast.makeText(this, "Cannot use this folder: " + failure.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            showSyncFolder();
+            return;
+        }
+        showSyncFolder();
+        // the first sync right away (an empty folder: copied out only; saves there already: the newer per file, conflicts asked)
+        syncThenPlay(null);
+    }
+
+    private volatile boolean syncing;
+
+    /** With the option on: a sync, conflicts asked, then then (null: none). It never keeps the game from starting:
+     *  any failure is a note and the game starts with the phone's saves. */
+    private void syncThenPlay(Runnable then) {
+        if (!SyncFolder.on(this) || syncing) { if (then != null) then.run(); return; }
+        syncing = true;
+        android.content.Context context = getApplicationContext();
+        new Thread(() -> {
+            SaveSync.Report[] report = new SaveSync.Report[1];
+            SyncFolder.Outcome outcome = SyncFolder.runNow(context, true, null, report);
+            runOnUiThread(() -> {
+                if (outcome == SyncFolder.Outcome.DONE && report[0] != null && !report[0].pending.isEmpty() && !isFinishing() && !isDestroyed())
+                    askConflicts(report[0].pending, 0, new java.util.HashMap<>(), then);
+                else finishSync(outcome, report[0], then);
+            });
+        }, "wwhd-sync-folder").start();
+    }
+
+    private void askConflicts(java.util.List<SaveSync.Conflict> conflicts, int i, java.util.Map<String, SaveSync.Decision> chosen, Runnable then) {
+        if (i >= conflicts.size()) {
+            android.content.Context context = getApplicationContext();
+            new Thread(() -> {
+                SaveSync.Report[] report = new SaveSync.Report[1];
+                SyncFolder.Outcome outcome = SyncFolder.runNow(context, false, chosen, report);
+                runOnUiThread(() -> finishSync(outcome, report[0], then));
+            }, "wwhd-sync-folder").start();
+            return;
+        }
+        SaveSync.Conflict c = conflicts.get(i);
+        java.text.DateFormat format = java.text.DateFormat.getDateTimeInstance();
+        String phone = c.phoneModified > 0 ? format.format(new java.util.Date(c.phoneModified)) : "?";
+        String folder = c.folderModified > 0 ? format.format(new java.util.Date(c.folderModified)) : "?";
+        String what = c.path.endsWith("cking.sav") ? (c.pair.equals("save") ? "Your save" :
+            c.pair.startsWith("save-mod-") ? "A mod's own save" : "A randomized game's save") +
+            " (" + c.pair + "/" + c.path + ")" : c.pair + "/" + c.path;
+        Runnable next = () -> askConflicts(conflicts, i + 1, chosen, then);
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.sync_folder_conflict_title)
+            .setMessage(getString(c.first ? R.string.sync_folder_first : R.string.sync_folder_conflict, what, phone, folder))
+            .setPositiveButton(R.string.sync_folder_keep_phone, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.PHONE)); next.run(); })
+            .setNegativeButton(R.string.sync_folder_keep_folder, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.FOLDER)); next.run(); })
+            .setNeutralButton(R.string.sync_folder_keep_both, (d, w) -> { chosen.put(c.key, new SaveSync.Decision(c, SaveSync.Choice.BOTH)); next.run(); })
+            .setCancelable(false).show();
+    }
+
+    private void finishSync(SyncFolder.Outcome outcome, SaveSync.Report report, Runnable then) {
+        syncing = false;
+        if (report != null && (!report.ok() || !report.keptBoth.isEmpty() || then == null))
+            android.widget.Toast.makeText(this, "Sync folder: " + report.summary(), android.widget.Toast.LENGTH_LONG).show();
+        else if (outcome == SyncFolder.Outcome.BUSY && then == null)
+            android.widget.Toast.makeText(this, "Sync folder: the copy is made once the game is closed.", android.widget.Toast.LENGTH_LONG).show();
+        showSyncFolder();
+        if (then != null) then.run();
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == SYNC) {
+            if (result == RESULT_OK && data != null && data.getData() != null) syncFolderChosen(data.getData());
+            else showSyncFolder();
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         try {
             actionMessage = null;
@@ -607,16 +753,7 @@ public class SetupActivity extends Activity {
         }, "wwhd-setup-folder-check").start();
     }
 
-    private String folderMessage(SetupFolderCheck.Result found) {
-        switch (found.kind) {
-            case SUBFOLDER: return getString(R.string.setup_folder_subfolder, found.path);
-            case INSIDE_GAME: return getString(R.string.setup_folder_inside, found.path);
-            case NOT_THIS_GAME: return found.path.isEmpty() ? getString(R.string.setup_folder_not_game_here) :
-                getString(R.string.setup_folder_not_game, found.path);
-            case SEVERAL: return getString(R.string.setup_folder_several, found.path);
-            default: return getString(R.string.setup_folder_none);
-        }
-    }
+    private String folderMessage(SetupFolderCheck.Result found) { return AndroidRandomizer.folderMessage(this, found); }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("picker_job", pickerJob);
@@ -701,6 +838,13 @@ public class SetupActivity extends Activity {
                     event.has("fraction") ? (int)(1000 * event.optDouble("fraction")) : -1);
                 else if (step.equals("translate")) phase(getString(R.string.setup_translating), getString(R.string.setup_leave_detail), -1);
                 else if (step.equals("link") || step.equals("activate")) phase(getString(R.string.setup_finishing), null, -1);
+                else if (step.equals("decomp")) {  // the decomp version's build (tools/android/decomp_android.py's events)
+                    int total = event.optInt("total"), done = Math.min(total, event.optInt("done"));
+                    String detail = event.optString("detail", "");
+                    phase(getString(R.string.setup_decomp_building),
+                        detail.isEmpty() ? getString(R.string.setup_leave_detail) : detail,
+                        total > 0 ? (int)(1000L * done / total) : -1);
+                }
                 else phase(getString(R.string.setup_extracting), getString(R.string.setup_leave_detail), -1);
                 return;
             }
@@ -709,6 +853,10 @@ public class SetupActivity extends Activity {
                 if (reason.equals(ModelsStep.SCREEN_REASON)) {
                     phase(getString(R.string.setup_paused_screen), getString(WwhdActivity.gameLoaded() ?
                         R.string.setup_models_game_open : R.string.setup_paused_screen_detail), -2);
+                    return;
+                }
+                if (reason.equals(SetupRestartPolicy.REASON)) {  // (#999) Android ended setup again and again
+                    phase(getString(R.string.setup_stopped_killed), host.optString("error"), -2);
                     return;
                 }
                 if (reason.equals("heat")) {
@@ -824,6 +972,21 @@ public class SetupActivity extends Activity {
                     codeMods.setChecked(!codeMods.isChecked());
                     codeMods.setOnCheckedChangeListener((view, checked) -> chooseCodeMods(checked));
                 }
+                show(versionTitle, phoneSetup);
+                show(recompVersion, phoneSetup);
+                show(recompDetail, phoneSetup);
+                show(decompVersion, phoneSetup);
+                show(decompDetail, phoneSetup);
+                recompVersion.setEnabled(!working);
+                decompVersion.setEnabled(!working);
+                String version = AndroidGame.chosenVersion(SetupActivity.this);
+                boolean both = version.equals(GameVersion.BOTH);
+                // "Start the decomp version instead": only an install with both versions, once the decomp one is built
+                String decompState = both ? AndroidGame.decompState(SetupActivity.this) : null;
+                show(startDecomp, phoneSetup && both);
+                startDecomp.setEnabled(!working && "built".equals(decompState));
+                setTextIfChanged(decompDetail, getString(R.string.setup_decomp_detail) +
+                    (decompState != null && !"built".equals(decompState) ? "\n\n" + decompState : ""));
                 // a heat pause offers Continue only once the device has cooled down (#277)
                 boolean heatHot = hostName.equals("paused") && hostState != null &&
                     hostState.optString("reason").equals("heat") && !hostState.optBoolean("cooled");
@@ -908,6 +1071,7 @@ public class SetupActivity extends Activity {
         super.onResume();
         if (status == null) return; // launcher is waiting for the crash-share decision
         refresh.run();
+        showSyncFolder();
         new Thread(() -> {
             try {
                 File job = SetupStore.current(this);

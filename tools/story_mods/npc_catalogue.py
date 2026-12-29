@@ -97,10 +97,20 @@ def actors_in(stage, room, d, out):
             out.append((stage, room, layer, name, round(x), round(z)))
 
 
+def language_pack(base):
+    """the 2D pack the names are read from: a game has permanent_2d_<Region><Language>.pack files (UsEnglish
+    on the USA disc, EuEnglish and others on the European one, JpJapanese on the Japanese one); English first"""
+    folder = os.path.join(base, 'Pack')
+    packs = [n for n in os.listdir(folder) if re.fullmatch(r'permanent_2d_(Us|Eu|Jp)[A-Za-z]+\.pack', n)]
+    if not packs:
+        raise OSError('no permanent_2d_<Region><Language>.pack in ' + folder)
+    return os.path.join(folder, min(packs, key=lambda n: (not n.endswith('English.pack'), n)))
+
+
 def read_game(game, stages):
     base = os.path.join(game, 'content', 'Common')
     msgs = {}
-    with open(os.path.join(base, 'Pack', 'permanent_2d_UsEnglish.pack'), 'rb') as fh:
+    with open(language_pack(base), 'rb') as fh:
         for name, data in shaderprep.sarc(fh.read()):
             if name.startswith('message'):
                 for n2, d2 in shaderprep.walk(data, name):
@@ -187,10 +197,20 @@ def main():
         raise
     doc = {'catalogue_local': 1, 'npcs': npcs}
     if args.out:
-        tmp = args.out + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as fh:
+        import tempfile
+        folder = os.path.dirname(os.path.abspath(args.out))
+        handle, tmp = tempfile.mkstemp(prefix=os.path.basename(args.out) + '.', suffix='.tmp', dir=folder)  # this process's own
+        with os.fdopen(handle, 'w', encoding='utf-8') as fh:
             json.dump(doc, fh, indent=1, ensure_ascii=False)
-        os.replace(tmp, args.out)
+        import time
+        for attempt in range(100):  # as notebook_model.replace_file: Windows refuses a rename over a file in use for a moment
+            try:
+                os.replace(tmp, args.out)
+                break
+            except PermissionError:
+                if attempt == 99:
+                    raise
+                time.sleep(0.01)
     if args.list:
         for r in recipes:
             for e in r['npcs']:

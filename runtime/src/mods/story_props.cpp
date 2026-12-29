@@ -3,6 +3,7 @@
 #include "story_props.h"
 #include "native_actor_profiles.h"
 #include "native_actor_carry.h"
+#include "native_texture_refresh.h"
 #include "story_items.h"
 #include "guest_addr.h"
 #include "runtime.h"
@@ -20,7 +21,7 @@ std::vector<Declaration> declarations;std::map<uint32_t,uint32_t> cylinders;
 void(*original)(Cpu*,uint32_t)=nullptr;uint32_t(*invoke)(Cpu*,uint32_t,std::initializer_list<uint32_t>)=nullptr;
 uint32_t profile=0;bool installed=false,carry_bridge=false;std::function<void(uint32_t,uint32_t)> retired;
 TextureApply texture_apply;
-const uint32_t create=GC(0x024D09B8),destroy=GC(0x024D09BC),execute=GC(0x024D09C0),draw=GC(0x024D09C4),model_texture_update=GC(0x027F50F8),damaged=GC(0x024CC004),set=GC(0x0200E240);
+const uint32_t create=GC(0x024D09B8),destroy=GC(0x024D09BC),execute=GC(0x024D09C0),draw=GC(0x024D09C4),damaged=GC(0x024CC004),set=GC(0x0200E240);
 struct DrawScope {uint32_t actor=0,model=0,pid=0;Declaration* declaration=nullptr;};
 thread_local DrawScope active_draw;
 bool heap_trace(){const char*v=std::getenv("WWHD_MOD_ACTOR_HEAPS");return v&&std::strcmp(v,"1")==0;}
@@ -74,11 +75,10 @@ void execute_hook(Cpu*c){const uint32_t a=c->r[3];Declaration*d=find(a);if(!d){i
     if(d->texture_pending){if(!apply_texture(c,*d,a)){d->quarantined=true;c->r[3]=1;trace(*d,a,"texture-restore-rejected");return;}d->texture_pending=false;}
     mask(a);remember(d,a);original(c,execute);const Cpu returned=*c;if(find(a)==d)mask(a);*c=returned;
 }
-void model_texture_update_hook(Cpu*c){
-    const uint32_t model=c->r[3];
-    // Native viewCalc refreshes every private material reference. Its caller
-    // submits those materials immediately after this synchronous call returns.
-    original(c,model_texture_update);const Cpu returned=*c;
+// Observer of the shared refresh hook (native_texture_refresh.h), after the native original:
+// native viewCalc refreshes every private material reference and its caller
+// submits those materials immediately after this synchronous call returns.
+void model_texture_refreshed(Cpu*c,uint32_t model){
     const DrawScope scope=active_draw;
     // The native refresh has restored its own original references. If the
     // ready-only rebind fails, that frame uses the native original material;
@@ -90,7 +90,6 @@ void model_texture_update_hook(Cpu*c){
         scope.declaration->quarantined=true;
         trace(*scope.declaration,scope.actor,"texture-draw-rejected");
     }
-    *c=returned;
 }
 void draw_hook(Cpu*c){const uint32_t a=c->r[3];Declaration*d=find(a,false);
     if(!d){if(reserved(a)){c->r[3]=1;return;}original(c,draw);return;}
@@ -171,15 +170,16 @@ bool texture_heap(uint32_t actor,uint32_t& begin,uint32_t& end){return address(a
 void configure(void(*o)(Cpu*,uint32_t),uint32_t(*call)(Cpu*,uint32_t,std::initializer_list<uint32_t>),uint32_t guest,std::function<void(uint32_t,uint32_t)> notify){original=o;invoke=call;profile=guest;retired=std::move(notify);native_actor_profiles::configure(o,call);carry_bridge=native_actor_carry::configure(o,call);if(!declarations.empty()||editor_allowed)native_actor_carry::register_guard("props",deny_lift,trace_lift);}
 bool install(const std::function<std::string(uint32_t)>&owner,const std::function<void(uint32_t,void(*)(Cpu*))>&replace){if(installed)return true;if((declarations.empty()&&!editor_allowed)||!original||!invoke){LOG("[native_prop] install failed: declarations or native bridge unavailable");return false;}if(!native_actor_profiles::valid_storage(profile)){LOG("[native_prop] install failed: profile storage %08X outside snapshot runtime region",profile);return false;}if(!native_actor_profiles::available(owner)){LOG("[native_prop] install failed: shared native profile hook conflict");return false;}
     std::vector<std::pair<uint32_t,void(*)(Cpu*)>> hooks={{create,create_hook},{destroy,delete_hook},{execute,execute_hook},{damaged,break_hook},{set,set_hook}};
-    if(std::any_of(declarations.begin(),declarations.end(),[](const Declaration&d){return d.spec.texture_token!=0;})){
-        hooks.push_back({draw,draw_hook});hooks.push_back({model_texture_update,model_texture_update_hook});
-    }
+    const bool textured=std::any_of(declarations.begin(),declarations.end(),[](const Declaration&d){return d.spec.texture_token!=0;});
+    if(textured)hooks.push_back({draw,draw_hook});
     for(const auto&h:hooks){const auto conflict=owner(h.first);if(!conflict.empty()){LOG("[native_prop] install failed: hook %08X owned by %s",h.first,conflict.c_str());return false;}}
+    if(textured&&!native_texture_refresh::available(owner)){LOG("[native_prop] install failed: hook %08X owned by %s",native_texture_refresh::address(),owner(native_texture_refresh::address()).c_str());return false;}
     if(!carry_bridge||!native_actor_carry::available(owner)||!native_actor_carry::register_guard("props",deny_lift,trace_lift)){LOG("[native_prop] install failed: shared carry guard conflict");return false;}
     const uint32_t native=GD(0x101D2B1C);if(ld32(native+0x10)!=kClassBytes){LOG("[native_prop] install failed: native class size %u expected %u",ld32(native+0x10),kClassBytes);return false;}
     std::memcpy(mem::ptr(profile),mem::ptr(native),kProfileBytes);st16(profile+8,kProfile);
     if(!native_actor_profiles::add(kProfile,profile)||!native_actor_profiles::install(owner,replace)){LOG("[native_prop] install failed: reserved profile registration rejected");return false;}
     if(!native_actor_carry::install(owner,replace))return false;
+    if(textured){native_texture_refresh::configure(original);if(!native_texture_refresh::add(model_texture_refreshed)||!native_texture_refresh::install(owner,replace)){LOG("[native_prop] install failed: shared texture refresh unavailable");return false;}}
     for(const auto&h:hooks)replace(h.first,h.second);installed=true;return true;
 }
 }

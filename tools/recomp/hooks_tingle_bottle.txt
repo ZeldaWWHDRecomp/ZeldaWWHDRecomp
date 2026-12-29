@@ -1,0 +1,5 @@
+# The Tingle Bottle without Miiverse (issue #859; mods/tingle_bottle.cpp): using it no longer waits for Miiverse in
+# silence; the game's "can't use it" sound and a notice say why, and the bottle stays.
+# builds: USA, EU, JP
+023EF7CC  # daPy_lk_c::checkNewItemChange(this, btn): item 0x21 (Tingle Bottle) refused before its event is ordered
+0203C118  # OpMgr post: a letter sent from the Picto Box's pictographs (026C6A78) gets the same notice

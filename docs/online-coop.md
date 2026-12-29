@@ -7,6 +7,19 @@ port with their own copy of the game. One player hosts, the others join.
 The online co-op code comes from [Galvakron's ZeldaWWHDRecompMP](https://github.com/Galvakron/ZeldaWWHDRecompMP)
 (MPL-2.0), co-op work by Galvakron and AsadSi.
 
+## Building it
+
+Online co-op (played directly or through a server) is only in builds made for it; a normal build has none of it.
+Translate the game code with the online hooks, into its own folder, and configure with `WWHD_ONLINE=ON`:
+
+```sh
+python3 tools/recomp/recomp.py game/code/cking.rpx build-online/gen --online-hooks
+cmake -S . -B build-online -DCMAKE_BUILD_TYPE=Release -DGEN_DIR=$PWD/build-online/gen -DWWHD_ONLINE=ON
+cmake --build build-online -j 4
+```
+
+The server is built along with it (`build-online/server/wwhd-online-server`).
+
 ## Before you start: privacy
 
 Online co-op connects your game to the other players' games, directly or through a server. **Played
@@ -51,7 +64,7 @@ pause menu.
 The host's UDP port (7777 unless you change it) must be reachable from the other players. On a VPN such as
 Tailscale nothing else is needed. The status line shows who is connected; **Go to** takes you to a friend.
 
-**Through a server** (builds made with `WWHD_ONLINE=ON`): choose **Through a server** and enter the address
+**Through a server**: choose **Through a server** and enter the address
 of a `wwhd-online-server` you or a friend runs. Everyone on the server sees the others nearby; to play
 together, form a party:
 

@@ -65,6 +65,16 @@ int main() {
     d[GP_STAGES + 3 * GP_STAGE_SIZE + 3] = 0xDF & ~0x20;
     assert(met("chests_drc"));
     d[GP_STAGE_NO] = 0xFF;
+    // Grandma's basement chest: chest 5 of stage table 0x0B (LinkUG's takara2), not the Windfall jail maze's (0) and
+    // the House of Wealth's (3) the fork's check needed; also while still in the basement (the working copy)
+    d[GP_STAGES + 0x0B * GP_STAGE_SIZE + 3] = 0x09;
+    assert(!met("grandma_chest"));
+    d[GP_STAGES + 0x0B * GP_STAGE_SIZE + 3] = 0x20;
+    assert(met("grandma_chest"));
+    d[GP_STAGES + 0x0B * GP_STAGE_SIZE + 3] = 0;
+    d[GP_STAGE_NO] = 0x0B, d[GP_STAGE_COPY + 3] = 0x20;
+    assert(met("grandma_chest"));
+    d[GP_STAGE_NO] = 0xFF, d[GP_STAGE_COPY + 3] = 0;
     d[GP_INFO + 0x58] = 1;
     assert(met("the_end") && !met("the_end_hero"));
     {
@@ -72,6 +82,22 @@ int main() {
         r.d = d, r.hero = true;
         assert(goal("the_end_hero")->met(r) && goal("hero_mode")->met(r));
     }
+    // Love Letters (#650): the Note to Mom's reply (event register 0xAC & 3, LETTER_BAITOS_MOM, its Piece of Heart) is
+    // not Maggie's quest; Moblin's Letter (0x9B) got (reserve bit 0xF) and handed to her (gone from the bag) is
+    fresh();
+    d[GP_EVENTS + 0xAC] = 0x03;
+    assert(!met("maggie_moe"));
+    d[GP_GET_RESERVE + 2] = 0x40;  // (Maggie's Letter, bit 0xE: not yet)
+    assert(!met("maggie_moe"));
+    d[GP_GET_RESERVE + 2] |= 0x80, d[GP_BAG_RESERVE + 3] = 0x9B;  // Moblin's Letter got, still in the bag
+    for (unsigned i = 0; i < 8; i++)
+        if (i != 3) d[GP_BAG_RESERVE + i] = 0xFF;
+    assert(!met("maggie_moe"));
+    d[GP_BAG_RESERVE + 3] = 0xFF;  // given to Maggie
+    assert(met("maggie_moe"));
+    d[GP_EVENTS + 0xAC] = 0;
+    assert(met("maggie_moe"));
+    fresh();
     // the trees: all eight within 20 minutes of the first, timed from a change seen (a file loaded with some watered
     // doesn't count)
     {

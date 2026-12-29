@@ -224,10 +224,12 @@ def kit_shapes(src, mats, prims, choose):
     return by_model, tris
 
 
-def write_kit_model(w, src, kit_model, name, shapes, textures):
-    """one output FMDL `name` of `shapes` (kit_shapes) with the kit model's materials: (dst, used materials)"""
+def write_kit_model(w, src, kit_model, name, shapes, textures, sources=None, retexture=None):
+    """one output FMDL `name` of `shapes` (kit_shapes) with the kit model's materials: (dst, used materials).
+    sources / retexture: copies of kit materials sampling other textures (gp.write_model)"""
     model_at, _, materials = gp.read_model(src, kit_model)
-    dst, _, used = gp.write_model(w, model_at, name, shapes, {k: s.tris for k, s in enumerate(shapes)}, materials, textures, (0.0, 0.0, 0.0))
+    dst, _, used = gp.write_model(w, model_at, name, shapes, {k: s.tris for k, s in enumerate(shapes)}, materials, textures, (0.0, 0.0, 0.0),
+                                  sources, retexture)
     return dst, used
 
 

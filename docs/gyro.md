@@ -8,9 +8,9 @@ The port has no GamePad, so it turns a **virtual GamePad** with one of these sou
 |---|---|
 | Off (default) | the GamePad lies still: no gyro aiming, as before |
 | Device gyro (phone/tablet) | the Android device’s own gyroscope and accelerometer; rotates with the displayed screen, works with touch or a controller |
-| Controller gyro | the gyro and accelerometer of a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck / Steam Controller and other controllers SDL3 reads (the macOS app uses GameController.framework: DualSense, DualShock 4, Switch Pro, Joy-Con) |
+| Controller gyro | the gyro and accelerometer of a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck (also under Steam Input, below) / Steam Controller and other controllers SDL3 reads (the macOS app uses GameController.framework: DualSense, DualShock 4, Switch Pro, Joy-Con) |
 | Cemuhook (DSU) | a Cemuhook motion server over UDP: DS4Windows, BetterJoy, SteamDeckGyroDSU, phone apps. Default 127.0.0.1, port 26760, slot 1 |
-| Mouse | mouse movement turns the GamePad while the game aims; made for Steam Input's "gyro to mouse" output, works with a plain mouse too |
+| Mouse aiming | mouse movement turns the GamePad while the game aims, also with the game's Options → Gyro off; for Steam Input's "gyro to mouse" output and a mouse without the mouse camera. With **Mouse camera** on (Controls → Camera) this source waits: the mouse camera aims in first person directly (issue #558, docs/controller-input.md) |
 
 It works with both controller choices (Input → **Wii U GamePad** or **Wii U Pro Controller**, issue #71).
 In Pro Controller mode the game's own **Options → Gyroscope** switch stays in the options menu and can be
@@ -46,12 +46,44 @@ Settings overlay (F1) → **Controls** → **Controller** → **Gyro…**:
 
 Everything is saved with the other settings (`gyro.*` in `settings.ini`, or `display.plist` on
 the macOS app). The game's own **Options → Gyro** switch (on by default in the game) still decides
-whether the game uses the motion, and the game ignores the motion while the right stick is pushed
+whether the game uses the motion of a controller, Cemuhook or the device gyro. **Mouse aiming** works
+with it off too (issue #525): the mouse is a PC aim device of its own, so the port reads the switch as on
+while the mouse aims, without changing the saved option. The game ignores the motion while the right stick is pushed
 (outside a 0.1 dead zone; a drifting stick does that too, see Troubleshooting).
 
 Why off by default: the gyro moves the first-person camera with every hand movement, which surprises
 players who never asked for it, and a controller lying on a desk works fine either way. The Gyro
 window says when a connected controller has a gyro.
+
+## Steam Deck under Steam Input (issue #566)
+
+**Controller gyro** reads the Deck's built-in gyro, also in Game Mode with Steam Input (issue #566). Steam
+hides the Deck's built-in controller (Valve 28DE:1205) from the games it starts (SDL's
+`SDL_GAMECONTROLLER_IGNORE_DEVICES` list) and gives them its virtual pad, which has no gyro. On a Deck the
+port therefore:
+
+- takes 28DE:1205 off that list for its own process before SDL starts (every other device on it stays
+  ignored) and turns on SDL's HIDAPI Steam Deck driver, which reads the gyro and accelerometer;
+- opens the built-in controller as a **sensor-only** device while Steam's virtual pad is connected: the
+  buttons, sticks and triggers keep coming from the virtual pad only (with your Steam Input layout), the
+  built-in controller never rumbles, is not listed under Controller details and never decides the prompts;
+- feeds its gyro to Controller gyro while the controller in use has no gyro of its own (Steam's virtual pad);
+  a controller with its own gyro in use keeps its gyro;
+- without Steam's virtual pad (Steam not running, Steam Input off for the game) uses the built-in controller
+  as the normal controller, as before.
+
+The log says what happened: `[gyro] Steam Deck: built-in controller opened for its gyro only`, then
+`[gyro] Steam Deck: Controller gyro reads the built-in controller` with the first samples; if it cannot be
+opened or does not show up within 5 seconds, one line says so and everything stays as before (Steam Input's
+gyro to mouse with the Mouse source, or SteamDeckGyroDSU with the Cemuhook source, still work).
+`WWHD_DECK_GYRO=0` turns all of this off (the behaviour before #566). Steam Input's own gyro settings (gyro
+to mouse or joystick) keep working alongside; turn them off for the game if both would aim at once.
+The same idea comes from the Metroid Prime 2 port (rivyr).
+
+SDL's Steam Deck driver reads the sensors but does not switch them on, so in Game Mode they could stay off
+unless Steam's controller layout used the gyro (issue #1127). While the Controller gyro source wants them and
+the game has the focus, the port now sends the built-in controller the "raw accelerometer and gyro" setting
+once a second. It never switches them off. `WWHD_DECK_IMU=0` turns the sending off.
 
 ## How the game reads the GamePad
 
@@ -77,6 +109,55 @@ From the decompilation (`wwhd_src`):
 So what matters is how the direction matrix turns from one frame to the next, in the GamePad's own
 frame. Measured in R3 look (`WWHD_TEST_GYRO`, Outset): a GamePad turn of 60° right turned the view
 113° right, a tilt of 20° up 29° up.
+
+## The mouse camera in first person (issue #558)
+
+Measured with the Mouse aiming source (`WWHD_TEST_MOUSE`, R3 look on Windfall, style SS01) the game's
+gyro input is lag-free and linear for slow movement, but not a PC shooter's mouse look:
+
+- the input is `30·sin` of the GamePad's turn per step: a flick of 20° of GamePad in one step turns the
+  view 2 % less than a slow turn, 50° 12 % less (the left/right range then clamps at 90° per step);
+  turning left/right and up/down in the same step couples (a 10°/10° step: 8 % more left/right);
+- left/right and up/down differ: the view turns `range × speed × 30` degrees per radian of GamePad, 108
+  left/right and 84 up/down in R3 look, the bow, hookshot, boomerang and grappling hook (styles SS01, SX01;
+  72 up/down in SX02, whose pitch range is 60°);
+- the drawn view eases towards the angles (camera parameter 20): of a step's turn 45 % of the up/down and
+  90 % of the left/right show in that step, the rest over the next five steps (stick and gyro alike). In the
+  Picto Box and the telescope (style SN15) Link turns with the drawn view (procScope), so its ease (0.75) also
+  scales left/right down to 0.75 there.
+
+So with the mouse camera on, the mouse does not go through the gyro: `@02506CEC` (CalcSubjectAngle's GamePad
+branch, the input already formed, before its swim inversion) adds the mouse's turn divided by the live
+style's `range × speed` (`mods/camera_mouse.h`, `subject_step`), so one point turns the view by the mouse
+sensitivity in every subject style; the game's clamps, pitch range, crawl rule and the telescope / Picto Box
+zoom slow-down still apply. The game keeps its angles in s16 units (65536 a turn) and truncates each step's
+turn (`cM_deg2s`), so the mouse's turn is landed on the nearest whole unit and the fraction carried to the
+next step (without it, slow movement lost up to one unit a step, 1 % at 2 points a step); a flick faster than
+the game's 90° a step carries the rest to the next steps. `@02508380` and `@025083C4` set the view's ease factor
+to 1 while the mouse looks around (the radius and field of view keep theirs), which also gives the Picto Box
+and the telescope their full left/right turn. At once, one more detail shows: when Link turns himself
+(`setBodyAngleToCamera`, R3 look and the item aims), the camera's yaw target is Link's new facing plus the
+turn again (0.45 × 2 = the 90 % above); `@025083C4` then aims the view at Link's facing, without that
+overshoot. The game takes the GamePad branch only with the right stick at rest; it also runs the function
+twice a step (Link, then the camera), so the movement is used once. Before, the mouse camera drove a synthetic
+right stick in first person: rate control, saturated at 12.5 points per step (3.6° per step at most).
+
+Measured after the change (mouse sensitivity 0.15° per point): 0.150° per point left/right and up/down in R3
+look, the bow, hookshot, boomerang, grappling hook, telescope and Picto Box; a 150-point flick turns 22.5° in
+the same step with no tail; 400 points 60°, 1000 points 90° and then 60° (the game's limit per step), a
+diagonal 200/200 30°/30°. With the mouse camera off (Mouse aiming source) and with a controller's right stick
+the camera angles are the same as before, step for step.
+
+Later fixes: the movement is taken once per logic step at the step's first controller read, and movement that
+arrives after it (a Pro Controller's KPAD read after the GamePad's, code mods' and story mods' input reads,
+climbing's B check, the decomp version's true 60, which reads on every step) now stays for the next step.
+Before, these later reads threw it away, so first person turned less than the camera on foot. In true 60
+(N > 1) the game moves the pitch by `dt` of its rate and Link's own call turns him by `dt` of the yaw share
+(`d_camera_subject.cpp`), so the frame's movement is spread over its steps, each fed with that step's speed
+(`camera_mouse.h`, `frame_part` and `step_speeds`). **First-person sensitivity** (0.25x to 4x) multiplies the
+mouse sensitivity here only. Measured on the Mac (hidden runs, mouse movement from a thread of its own as a real
+mouse's events, `WWHD_TEST_MOUSE_HOST=1`): 0.150° per point on foot, in R3 look, with the bow and the telescope
+at 30, 60 and 120 fps, 0.300° in first person at 2x, 1.000° at sensitivity 1.00.
 
 ## Phone sensors
 
@@ -118,6 +199,11 @@ recalibrate on return. The status line reports unavailable sensors.
   `02618604` skips its mode-0 check, so the game reads the virtual GamePad's motion exactly as with
   the GamePad: same camera code, the in-game Gyro switch, its stick dead zone (now the Pro
   Controller's right stick) and its per-frame calibration. With the source off nothing changes.
+  With the Mouse aiming source, while the game aims, `02618604`'s first check (the Options → Gyro switch,
+  `0271FC30` on options +5) reads as on (`@02618634`); the option itself, and so the save, stays as the
+  player set it. The other sources keep the game's switch. With the mouse camera on, the mouse source
+  waits (`motion::set_mouse_look`): the mouse camera adds the mouse's degrees to `CalcSubjectAngle`'s
+  GamePad input itself (`mods/camera.cpp`, `@02506CEC`), see below.
 - Hosts: `platform/input_sdl.cpp` (SDL3 sensors, on only for the controller source; a watchdog turns a
   controller's sensors off and on again when they stay silent for 2 s while the game window has the
   focus), `gfx/input.mm` (GameController.framework, macOS 11+; sensors that the system switched off
@@ -152,7 +238,7 @@ controllers. Please report (with the log) if something is off:
    above. With the controller on a desk the view must stay still after a second (bias calibration).
 2. Same on the **macOS app** (GameController.framework, a different axis mapping:
    `WWHD_GYRO_LOG=1` logs the raw values).
-3. **Steam Deck** (SDL) and **Joy-Con** pairs.
+3. **Steam Deck** (SDL; in Game Mode under Steam Input too, see Steam Deck under Steam Input above) and **Joy-Con** pairs.
 4. **Cemuhook**: DS4Windows or BetterJoy with the server on, source Cemuhook; the Gyro window shows
    "receiving motion". Stop the server: the game must keep running smoothly. Android needs network
    permission for this, which the app does not ask for yet.

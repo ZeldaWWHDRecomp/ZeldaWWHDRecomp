@@ -30,17 +30,18 @@ CUTOUT_STATE = (2, 0x00280240, 0x49749736, 0xE, 0x3F008084, 0x00CC0000, 0, 0x200
 LAYOUT = [('_p0', 0, 0x811), ('_n0', 16, 0x811), ('_u0', 32, 0x80D), ('_i0', 40, 0x10C), ('_w0', 48, 0x80D)]
 
 
-def skin_template(state=CUTOUT_STATE):
+def skin_template(state=CUTOUT_STATE, toon=False):
     f = base.Bfres(b'FRES' + struct.pack('>I', 0x03040001) + bytes(0x68))
     put, rel = f.put, f.set_rel
     def block(size, align=4):
         return f.append(bytes(size), align)
     textures = []
-    for name, (w, h) in (('Fobj01', (64, 64)), ('Ramp', (32, 8))):
+    for name, (w, h) in (('Fobj01', (64, 64)), ('ZAtoon', (32, 32)) if toon else ('Ramp', (32, 8))):
         t = block(0xC0); f.b[t:t + 4] = b'FTEX'
         put('IIIIII', t + 4, 1, w, h, 1, 1, 0x1A)
         put('I', t + 4 + 0x20, w * h * 4); rel(t + 0xB0, f.append(bytes(w * h * 4), 0x100))
         rel(t + 0xA8, append_string(f, name))
+        if name == 'ZAtoon': put('I', t + 4 + 0x14, 0x34); put('I', t + 4 + 0x20, 512); f.b[f.rel(t + 0xB0):f.rel(t + 0xB0) + 512] = bytes((255, 0)) + bytes(6) + (bytes((0, 255)) + bytes(6)) * 63
         textures.append((name, t))
     rel(0x24, append_dictionary(f, textures)); put('H', 0x52, 2)
     fm = block(0x30); f.b[fm:fm + 4] = b'FMDL'
@@ -296,7 +297,7 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
         one = skin.build_bfres(skin_template(), model, 'repro')
         two = skin.build_bfres(skin_template(), parse(data)[0], 'repro')
         self.assertEqual(one, two)
-        # no clips and identity bind rotations: only exact float arithmetic, the same bytes on every platform
+        # no clips of its own (the rest clip only) and identity bind rotations: only exact float arithmetic, the same bytes on every platform
         self.assertEqual(hashlib.sha256(one).hexdigest(), REPRODUCIBLE_SHA256)
 
     def test_refusals_with_clear_messages(self):
@@ -306,7 +307,7 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
             (skinned_glb([{'name': 'm%d' % i} for i in range(17)], [(i, LOWER) for i in range(17)]), 'at most 16'),
             (skinned_glb([{}] * 5, [(i, LOWER) for i in range(5)], images=[fixture.png(512, 128, bytes(512 * 128 * 4))] * 5), '1 MiB'),
             (skinned_glb([{}], [(0, LOWER)] * 33), '1 to 32'),
-            (skinned_glb([{'name': 'glass', 'alphaMode': 'BLEND'}, {}], [(0, LOWER), (1, UPPER)]), 'blended transparency'),
+            (skinned_glb([{'name': 'glass', 'alphaMode': 'BLEND'}, {}], [(0, LOWER), (1, UPPER)]), 'blended transparency (alphaMode BLEND) is for rigid models'),
             (skinned_glb([{}, {}], [(0, LOWER)]), 'every material must be used'),
             (skinned_glb([{}, {}], [(0, LOWER), (1, UPPER)], extra=missing_weights), 'primitive 1: POSITION, NORMAL, TEXCOORD_0, JOINTS_0 and WEIGHTS_0'),
             (skinned_glb([{}, {}], [(0, LOWER), (1, strip(.5, 1., 0., lambda y: ((0, 2), (.5, .5))))]), 'primitive 1: invalid skin weights/joints'),
@@ -371,7 +372,135 @@ class SkinnedMultiMaterialTests(unittest.TestCase):
             self.assertEqual(json.loads(pathlib.Path(out + '.json').read_text())['archive_sha256'], hashlib.sha256(pathlib.Path(out).read_bytes()).hexdigest())
 
 
-REPRODUCIBLE_SHA256 = 'd535e98bce708bb8e94eb06818b8a2d22b5114cf7116fb7c84fe63a56e6e5f64'
+REPRODUCIBLE_SHA256 = '89992aecf851b2d06d33a5b7cb3f7c7b76b90219a0b780a04804cd69b9950864'
+
+
+def pictures_file(entries):
+    """the runtime's file of compressed pictures (actor_textures_bc.h pack)"""
+    head, data = b'WMTX' + struct.pack('<II', 1, len(entries)), b''
+    for name, (w, h, fmt) in entries:
+        block = 8 if fmt == 0x431 else 16
+        image, mips = bytes([len(data) % 251 + 1]) * (max(64, w // 4) * (h // 4) * block), b'm' * 2048
+        head += struct.pack('<32s5I13I2I', name.encode(), w, h, fmt, 2, max(64, w // 4), len(image), *([0] * 12), len(image), len(mips))
+        data += image + mips
+    return head + b'\0' * (-len(head) % 16) + data
+
+
+class Detailed(unittest.TestCase):
+    """"detail": "high": compressed pictures from the runtime, a material for every part, extra pictures code can show"""
+    def build(self, entries, model=None):
+        data = skinned_glb(THREE, [(0, LOWER), (1, UPPER), (2, LEAF), (0, UPPER)])
+        with tempfile.TemporaryDirectory() as folder:
+            path, pictures = os.path.join(folder, 'm.glb'), os.path.join(folder, 'm.textures')
+            with open(path, 'wb') as f: f.write(data)
+            with open(pictures, 'wb') as f: f.write(pictures_file(entries) if isinstance(entries, list) else entries)
+            model, info = skin.read_glb(path, True)
+            model['detailed'] = model['ramps'] = True
+            return model, info, skin.build_bfres(skin_template(toon=True), model, 'detailed', skin.read_pictures(pictures))
+
+    def test_pictures_materials_and_extras(self):
+        entries = [('image0', (1024, 1024, 0x431)), ('image1', (128, 64, 0x431)), ('image2', (64, 64, 0x433)), ('tx_hurt', (512, 8, 0x431))]
+        model, info, out = self.build(entries)
+        self.assertEqual((info['materials'], info['textures']), (3, 3))
+        f = base.Bfres(out); fm = f.dict(f.rel(0x20))[0][1]
+        shapes, materials, textures = f.dict(f.rel(fm + 0x14)), f.dict(f.rel(fm + 0x18)), dict(f.dict(f.rel(0x24)))
+        self.assertEqual([f.u16(at + 0xE) for _, at in shapes], [0, 1, 2, 3])  # two parts share a GLB material: one each here
+        self.assertEqual([f.cstr(f.rel(f.rel(at + 0x28))) for _, at in materials], ['mm_colour00', 'mm_colour01', 'mm_colour02', 'mm_colour00'])
+        for name, (w, h, fmt) in entries:
+            t = textures['mm_colour0' + name[5:] if name.startswith('image') else name]; s = t + 4
+            self.assertEqual((f.u32(s + 4), f.u32(s + 8), f.u32(s + 0x10), f.u32(s + 0x14), f.u32(s + 0x30), f.u32(s + 0x3C), f.u32(t + 0x7C)), (w, h, 2, fmt, 1, max(64, w // 4), 2))
+            self.assertEqual((f.rel(t + 0xB0) % 0x2000, f.rel(t + 0xB4) % 0x2000, out[f.rel(t + 0xB4)]), (0, 0, ord('m')))
+        self.assertEqual(model['texture_offsets'], {'hurt': textures['tx_hurt'] - materials[0][1]})
+        self.assertEqual(model['ramp_offsets'], [textures['lr_%02d' % k] - materials[0][1] for k in range(1, 17)])
+        for k in (1, 8, 16):  # the light stays, the shade rises to k / 16
+            t = textures['lr_%02d' % k]; at = f.rel(t + 0xB0)
+            self.assertEqual((f.u32(t + 4 + 0x10), f.rel(t + 0xB4) or 0, out[at], out[at + 8]), (1, 0, 255, round(255 * k / 16)))
+
+    def test_raised_ramp(self):
+        for block in (bytes((200, 40)) + bytes(range(6)), bytes((40, 200)) + bytes((0xFF, 0x71, 3, 9, 0xC6, 0xAF)), bytes((7, 7)) + bytes(6)):
+            def values(b):
+                a, z = b[0], b[1]; codes = int.from_bytes(b[2:], 'little')
+                table = [a, z] + ([((7 - k) * a + k * z) / 7 for k in range(1, 7)] if a > z else [((5 - k) * a + k * z) / 5 for k in range(1, 5)] + [0, 255])
+                return [table[codes >> 3 * k & 7] for k in range(16)]
+            for floor in (0.25, 1):
+                for old, new in zip(values(block), values(skin.raised_ramp(block, floor))):
+                    self.assertAlmostEqual(new, 255 * floor + (1 - floor) * old, delta=1 + (1 - floor) * 255 / 14)
+
+    def test_limits(self):
+        good = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
+        self.build(good)
+        for entries, words in ((good[:2], 'another model'), ([('image0', (4096, 64, 0x431))] + good[1:], 'invalid compressed texture'),
+                               ([('image0', (64, 64, 0x1A))] + good[1:], 'invalid compressed texture'), (pictures_file(good)[:-100], 'truncated'), (b'nope' * 8, 'invalid compressed')):
+            with self.subTest(words=words), self.assertRaisesRegex(skin.BuildError, words): self.build(entries)
+
+
+class Cache(unittest.TestCase):
+    """an unchanged model isn't converted again; a damaged or foreign archive and changed pictures are"""
+    def test_reuse(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = lambda *p: os.path.join(folder, *p)
+            os.makedirs(os.path.dirname(at(skin.PARTS_ARCHIVE)))
+            files = {'Fobj01.bfres': skin_template(toon=True), 'fobj01.sharcfb': b'shaders' * 9}
+            pathlib.Path(at(skin.PARTS_ARCHIVE)).write_bytes(base.yaz0_stored(base.sarc(files)))
+            pathlib.Path(at('m.glb')).write_bytes(skinned_glb(THREE, [(0, LOWER), (1, UPPER), (2, LEAF)]))
+            entries = [('image0', (64, 64, 0x431)), ('image1', (64, 64, 0x431)), ('image2', (64, 64, 0x433))]
+            def build(extra=()):
+                pathlib.Path(at('t')).write_bytes(pictures_file(entries + list(extra)))
+                return skin.build(folder, at('m.glb'), 'cached', at('out.szs'), at('t'))
+            first = build(); made = os.stat(at('out.szs')).st_mtime_ns
+            self.assertEqual(build(), first)
+            self.assertEqual(os.stat(at('out.szs')).st_mtime_ns, made)
+            with open(at('out.szs'), 'ab') as f: f.write(b'x')
+            self.assertEqual(build()['archive_sha256'], first['archive_sha256'])
+            self.assertEqual(os.path.getsize(at('out.szs')), first['archive_bytes'])
+            changed = build([('tx_new', (64, 8, 0x431))])
+            self.assertNotEqual(changed['cache_key'], first['cache_key'])
+            self.assertEqual(list(changed['texture_offsets']), ['new'])
+            pathlib.Path(at('out.szs.json')).write_text('{')
+            self.assertEqual(build()['cache_key'], first['cache_key'])
+
+    def test_looks_of_a_standard_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = lambda *p: os.path.join(folder, *p)
+            os.makedirs(os.path.dirname(at(skin.PARTS_ARCHIVE)))
+            files = {'Fobj01.bfres': skin_template(toon=True), 'fobj01.sharcfb': b'shaders' * 9}
+            pathlib.Path(at(skin.PARTS_ARCHIVE)).write_bytes(base.yaz0_stored(base.sarc(files)))
+            for name, materials, parts in (('one', THREE[:1], [(0, LOWER)]), ('three', THREE, [(0, LOWER), (1, UPPER), (2, LEAF)])):
+                with self.subTest(name=name):
+                    pathlib.Path(at('m.glb')).write_bytes(skinned_glb(materials, parts))
+                    plain = None if name == 'one' else skin.build(folder, at('m.glb'), 'looks', at(name + '.szs'))
+                    looks = skin.build(folder, at('m.glb'), 'looks', at(name + '.szs'), looks=True)
+                    self.assertEqual(len(looks['ramp_offsets']), skin.LIGHT_RAMPS)
+                    if plain:
+                        self.assertNotIn('ramp_offsets', plain)
+                        self.assertNotEqual(plain['cache_key'], looks['cache_key'])
+
+
+class Bones(unittest.TestCase):
+    def test_limit(self):
+        path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/make_wyrm.py'
+        spec = importlib.util.spec_from_file_location('make_wyrm', path); wyrm = importlib.util.module_from_spec(spec); spec.loader.exec_module(wyrm)
+        wyrm.CLIPS = {'rest': (.2, wyrm.CLIPS['rest'][1])}
+        wyrm.MATERIALS = {k: ((64, 64), pixel, extra) for k, (_, pixel, extra) in wyrm.MATERIALS.items()}
+        for spine, fine in ((76, True), (77, False)):  # the spine, the head, the jaw and two eyelids
+            wyrm.SPINE, (wyrm.HEAD, wyrm.JAW, wyrm.LID_L, wyrm.LID_R) = spine, range(spine, spine + 4)
+            wyrm.JOINTS = ([('spine%02d' % i, i - 1, (0., 0., -wyrm.STEP * i)) for i in range(spine)] +
+                           [('head', 0, (0., .05, .55)), ('jaw', spine, (0., -.12, .75)), ('lid_l', spine, (.27, .2, 1.05)), ('lid_r', spine, (-.27, .2, 1.05))])
+            data = wyrm.make()
+            if fine: self.assertEqual(parse(data)[1]['bones'], 80)
+            else:
+                with self.assertRaisesRegex(skin.BuildError, '1 to 80'): parse(data)
+
+
+class RichCreature(unittest.TestCase):
+    """the moor wyrm of examples/guest-mods/sdk-v3-rich-creature: more clips than a model could have before"""
+    def test_example_reads(self):
+        path = ROOT / 'examples/guest-mods/sdk-v3-rich-creature/assets/wyrm.glb'
+        with self.assertRaisesRegex(skin.BuildError, 'exceed 512'): skin.read_glb(str(path))
+        _, info = skin.read_glb(str(path), True)
+        self.assertEqual((info['bones'], info['materials'], info['cutout_materials']), (26, 4, 1))
+        self.assertEqual([c['name'] for c in info['clips']], ['rest', 'doze', 'look', 'crawl', 'rear', 'hold', 'roar', 'strike', 'stuck', 'hurt', 'shake', 'coil'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -34,6 +34,7 @@
 #include "story_mail_book.h"
 
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <cstdlib>
 #include <map>
@@ -42,6 +43,7 @@
 #include "guest_addr.h"
 #include "story_store.h"
 #include "runtime.h"
+#include "guest_pointer.h"
 
 namespace story_mail {
 namespace {
@@ -116,6 +118,7 @@ struct Override {
     const std::u16string* text = nullptr;
     uint32_t msbt = 0, index = 0;
     bool keyed = false;
+    uint8_t opening = 0;  // the sound its box opens with (text_voice.h; 0: none)
 };
 constexpr uint32_t kPrefixRoom = 64, kSlotBytes = 2048;  // 64 + 2 * (kMaxUnits + 1) fits
 uint32_t g_buffers = 0;  // four slots: the letter, the notebook's get message, a resident's line (say), a caption
@@ -228,6 +231,64 @@ uint32_t leading_codes(uint32_t text) {
 uint32_t carrier_message() { return ld32(kLetterTable + 12 + 4); }  // the first letter's message
 uint32_t play(Cpu* c) { return g_call(c, kPlay, {}); }
 bool mod_letter(uint32_t self) { return int32_t(ld32(self + kNumReadable)) == kModIndex; }
+
+// Mod text is shown through game messages (a carrier: a quest's or a resident's line, a demo's message, the
+// notebook's get message, a letter). A carrier's entry attributes (MSBT ATR1, 23 bytes each) still name the game's
+// speaker (byte 0), the sound its box opens with (byte 10: Aryll's "Hoy!" on her line 3113, which the demo messages
+// use) and a voice clip (byte 13), so mod boxes played that character's voice. While a carrier shows mod text its
+// entry gets a system text's values (speaker 0, no opening sound, voice 0xFF: the save prompt's), and its own come
+// back as soon as no mod text uses it, so the game's own lines keep theirs.
+constexpr uint32_t kAtrSpeaker = 0, kAtrSound = 10, kAtrVoice = 13;
+constexpr uint8_t kSilent[3] = {0, 0, 0xFF};
+struct Muted { uint32_t entry = 0; uint8_t saved[3]{}, written[3]{}; const Override* owner = nullptr; uint32_t msbt = 0, index = 0, number = 0; };
+std::vector<Muted> g_muted;
+uint32_t g_choice_number = 0;  // a scene's choice box shows mod text in this message (story_scene_choice)
+// The ATR1 entry of a message (an MSBT object: +0 its file, +4 the file's size; sections from 0x20: magic, size,
+// 8 bytes, data, 16-byte aligned; ATR1 data: count, entry size, entries), or 0
+uint32_t attribute_entry(uint32_t msbt, uint32_t index) {
+    if (!mem::in_mem2(msbt)) return 0;
+    const uint32_t file = ld32(msbt), size = ld32(msbt + 4);
+    if (!mem::in_mem2(file) || size < 0x30 || size > 0x400000 || ld32(file) != 0x4D736753) return 0;  // "MsgS"
+    for (uint32_t q = 0x20; q + 24 <= size;) {
+        const uint32_t magic = ld32(file + q), len = ld32(file + q + 4);
+        if (magic == 0x41545231) {  // ATR1
+            const uint32_t count = ld32(file + q + 16), bytes = ld32(file + q + 20);
+            if (index >= count || bytes <= kAtrVoice || 8 + uint64_t(bytes) * (index + 1) > len) return 0;
+            return file + q + 24 + bytes * index;
+        }
+        if (len > size) return 0;
+        q = (q + 16 + len + 15) & ~15u;
+    }
+    return 0;
+}
+// the muted entries no keyed mod text uses any more get their own values back (only while they still hold the
+// silent ones: a loaded state brings its own memory)
+void settle_muted() {
+    for (size_t i = 0; i < g_muted.size();) {
+        const Muted& m = g_muted[i];
+        const Override* o = m.owner;
+        if (o ? o->text && o->keyed && o->msbt == m.msbt && o->index == m.index : g_choice_number && m.number == g_choice_number) { ++i; continue; }
+        if (ld8(m.entry + kAtrSpeaker) == m.written[0] && ld8(m.entry + kAtrSound) == m.written[1] && ld8(m.entry + kAtrVoice) == m.written[2]) {
+            st8(m.entry + kAtrSpeaker, m.saved[0]); st8(m.entry + kAtrSound, m.saved[1]); st8(m.entry + kAtrVoice, m.saved[2]);
+        }
+        g_muted.erase(g_muted.begin() + long(i));
+    }
+}
+void mute(const Override* o, uint32_t msbt, uint32_t index, uint32_t number) {
+    const uint32_t entry = attribute_entry(msbt, index);
+    if (!entry) return;
+    // a mod line's own voice: the opening sound it names (text_voice.h), else none
+    const uint8_t written[3] = {kSilent[0], o && o->opening ? o->opening : kSilent[1], kSilent[2]};
+    Muted* m = nullptr;
+    for (auto& x : g_muted) if (x.entry == entry) m = &x;
+    if (!m) {
+        g_muted.push_back(Muted{entry, {ld8(entry + kAtrSpeaker), ld8(entry + kAtrSound), ld8(entry + kAtrVoice)}, {}, o, msbt, index, number});
+        m = &g_muted.back();
+    }
+    m->owner = o; m->msbt = msbt; m->index = index; m->number = number;
+    std::memcpy(m->written, written, 3);
+    st8(entry + kAtrSpeaker, written[0]); st8(entry + kAtrSound, written[1]); st8(entry + kAtrVoice, written[2]);
+}
 
 }  // namespace
 
@@ -350,7 +411,8 @@ void say(uint32_t number, const std::u16string* text) {
     g_say_restore_pending=false;clear_say_record();
     g_npc_text = text && g_buffers ? Override{number, g_buffers + 2 * kSlotBytes, text} : Override{};
 }
-void unsay() { if(!g_say_restore_pending)clear_say_record();else g_say_owner={};g_npc_text = {}; }
+void unsay() { if(!g_say_restore_pending)clear_say_record();else g_say_owner={};g_npc_text = {};settle_muted(); }
+void say_opening(uint8_t sound) { g_npc_text.opening = g_npc_text.text ? sound : 0; }
 void set_say_restore_record(uint32_t guest,uint32_t bytes){g_say_restore_record=bytes>=kSayRecordBytes&&!(guest&3)&&snapshot_range(guest,kSayRecordBytes)?guest:0;clear_say_record();}
 void say_owned(uint32_t number,const std::u16string* text,SayOwner owner){if(text&&text->size()>kMaxUnits)text=nullptr;say(number,text);if(g_npc_text.text)g_say_owner=owner;}
 bool restore_say_owner(uint32_t number,SayOwner& owner){g_say_restore_pending=false;return read_say_record(number,owner);}
@@ -366,7 +428,8 @@ bool resume_say(uint32_t number,const std::u16string* text,SayOwner owner){
 void caption(uint32_t number, const std::u16string* text) {
     g_caption_text = text && g_buffers && g_installed ? Override{number, g_buffers + 3 * kSlotBytes, text} : Override{};
 }
-void uncaption() { g_caption_text = {}; }
+void uncaption() { g_caption_text = {}; settle_muted(); }
+void choice_carrier(uint32_t number) { g_choice_number = number; settle_muted(); }
 bool item_get_text(uint32_t number, const std::u16string* text) {
     if (g_notebook_pending) return false;
     if (!text) {
@@ -565,9 +628,12 @@ void next_msg(Cpu* c) {
 // getMessage(manager, out, set name, label): note the MSBT entry of a message being replaced
 void get_message(Cpu* c) {
     const uint32_t out = c->r[4];
+    settle_muted();
     g_original(c, kGetMessage);
     static const bool numbers = [] { const char* e = getenv("WWHD_MAIL_MSGLOG"); return e && *e == '1'; }();
     if (numbers) LOG("[mail] message %X looked up (lr %08X)", ld32(out + kMsgNumber), c->lr);
+    if (g_choice_number && ld32(out + kMsgNumber) == g_choice_number && ld32(out + kMsgSet))
+        mute(nullptr, ld32(ld32(out + kMsgSet)), ld32(out + kMsgLabelIndex), g_choice_number);
     for (Override* o : {&g_show.letter, &g_notebook_text, &g_npc_text, &g_caption_text}) {
         if (!o->text || o->keyed || ld32(out + kMsgNumber) != o->number) continue;
         const uint32_t set = ld32(out + kMsgSet);
@@ -584,6 +650,7 @@ void get_message(Cpu* c) {
         for (size_t i = 0; i < t.size(); i++) st16(o->buffer + prefix + uint32_t(2 * i), t[i]);
         st16(o->buffer + prefix + uint32_t(2 * t.size()), 0);
         if(o==&g_npc_text)capture_say_record(*o,prefix);
+        mute(o, o->msbt, o->index, o->number);
         if (trace()) LOG("[mail] message %X: text replaced (MSBT %08X entry %u, %u bytes of codes kept)", o->number, o->msbt, o->index, prefix);
     }
 }

@@ -5,6 +5,7 @@
 #include "buffer_cache.h"
 #include "settings.h"
 #include "reproj.h"
+#include "fsr3.h"
 #include "gfx/renderer.h"
 
 #include <stdexcept>
@@ -30,9 +31,10 @@ const Backend& vulkan_backend() {
         Backend b{};
         b.api = Api::Vulkan;
         b.sky_clouds_begin = gfxvk::sky_clouds_begin;
-        // 60 fps (generated, reproj.cpp): called only for the ops emitted while WWHD_FRAMEGEN=1
+        // 60 fps (generated, reproj.cpp): called only for the ops emitted while WWHD_FRAMEGEN=1; the
+        // layout marker also while FXAA smooths the scene before the HUD (hud_layout.h)
         b.framegen_camera = gfxvk::reproj::note_camera;
-        b.framegen_layout = gfxvk::reproj::layout;
+        b.hud_layout = gfxvk::reproj::layout;
 #if defined(__APPLE__) && !defined(WWHD_SDL_HOST)
         b.init = [] {
             gfx::display_create_windows();
@@ -87,6 +89,7 @@ const Backend& vulkan_backend() {
         b.request_capture = gfxvk::request_capture;
         b.shutdown = gx2::shutdown_vulkan_caches;
         b.res_scale = gfxvk::requested_res_scale;
+        b.drawn_res_scale = gfxvk::res_scale;
         b.set_res_scale = gfxvk::set_res_scale;
         b.ao_mode = gfxvk::ao_mode;
         b.set_ao_mode = gfxvk::set_ao_mode;
@@ -96,6 +99,7 @@ const Backend& vulkan_backend() {
         b.set_aniso = gfxvk::set_aniso;
         b.fxaa = gfxvk::fxaa_enabled;
         b.set_fxaa = gfxvk::set_fxaa;
+        gfxvk::aa_cycle = [] { render::set_aa_mode(render::next_aa_mode()); };
         b.feature_available = [](int f) {
             switch (f) {
             case kFeatureAO: return gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::AO);
@@ -105,6 +109,8 @@ const Backend& vulkan_backend() {
             case kFeatureScaleFilter: return gfxvk::graphics_feature_available(gfxvk::GraphicsFeature::ScaleFilter);
             case kFeatureCapture: return true;
             case kFeatureShaderHeadStart: return false;  // Metal shader cache only
+            case kFeatureShadowBlur: return true;
+            case kFeatureTAA: return gfxvk::fsr3::supported();  // (AMD FSR 3, fsr3.h)
             }
             return true;
         };

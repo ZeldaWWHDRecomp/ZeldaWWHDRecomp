@@ -51,14 +51,15 @@ public:
         }
         return Sound::None;
     }
-    std::vector<Command> draw() const {
+    // shade: the picture behind it goes dark (it has the controller then)
+    std::vector<Command> draw(bool shade_behind = true) const {
         std::vector<Command> out;
         if (!open_) return out;
         const float t = ticked_ ? opening_ : 1.0f, fade = std::min(1.0f, t * 1.6f);
         Command shade;
         shade.kind = Command::Rect, shade.x = -400, shade.y = -200, shade.w = 2080, shade.h = 1120;
         shade.rgba = (kShade & 0xFFFFFF00u) | uint32_t(float(kShade & 0xFF) * 0.6f * fade);
-        out.push_back(shade);
+        if (shade_behind) out.push_back(shade);
         const size_t from = out.size();
         out.push_back(box("nb:info", kX, kY, kW, kH));
         const std::string title = fit(title_, 40, kW - 80);
@@ -97,6 +98,59 @@ private:
     uint32_t last_ = 0;
     float opening_ = 1, press_b_ = 1;
     std::string title_, text_;
+};
+
+// The caption of an item Link was just given in play (story_items.h present). The game goes on around it, so it leaves
+// Link to the player: only a new press of A or B, or a tap, is its own (it closes it, and the game doesn't see that
+// press), everything else goes to the game. It is smaller, at the top between the hearts and the buttons, goes by itself
+// after a few seconds and waits, out of sight, while `waits` (an event of the game runs, a page has the controller).
+class ItemNote {
+public:
+    static constexpr float kScale = 0.7f, kTop = 14;  // the box's scale and upper edge (1280 x 720 page units)
+    static constexpr float kFade = 0.3f;              // its last part, in seconds
+
+    // long enough to read: 4 s for a few words, 8 s for a full description
+    static float seconds(const std::string& text) { return std::clamp(3.0f + float(text.size()) / 25.0f, 4.0f, 8.0f); }
+    bool open() const { return caption_.open(); }
+    bool drawn() const { return open() && !waits_; }
+    void show(const std::string& title, const std::string& text) {
+        caption_.show(title, text);
+        left_ = seconds(text), waits_ = false;
+    }
+    void hide() { caption_.hide(); }
+    // One controller read. Sound::Close when the player closed it.
+    Sound step(const PadInput& pad, bool waits, float dt) {
+        const uint32_t pressed = pad.buttons & ~last_ & (kPadA | kPadB);
+        const bool tap = pad.touch && !touched_;
+        last_ = pad.buttons, touched_ = pad.touch;
+        taken_ &= pad.buttons, taken_touch_ = taken_touch_ && pad.touch;
+        waits_ = waits;
+        if (!drawn()) return Sound::None;
+        if (pressed || tap) {
+            taken_ |= pressed, taken_touch_ = tap;
+            hide();
+            return Sound::Close;
+        }
+        caption_.tick(dt);
+        if ((left_ -= dt) <= 0) hide();
+        return Sound::None;
+    }
+    // the press or touch that closed it, until it is let go: not the game's
+    uint32_t taken() const { return taken_; }
+    bool takes_touch() const { return taken_touch_; }
+    std::vector<Command> draw() const {
+        if (!drawn()) return {};
+        std::vector<Command> out = caption_.draw(false);
+        constexpr float cx = Caption::kX + Caption::kW / 2, cy = Caption::kY + Caption::kH / 2;
+        transform(out, 0, cx, cy, kScale, 0, kTop + Caption::kH * kScale / 2 - cy, std::min(1.0f, left_ / kFade));
+        return out;
+    }
+
+private:
+    Caption caption_;
+    float left_ = 0;
+    bool waits_ = false, touched_ = false, taken_touch_ = false;
+    uint32_t last_ = 0, taken_ = 0;
 };
 
 }  // namespace story_notebook

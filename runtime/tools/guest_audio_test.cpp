@@ -28,6 +28,10 @@ int main() {
  int16_t clean[4]={};s.mix(clean,2);assert(clean[0]==-30000&&clean[1]==20000&&clean[2]==0&&clean[3]==0);
  for(int i=1;i<4;++i)assert(s.open("a",48000,1)>0);assert(s.open("a",48000,1)==kQuota);
  s.drop("a");assert(s.available("a",fresh)==kInvalid);
+ // A closed stream's queued samples are discarded; its slot comes back empty under a new handle.
+ {s.reset();auto c=s.open("c",48000,1);assert(s.submit("c",c,samples,100,1)==100);assert(s.close("c",c)==0);
+  auto again=s.open("c",48000,1);assert(again>c&&s.available("c",again)==int32_t(kFrames));
+  int16_t quiet[8]={};s.mix(quiet,4);for(auto v:quiet)assert(v==0);s.reset();}
  for(int i=0;i<32;++i)assert(s.open(std::to_string(i),48000,1)>0);
  assert(s.open("overflow",48000,1)==kQuota);s.reset();
  auto concurrent=s.open("thread",48000,1);

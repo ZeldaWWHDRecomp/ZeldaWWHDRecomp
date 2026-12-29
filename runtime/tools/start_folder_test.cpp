@@ -31,6 +31,7 @@ int main() {
 
     // <data>/bin/wwhd -> <data>
     assert(start_folder::find(data / "bin", "", "") == data);
+    assert(start_folder::install_folder(data / "bin") == data);
     // a source build (build/wwhd): no data folder, the working folder stays
     assert(start_folder::find(root / "elsewhere", "", "").empty());
     assert(start_folder::find(fs::path(), "", "").empty());
@@ -53,11 +54,13 @@ int main() {
     }
     assert(start_folder::app_launcher_folder(macos) == data);
     assert(start_folder::find(macos, "", "") == data);
+    assert(start_folder::install_folder(macos) == data);
     {
         std::ofstream f(macos / "launch");
         f << "#!/bin/sh\ncd \"/tmp/a \\\"quoted\\\" folder\" || exit 1\n";
     }
     assert(start_folder::app_launcher_folder(macos) == fs::path("/tmp/a \"quoted\" folder"));
+    assert(start_folder::install_folder(macos) == macos.parent_path());  // (its data folder is gone)
 #endif
 
     // already in the data folder (the launcher's start): nothing changes

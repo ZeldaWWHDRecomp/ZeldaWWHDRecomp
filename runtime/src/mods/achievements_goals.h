@@ -33,6 +33,14 @@ struct Read {
     bool event(unsigned flag) const { return (d[GP_EVENTS + (flag >> 8)] & (flag & 0xFF)) == (flag & 0xFF); }
     unsigned reg(unsigned b) const { return d[GP_EVENTS + b]; }
     bool item(unsigned slot) const { return d[GP_ITEMS + slot] != 0xFF; }
+    // the bag's letters and the like (dSv_player_bag_item_c mReserve[8], items 0x8C..): got once (dSv_player_get_bag_item_c
+    // mReserveFlags, a big-endian u32, bit item - 0x8C) and in the bag now
+    bool got_reserve(unsigned no) const { return (gp_u32(d, GP_GET_RESERVE) >> no) & 1; }
+    bool bag_reserve(unsigned item) const {
+        for (unsigned i = 0; i < 8; i++)
+            if (d[GP_BAG_RESERVE + i] == item) return true;
+        return false;
+    }
     unsigned stage_byte(int st, unsigned o) const { return gp_stage_byte(d, st, o); }
     bool stage_bit(int st, unsigned o, unsigned bit) const { return (stage_byte(st, o) >> bit) & 1; }
     // chest bits (mTbox, a big-endian u32): all of mask
@@ -164,7 +172,9 @@ inline const Goal kAll[] = {
     {"song_wind", kSongs, 3, "Song of the Wind", kLearn, -1004, 0, [](const Read& s) { return s.song(4); }, false, kCount},
     {"song_passing", kSongs, 3, "Day and Night", kLearn, -1005, 0, [](const Read& s) { return s.song(5); }, false, kCount},
     // side quests
-    {"grandma_chest", kQuests, 2, "Grandma's Secret", "Open the chest hidden in Grandma's house.", 0, 0, [](const Read& s) { return (s.stage_byte(0x0B, 3) & 0x09) == 0x09; }, false, kSaves},
+    // Grandma's basement chest (LinkUG, stage table 0x0B): its takara2's chest number 5 (params >> 7 & 31); the table's
+    // other chests are Windfall's jail maze (0), Lenzo's house (1, 2), the House of Wealth (3) and Mesa's house (4)
+    {"grandma_chest", kQuests, 2, "Grandma's Secret", "Open the chest hidden in Grandma's house.", 0, 0, [](const Read& s) { return s.chests(0x0B, 1ul << 5); }, false, kDecomp},
     {"grandma_soup", kQuests, 5, "Feeling Better", "Cheer Grandma up with a fairy and get her soup.", 0, 0, [](const Read& s) { return s.event(0x2A20); }, false, kSaves},
     {"black_pig", kQuests, 3, "Truffle Hunter", "Let the black pig dig up its treasure on %s.", 0, kOutset, [](const Read& s) { return s.stage_bit(0, 0x17, 2); }, false, kSaves},
     {"orca_500", kQuests, 5, "Sword Training", "Land 500 hits in Orca's training.", 0, 0, [](const Read& s) { return s.reg(0xD0) >= 3; }, false, kDecomp},
@@ -174,7 +184,11 @@ inline const Goal kAll[] = {
     {"joy_pendant", kQuests, 3, "Birthday Gift", "Bring Mrs. Marie a birthday present.", 0, 0, [](const Read& s) { return s.reg(0xC0) != 0; }, false, kDecomp},
     {"lenzo", kQuests, 5, "Picto Assistant", "Take all three pictos Lenzo asks for.", 0, 0, [](const Read& s) { return s.reg(0xC4) >= 6; }, false, kDecomp},
     {"anton_linda", kQuests, 5, "Matchmaker", "Bring Anton and Linda together.", 0, 0, [](const Read& s) { return s.event(0x2280); }, false, kSaves},
-    {"maggie_moe", kQuests, 5, "Love Letters", "Carry the letters between Maggie and Moe and take Maggie's thanks.", 0, 0, [](const Read& s) { return (s.reg(0xAC) & 3) == 3; }, false, kSaves},
+    // Maggie (d_a_npc_kp1.cpp getMsg; d_kankyo.cpp's day counter 0xCCFF too): Moblin's Letter (0x9B, reserve bit 0xF)
+    // got and no longer in the bag = handed to her; it leaves the bag at the end of her thanks (0x1E9D,
+    // setReserveItemEmpty), right before her Piece of Heart (GET_KAKERA_HRT), and the postbox refuses it. Not event
+    // register 0xAC & 3: that is LETTER_BAITOS_MOM, the reply to the Note to Mom (#650)
+    {"maggie_moe", kQuests, 5, "Love Letters", "Carry the letters between Maggie and Moe and take Maggie's thanks.", 0, 0, [](const Read& s) { return s.got_reserve(0xF) && !s.bag_reserve(0x9B); }, false, kDecomp},
     {"lighthouse", kQuests, 5, "Light the Way", "Get the lighthouse of %s working again and take the reward.", 0, kWindfall, [](const Read& s) { return s.event(0x1B20); }, false, kSaves},
     {"potions", kQuests, 5, "Potion Master", "Help Doc Bandam brew the green and the blue potion.", 0, 0, [](const Read& s) { return s.event(0x0D06); }, false, kDecomp},
     {"letter_sorting", kQuests, 5, "Sorted", "Sort 25 letters for Baito on %s.", 0, kDragonRoost, [](const Read& s) { return s.event(0x2702); }, false, kDecomp},
@@ -232,11 +246,5 @@ inline const Unconfirmed kUnconfirmed[] = {
     {"ice_ring_fast", "the play timer at play + 0x5CF0 (mode 3) is not confirmed in HD"},
     {"puzzle_16", "that the count at info + 0x57 goes back to 0 after the 16th puzzle is not confirmed"},
 };
-
-inline unsigned total_points() {
-    unsigned p = 0;
-    for (const Goal& g : kAll) p += g.points;
-    return p;
-}
 
 }  // namespace achievements

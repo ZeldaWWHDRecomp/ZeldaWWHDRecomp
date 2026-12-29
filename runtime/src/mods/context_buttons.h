@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 #include "play_context.h"
 
@@ -55,11 +56,12 @@ struct Buttons {
     const ButtonView& operator[](Button i) const { return b[i]; }
 };
 
-// The item numbers the boat allows (dMeter_xyAlpha's ship list): sails, telescope, Wind Waker, the
-// hooks, the boomerang, the bottles' contents, the Picto Boxes, armour, bait, bows, bombs
+// The item numbers the boat allows (dMeter_itemAlphaCheckHD 02592144, the ship case): sails, telescope, Wind Waker,
+// the hooks, the boomerang, the bottles' contents, the Picto Boxes, armour, the Bait Bag, All-Purpose Bait and Hyoi
+// Pear (0x82/0x83, #1051), bows, bombs
 inline bool ship_item(uint8_t item) {
-    static constexpr uint8_t kShip[] = {0x78, 0x77, 0x20, 0x22, 0x25, 0x2D, 0x21, 0x23, 0x26, 0x2A, 0x2C, 0x27, 0x35,
-                                        0x36, 0x31, 0x2F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59};
+    static constexpr uint8_t kShip[] = {0x78, 0x77, 0x20, 0x22, 0x25, 0x2D, 0x21, 0x23, 0x26, 0x2A, 0x2C, 0x82, 0x83,
+                                        0x27, 0x35, 0x36, 0x31, 0x2F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59};
     for (uint8_t i : kShip)
         if (i == item) return true;
     return false;
@@ -87,6 +89,18 @@ inline uint8_t a_label(const PlayContext& c) {
     if (c.has(kEvent) && c.a_action == kActNone) return kActNext;   // talks, events: A goes on
     return c.a_action == kActAlbumNothing ? kActNone : c.a_action;
 }
+// A minigame played on A, where the game puts no word on A (#1075): the Barrel Shoot's cannon (mMiniGameType 3,
+// daCanon_c::game_proc fires on A), the mail sorting (7, daNpc_Bmsw_c throws a letter on A) and Sploosh Kaboom
+// (its board fires on A in daMgBoard_c::CursorMove, inside the MINIGAME_START event, without a minigame type: its
+// room, Kaisen). Its A stays on outside the talks.
+inline bool a_minigame(const PlayContext& c) {
+    return c.minigame == 3 || c.minigame == 7 || !strncmp(c.stage, "Kaisen", sizeof c.stage);
+}
+inline void show_minigame_a(Buttons& r, const PlayContext& c, uint8_t a) {
+    if (a) r.b[kA] = {true, Kind::kAction, a, action_variant(c, a)};
+    else r.b[kA] = {true, Kind::kPlain, 0, 0};
+}
+
 // B's word: carrying something, B throws it too (the game says sword)
 inline uint8_t b_label(const PlayContext& c) {
     if (c.has(kWindCompass)) return kActReturn;
@@ -103,6 +117,14 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
     auto show = [&](Button i, Kind k = Kind::kPlain, uint8_t label = 0) {
         r.b[i] = {true, k, label, k == Kind::kAction ? action_variant(c, label) : uint8_t(0)};
     };
+    // a system question (the save question after a game over, which runs as a menu: dMenu_flag is set): its
+    // buttons are taken by a tap on them (touch_talk.h); A takes the one the cursor is on. (The GreenNaugahyde
+    // fork hides every button there.)
+    if (c.has(kInGame) && c.has(kQuestion) && c.question_shown) {
+        r.active = true;
+        show(kA, Kind::kAction, kActChoose);
+        return r;
+    }
     // no Quest Log, or a game menu (the pause menu and the item screen use every button): the full pad
     if (!c.has(kInGame) || c.has(kMenu)) {
         for (auto& v : r.b) v.shown = true;
@@ -113,12 +135,6 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
     // a fade or a stage change without text: nothing to press
     if ((c.has(kFade) || c.has(kStageChange)) && !talking(c)) {
         if (ff) show(kZR, Kind::kFastForward);
-        return r;
-    }
-    // a system question (the save question after a game over): its buttons are taken by a tap on them
-    // (touch_talk.h); A takes the one the cursor is on. (The GreenNaugahyde fork hides every button there.)
-    if (c.has(kQuestion) && c.question_shown) {
-        show(kA, Kind::kAction, kActChoose);
         return r;
     }
     // a choice, a number entry, a shop's item choice: A takes it; B cancels the number entry and leaves the shop
@@ -139,9 +155,20 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
     // The game puts "Return" on B while the baton is up (procTactWait: setBStatus(RETURN); the B trigger,
     // checkTactCancelTrigger, then puts it away); B shows exactly while the game offers it (a song
     // lesson that can't be left keeps it off). The sticks conduct and change the time; nothing else
-    // does anything there. A song lesson's text goes by the talk rule below.
-    if (conducting(c) && c.has(kLink) && !talking(c)) {
+    // does anything there. A song lesson's text goes by the talk rule below; the duets' score waits for the
+    // baton as a message (play_context.h tact_input, #1052), so it keeps the baton's rule.
+    if ((conducting(c) && c.has(kLink) && !talking(c)) || tact_input(c)) {
         if (c.b_action && c.b_action != kActHidden) show(kB, Kind::kAction, c.b_action);
+        return r;
+    }
+    // the telescope (before the talk rule: the game keeps a message status all the time there, play_context.h
+    // scope_look): its zoom (left stick), B and its own item button put it away; A while its text waits for it
+    if (scope_look(c)) {
+        if (c.has(kKeyIcon)) show(kA, Kind::kAction, c.a_action ? c.a_action : kActNext);
+        if (c.b_action && c.b_action != kActHidden) show(kB, Kind::kAction, c.b_action);
+        const uint8_t items[3] = {c.x_item, c.y_item, c.r_item};
+        for (int i = 0; i < 3; i++)
+            if (items[i] == kItemTelescope) show(Button(kX + i), Kind::kItem, items[i]);
         return r;
     }
     // a talk or a scene's text: A goes on (B does the same in the game's message box); with tap to
@@ -149,12 +176,14 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
     if (talking(c) || c.has(kEvent)) {
         r.tap_continues = c.has(kKeyIcon);
         if (talking(c) && !(o.tap_to_continue && r.tap_continues)) show(kA, Kind::kAction, a_label(c));
+        if (!talking(c) && a_minigame(c)) show_minigame_a(r, c, c.a_action);  // the minigame runs in an event
         if (!talking(c) && back_word(c.b_action)) show(kB, Kind::kAction, c.b_action);  // a screen of its own
         if (ff) show(kZR, Kind::kFastForward);
         return r;
     }
     if (!c.has(kLink)) {  // another actor is controlled (the Seagull, a possessed Moblin): its own rules (later)
         if (back_word(c.b_action)) show(kB, Kind::kAction, c.b_action);  // ... but its way back stays
+        if (a_minigame(c)) show_minigame_a(r, c, c.a_action);
         return r;
     }
     // the Picto Box (aiming, its album): A takes the photo / chooses, B goes back, ZR switches album and finder,
@@ -167,18 +196,11 @@ inline Buttons context_buttons(const PlayContext& c, const Options& o = {}) {
         if (album(c)) show(kDpadLeftRight);
         return r;
     }
-    // the telescope: its zoom (left stick), B and its own item button put it away
-    if (telescope(c)) {
-        if (c.b_action && c.b_action != kActHidden) show(kB, Kind::kAction, c.b_action);
-        const uint8_t items[3] = {c.x_item, c.y_item, c.r_item};
-        for (int i = 0; i < 3; i++)
-            if (items[i] == kItemTelescope) show(Button(kX + i), Kind::kItem, items[i]);
-        return r;
-    }
     // normal play
     const bool water_or_wall = swimming(c) || climbing(c);
     const uint8_t a = a_label(c);
     if (a) show(kA, Kind::kAction, a);
+    else if (a_minigame(c)) show_minigame_a(r, c, 0);
     const uint8_t b = b_label(c);
     if (b && b != kActHidden && !water_or_wall) show(kB, Kind::kAction, b);  // no sword in water, on a ladder
     const uint8_t items[3] = {c.x_item, c.y_item, c.r_item};

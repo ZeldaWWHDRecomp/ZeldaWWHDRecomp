@@ -115,6 +115,14 @@ last time) or that jumped further than 400 units use the current matrices.
 
 ### 120 and 240 fps (N in-between frames per step)
 
+(True logic in the decomp build, `runtime/src/t60/t60.h`, rides on these passes: N logic steps per 30 Hz
+frame on P passes, a step every P/N passes, the last on the logic pass. N 2 at 60 fps, N 4 at 120 fps,
+and N 3 at 90 fps (P 3: every pass a step). Nothing in the schedule or in the converted code assumes an
+even N: converted code reads the step length dt = 1/N and the step index k of 1..N, and a value counted
+in step lengths (an age, a timer, a delay) is counted on the grid of 1/N (decomp `true60.h`
+`t60_add_dt`), so N steps of 1/3, which is not exact in float, still end the frame on the 30 Hz value
+bit-exact. The 90 fps choice drawn at 60 (the display rule below) runs at N 2.)
+
 The same structure with N hold passes per logic step instead of one (N = 3 at 120 fps, 7 at 240;
 `runtime/src/interp_pacing.h` holds the arithmetic, `runtime/tools/interp_pacing_test.cpp` tests
 it). The logic pass draws at t = 1/(N+1); hold passes 1..N-1 ("blended hold passes") draw at

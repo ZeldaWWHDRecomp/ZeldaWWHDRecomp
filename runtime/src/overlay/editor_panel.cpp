@@ -1,4 +1,6 @@
 // The world editor's panels (editor_panel.h). They only read the session's snapshot and run commands.
+#include "../mods/enemy_overrides.h"
+#include "../mods/game_item_names.h"
 #include "editor_panel.h"
 
 #include <algorithm>
@@ -385,13 +387,13 @@ void then_form(const Value& m, const Value& a, const Value& p) {
 // what a placed chest holds (parameters.item: story_world_manifest.h chest_game_item, or item:<id>)
 void chest_form(const Value& m, const Value& a, const Value& p) {
     static const std::pair<const char*, const char*> kGame[] = {
-        {"rupee_green", "Green rupee (1)"},   {"rupee_blue", "Blue rupee (5)"},       {"rupee_yellow", "Yellow rupee (10)"},
-        {"rupee_red", "Red rupee (20)"},      {"rupee_purple", "Purple rupee (50)"},  {"rupee_orange", "Orange rupee (100)"},
-        {"rupee_silver", "Silver rupee (200)"}, {"heart_piece", "Piece of heart"},    {"heart_container", "Heart container"}};
+        {"green_rupee", "Green rupee (1)"},   {"blue_rupee", "Blue rupee (5)"},       {"yellow_rupee", "Yellow rupee (10)"},
+        {"red_rupee", "Red rupee (20)"},      {"purple_rupee", "Purple rupee (50)"},  {"orange_rupee", "Orange rupee (100)"},
+        {"silver_rupee", "Silver rupee (200)"}, {"heart_piece", "Piece of heart"},    {"heart_container", "Heart container"}};
     std::vector<std::pair<std::string, std::string>> choices;
     for (const auto& [v, label] : kGame) choices.push_back({v, label});
     for (const auto& i : m.get("items").array) choices.push_back({"item:" + i.get("id").string(), i.get("name").string(i.get("id").string()) + " (your item)"});
-    const std::string now = a.get("parameters").get("item").string();
+    const std::string now = game_item_names::canonical(a.get("parameters").get("item").string());  // an older spelling too
     std::string shown = "Orange rupee (100), the default";
     for (const auto& [v, label] : choices)
         if (v == now) shown = label;
@@ -732,6 +734,23 @@ void actor_inspector(const Value& m) {
     path_section(m, *a);  // only for an actor that uses one of the mod's room paths
     water_section(m, *a);
     calm_section(p, *a);
+    if (enemy_overrides::supported(actor) && !is_mod) {  // its own health and speed over the game's (enemy_overrides.h)
+        double v = 0;
+        mark("health");
+        if (edit_number("Health (game units; 0: its own)##enemy_health", a->get("health").type == Value::Number ? a->get("health").number : 0, v)) {
+            Value s = p;
+            s["property"] = "health";
+            s["value"] = v >= 1 ? Value(double(std::lround(std::min(v, 127.0)))) : Value();
+            command("set_actor", s);
+        }
+        mark("speed");
+        if (edit_number("Speed (x its own; 1: its own)##enemy_speed", a->get("speed").type == Value::Number ? a->get("speed").number : 1, v)) {
+            Value s = p;
+            s["property"] = "speed";
+            s["value"] = v == 1 ? Value() : Value(std::clamp(v, 0.25, 4.0));
+            command("set_actor", s);
+        }
+    }
     if (is_enemy(actor) || combat) edit_property(p, *a, "Defeated flag (set when it is beaten)", "defeated_flag");
     if (is_enemy(actor) || combat) {  // a mod switch set when every enemy naming it is defeated (doors follow it)
         ImGui::TextUnformatted("Sets switch when defeated");
@@ -1046,6 +1065,27 @@ void camera_test_area() {
     ImGui::TextColored(kHead, "Room");
     if (ImGui::Button("Reload room")) command("reload_room");
     muted("Leaves the room and enters it again where Link stands: every actor is created again.");
+    // live rooms (mod stages): the room rebuilt from the package's files and swapped in, no warp
+    const Value& live = state.get("live_rooms");
+    const Value& here = state.get("link");
+    if (live.type == Value::Object && here.get("valid").boolean) {
+        if (ImGui::Button("Swap this room in, rebuilt")) {
+            Value p;
+            p["room"] = here.get("room");
+            command("reload_room", p);
+        }
+        muted("A mod stage's room: built again from the package's files and swapped in where Link stands, without a warp. "
+              "The other rooms' actors and the camera stay; where Link stands in it he is set on its new floor.");
+        bool watch = live.get("watch").boolean;
+        if (ImGui::Checkbox("Live rooms##editor_live", &watch)) {
+            Value p;
+            p["on"] = watch;
+            command("live_rooms", p);
+        }
+        muted("On with test mode: a changed file of the mod stage Link is in (a room's GLB, a picture, the manifest) swaps "
+              "its changed rooms in.");
+        if (live.get("last").type == Value::String) muted(live.get("last").string());
+    }
     ImGui::Spacing();
     ImGui::TextColored(kHead, "Test mode");
     const bool test = state.get("test_mode").boolean;
@@ -1074,6 +1114,11 @@ void camera_test_area() {
         }
     }
     ImGui::EndDisabled();
+    ImGui::Separator();
+    // the background game (check_marks of other stages, agents): a step-by-step test of it on this computer
+    if (ImGui::Button("Test the background game")) command("test_background_game", Value());
+    muted("Starts the hidden background game, sends it to where Link is for one picture and quits it; each step with its "
+          "time goes to editor-marks/background/test-report.txt of the open mod and to the Log.");
     if (confirm_popup("Reset quest?", "Erase this mod's quest progress and flags from the loaded Quest Log?\n"
                                       "Only the open mod's own records change.",
                       "Reset")) {

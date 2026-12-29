@@ -24,7 +24,7 @@ bool get(const char* key,std::string& value) {
 }
 void set(const char* key,const std::string& value) { g_sets.push_back({key,value}); }
 }
-namespace mods { bool fast_forward_mute(){return false;} }  // fast forward (mods/fast_forward.cpp): not exercised here
+namespace mods { bool fast_forward_mute(){return false;} bool fast_forward_skipping(){return false;} }  // fast forward (mods/fast_forward.cpp): not exercised here
 void log_msg(const char*,...) {}
 static void env(const char* key,const char* value) {
 #ifdef _WIN32

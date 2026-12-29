@@ -1,0 +1,57 @@
+{
+  "format_version": 1,
+  "id": "sdk-v3-rich-creature",
+  "name": "Moor wyrm (rich actor example, SDK v3 preview)",
+  "version": "0.1.0",
+  "author": "Lukas S",
+  "description": "Long creatures in their own hall that code drives: many clips with their own blends and speeds, detailed compressed textures, and materials that glow, change colour and texture and disappear.",
+  "game_id": "wwhd",
+  "minimum_manager_version": "1.5.0",
+  "kind": "guest",
+  "experimental": true,
+  "guest": {"api_version": 1, "elf": "mod.elf"},
+  "setup": [
+    {"id": "build", "type": "build_guest_mod", "title": "Build the example for this installation"}
+  ],
+  "dependencies": [
+    {"id": "story-notebook", "minimum_version": "0.0.0"}
+  ],
+  "models": [
+    {
+      "id": "wyrm", "kind": "skinned", "source": "assets/wyrm.glb", "detail": "high",
+      "textures": {"hide-scarred": "assets/hide_scarred.png"},
+      "materials": {"gem": {"glow": 1.0}}
+    }
+  ],
+  "actors": [
+    {
+      "id": "wyrm", "kind": "mod", "model": "wyrm", "animation": "rest", "stage": "stage:hall", "room": 0,
+      "position": {"x": 380, "y": 0, "z": -150}, "rotation": {"x": 0, "y": 60, "z": 0},
+      "collision": {"radius": 60, "height": 150, "mode": "solid"},
+      "body": {"hit_zones": [{"bone": "head", "offset": {"z": 60}, "radius": 70}, {"bone": "spine06", "radius": 60}]}
+    },
+    {
+      "id": "pale-wyrm", "kind": "mod", "model": "wyrm", "animation": "doze", "stage": "stage:hall", "room": 0,
+      "position": {"x": -650, "y": 0, "z": -900}, "rotation": {"x": 0, "y": 20, "z": 0},
+      "collision": {"radius": 60, "height": 150, "mode": "solid"}
+    }
+  ],
+  "stages": [
+    {
+      "id": "hall", "template": "Siren", "kind": "cave", "light": {"stage": "Orichh", "room": 0},
+      "entrance": {"stage": "sea", "room": 44, "point": 0},
+      "rooms": [
+        {
+          "room": 0, "kit": {"stage": "MiniHyo", "room": 0}, "ground": "assets/hall.glb",
+          "materials": {"floor": "lambert104_v", "wall": "lambert5_v", "ceiling": "lambert5_v"},
+          "spawns": [
+            {"point": 0, "position": {"x": -250, "y": 0, "z": 950}, "angle": 170},
+            {"point": 1, "position": {"x": 900, "y": 0, "z": -300}, "angle": 270},
+            {"point": 2, "position": {"x": 100, "y": 0, "z": 1050}, "angle": 180}
+          ],
+          "actors": []
+        }
+      ]
+    }
+  ]
+}

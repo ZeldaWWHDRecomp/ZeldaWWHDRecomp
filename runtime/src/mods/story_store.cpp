@@ -112,6 +112,17 @@ bool ready() { return g_memory != 0; }
 uint8_t* memory_block() { return g_memory ? mem::ptr(g_memory) : nullptr; }
 uint8_t* area() { return g_memory ? mem::ptr(g_memory) : nullptr; }
 story_mail::Book book() { return story_mail::Book(area(), story_block::kAreaRecords); }
+const uint8_t* saved_area(unsigned log) { return g_memory && log < kQuestLogs ? saved_copy(log) : nullptr; }
+void load_area(const uint8_t* bytes) {
+    if (!g_memory || !bytes) return;
+    {
+        std::lock_guard lock(g_mu);
+        if (bytes != area()) memmove(area(), bytes, kAreaSize);
+        if (trace()) LOG("[story] the loaded Quest Log's story area was replaced (%u records)",
+                         book().records() - book().free_records());
+    }
+    if (g_progress_loaded) g_progress_loaded();
+}
 
 bool is_save_file(const std::string& guest_path) {
     if (guest_path.rfind("/vol/save/", 0) != 0) return false;

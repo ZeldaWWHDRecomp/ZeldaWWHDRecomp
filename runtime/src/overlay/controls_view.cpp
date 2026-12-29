@@ -361,7 +361,8 @@ std::string binding_summary(const Mapping& m, int a) {
 void draw_controls(ControlsView& v, float w, float h) {
     const Palette P;
     const ImVec2 org = ImGui::GetCursorScreenPos();
-    const Geo g = layout(v.pro, face_layout(v.m), org, w, h);
+    const FaceLayout fl = recovered_face_layout(v.m);
+    const Geo g = layout(v.pro, fl, org, w, h);
     const float k = g.k, s = g.s;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const Mapping& m = v.m;
@@ -520,7 +521,7 @@ void draw_controls(ControlsView& v, float w, float h) {
             dl->AddCircle(p.c, p.R, ring(p.action, &wd), 0, wd);
             bool small = p.action == kHome || p.action == kPlus || p.action == kMinus;
             const auto look = prompt_style(m, pad_family());
-            const bool styled = p.action >= kA && p.action <= kY && face_layout(m) != FaceLayout::kLabels
+            const bool styled = p.action >= kA && p.action <= kY && fl != FaceLayout::kLabels
                                 && look.face != FaceStyle::kOriginal;
             const int host = styled ? look.buttons[p.action - kA] : 0;
             ImU32 ink = lit(p.action) ? P.white : P.buttonText;
@@ -572,6 +573,10 @@ void draw_controls(ControlsView& v, float w, float h) {
             dl->AddCircleFilled(cc, std::max(2.5f, p.capR * 0.16f), len > 0.02f ? P.accent : alpha(P.outline, 0.8f));
             text_centered(dl, p.text, ImVec2(cc.x, cc.y - p.capR * 0.42f), std::max(10.0f, p.capR * 0.34f),
                           lit(p.action) ? P.white : P.buttonText);
+            // issue #854: the numbers (raw tilt per direction, the length the game gets) below the stick while pushed
+            if (v.pad)
+                if (const std::string nums = input_map::stick_readout(v.pad, p.stick == 1, v.stick[p.stick][0], v.stick[p.stick][1]); !nums.empty())
+                    text_centered(dl, nums.c_str(), ImVec2(p.c.x, p.c.y + p.R + std::max(8.0f, p.R * 0.3f)), std::max(10.0f, p.R * 0.3f), P.accent);
         }
     }
     // d-pad cross

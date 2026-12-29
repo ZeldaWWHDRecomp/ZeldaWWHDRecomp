@@ -1,5 +1,6 @@
 #include "background_shaders.h"
 #include "perf_metrics.h"
+#include "render_prof.h"
 #include "gfx/capture_schedule.h"
 #include "savestate.h"
 #include "interp.h"
@@ -16,15 +17,20 @@
 #include "gx2/gx2.h"
 #include "gx2_texture_regs.h"
 #include "metal.h"
+#include "renderer.h"
 #include "runtime.h"
 #include "dynres.h"
 #include "input.h"
 #include "../fixed_seed.h"
+#include "../hud_layout.h"
 
 // gameplay mods (runtime/src/mods): HUD drawn into the TV image
 namespace mods { void draw_overlay(id<MTLCommandBuffer> cmd, id<MTLTexture> tex); }
 
 namespace gfx {
+// display.mm: sharpening and colour saturation (and FXAA first, fxaa) on a TV scan without a HUD layout (#746)
+bool color_scan(id<MTLTexture> tex, bool fxaa, const char* what = "whole picture");
+void gamepad_scan_source(uint32_t addr, uint32_t width, uint32_t height);  // display.mm (Off-TV Play, #988)
 Renderer R;
 // GPU depth peeks for the game's sun visibility test (fork 73b54e1, Metal adaptation).
 // Peek command buffers committed early, with their answer, for peek_retire (render thread only).
@@ -35,7 +41,9 @@ void peek_retire() {
     auto pending = std::move(g_pending_peeks);
     g_pending_peeks.clear();
     for (auto& p : pending) {
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [p.cmd waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
         p.answer(p.cmd.status == MTLCommandBufferStatusCompleted);  // once: the handler may have done it
     }
 }
@@ -105,6 +113,10 @@ void peek_z(const uint32_t* cells, uint32_t n) {
         answerOnce(cmd.status == MTLCommandBufferStatusCompleted);
     } else if (depth_peek::synchronous()) {
         flush();
+        // peek_retire runs only while the game waits for an answer, which it rarely does (the
+        // completion handler usually answers first): without this, every peeked frame's command
+        // buffer and staging buffer stayed alive for the rest of the session
+        std::erase_if(g_pending_peeks, [](const PendingPeek& p) { return p.cmd.status >= MTLCommandBufferStatusCompleted; });
         g_pending_peeks.push_back({cmd, answerOnce});
     }
 }
@@ -253,7 +265,9 @@ void wait_idle() {
         dynres_time(c);
         [c commit];
         R.cmd = nil;
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [c waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
     }
 }
 
@@ -266,6 +280,7 @@ void init() {
     // GPU-visible guest memory: MEM2 (code data + heaps), runtime objects, foreground bucket, MEM1
     map_guest_range(0x10000000, 0x40000000);
     map_guest_range(0x60000000, 0x10000000);
+    map_guest_range(0x58000000, 0x00400000);  // a GameCube player model's vertex/index data (mods/player_models_core.h kArea)
     map_guest_range(0xE0000000, 0x04000000);
     map_guest_range(0xF4000000, 0x02000000);
     LOG("[gfx] Metal device: %s", R.device.name.UTF8String);
@@ -366,12 +381,27 @@ void copy_to_scan(uint32_t cb, uint32_t target) {
     }
     if (!dynres::on() && !scr.scanSpares.empty()) scr.scanSpares.clear();
     scr.dyn = s->dyn;  // the layout uses the size at the full internal resolution
+    scr.smoothed = (target & 1) && s->smoothedFrame == R.frame;  // (FXAA before the HUD, display.mm hud_layout)
     id<MTLBlitCommandEncoder> b = [command_buffer() blitCommandEncoder];
     [b copyFromTexture:s->tex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
             sourceSize:MTLSizeMake(w, h, 1) toTexture:scr.tex destinationSlice:0 destinationLevel:0
      destinationOrigin:MTLOriginMake(0, 0, 0)];
     [b endEncoding];
-    if (!(target & 1)) gamepad_backdrop_scan(s);
+    // sharpening and colour saturation (#746): a TV picture without a HUD layout this frame (cutscenes, the
+    // title) gets them on its scan, the whole picture, after FXAA (done here too, then)
+    // (SMAA, #1033: such a picture is smoothed here too, the window composition has no SMAA of its own)
+    if ((target & 1) && (render::post_color_active() || (render::smaa_before_hud() && !scr.smoothed)) && s->postFrame != R.frame &&
+        color_scan(scr.tex, (render::fxaa_before_hud() || render::smaa_before_hud()) && !scr.smoothed))
+        scr.smoothed = true;
+    // Off-TV Play (One screen mode, #988; hud_layout.h): the game picture is on the GamePad scan. Without its own HUD
+    // point this frame (display.mm hud_layout) it gets sharpening and colour saturation here, on the whole picture.
+    if (!(target & 1) && render::post_color_active() && s->postFrame != R.frame &&
+        hud_layout::gamepad_game_picture(s->width, s->height))
+        color_scan(scr.tex, false, "the GamePad picture, whole");
+    if (!(target & 1)) {
+        gamepad_backdrop_scan(s);
+        gamepad_scan_source(s->addr, s->width, s->height);
+    }
     if (target & 1) ::mods::draw_overlay(command_buffer(), scr.tex);  // HUD of gameplay mods (stamina wheel)
 }
 
@@ -559,7 +589,10 @@ void swap() {
     if (log_this_frame()) LOG("[frame] end %llu", (unsigned long long)R.frame);
     R.frame++;
     latch_res_scale();
-    if (const uint64_t scripted = fixed_seed::script_frame(R.frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
+    static const bool passDumps = capture_schedule::pass_select(getenv("WWHD_DUMP_PASS")) != -2;
+    if (passDumps) {  // test aid WWHD_DUMP_PASS: the pass the swap named (gx2_core.cpp)
+        if (capture_schedule::g_pass_dump) dump_tv(capture_schedule::stem(capture_schedule::g_pass_dump - 1, false));
+    } else if (const uint64_t scripted = fixed_seed::script_frame(R.frame);  // (TV frame unless WWHD_TEST_FIXED_SEED)
         capture_schedule::contains(g_dump_frames, scripted))
         dump_tv(capture_schedule::stem(scripted, false));
     const uint64_t loaded = g_dump_load_frames.empty() ? 0 : ss::last_load_frame();
@@ -594,11 +627,14 @@ void swap() {
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
         static uint64_t lastCpu = 0;
         uint64_t cpu = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
-        LOG("[gfx] frame %llu, %llu draws so far, GPU %.1f ms/frame, render thread CPU %.2f ms/frame", (unsigned long long)R.frame,
-            (unsigned long long)R.drawCount, g_gpu_ns.exchange(0) / 1e6 / 300.0, lastCpu ? (cpu - lastCpu) / 1e6 / 300.0 : 0.0);
+        const bool log = rprof::stats_logs();  // (the counters are reset either way)
+        const uint64_t gpuNs = g_gpu_ns.exchange(0);
+        if (log)
+            LOG("[gfx] frame %llu, %llu draws so far, GPU %.1f ms/frame, render thread CPU %.2f ms/frame", (unsigned long long)R.frame,
+                (unsigned long long)R.drawCount, gpuNs / 1e6 / 300.0, lastCpu ? (cpu - lastCpu) / 1e6 / 300.0 : 0.0);
         lastCpu = cpu;
-        void report_skips();
-        report_skips();
+        void report_skips(bool log);
+        report_skips(log);
     }
 }
 
@@ -622,9 +658,10 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (addr < (uint64_t)b + n && b < end) return true;
         return false;
     };
-    for (auto& [a, s] : R.surfaces)
+    for (Surface* s : R.cpuSurfaces) {
+        const uint32_t a = s->addr;
         // MEM1 holds render targets; CPU-side surfaces there are views of GPU data, not CPU uploads
-        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s.get())) {
+        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s)) {
             s->lastCheckedFrame = ~0ull;
             s->dirty = true;
             g_stat_invalidated_surfaces++;
@@ -632,6 +669,7 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (getenv("WWHD_LOG_INVALIDATE") && lg++ < 300)
                 LOG("[inval]   marks %08X %ux%u fmt %X size %X (range %08X+%X)", a, s->width, s->height, s->format, s->dataSize, addr, size);
         }
+    }
 }
 
 }  // namespace gfx

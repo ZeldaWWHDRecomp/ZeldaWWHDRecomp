@@ -17,7 +17,7 @@ inline constexpr const char* kLegacyGameId="wwhd-usa";
 inline bool game_id_supported(const std::string& id){return id==kGameId||id==kLegacyGameId;}
 // The game ID native mods (SDK v1) receive in their host table: unchanged, so libraries comparing it keep working.
 inline constexpr const char* kNativeHostGameId="wwhd-usa";
-inline constexpr const char* kManagerVersion="1.9.0"; // 1.9: Mod SDK HUD v3 (mirrored images, layout-message texts); 1.8: supported_game_builds; 1.7: declarative guest save profiles; 1.4: "experimental" flag; 1.5: game_id "wwhd"; 1.6: Mod SDK wwhd_screen_point, touch pinches, the microphone (wwhd_mic_*, option "permission")
+inline constexpr const char* kManagerVersion="1.13.0"; // 1.13: Japanese game build (JP) and Mod SDK per-build play object offsets (WWHD_GAME_INFO_OFFSET, guestmod-0.4); 1.12: Mod SDK touch claims on the GamePad picture (WWHD_TOUCH_GAMEPAD); 1.11: Mod SDK wwhd_appearance_* and the story action "appearance" (Link's look); 1.10: kind "player-model" (GameCube player models); 1.9: Mod SDK HUD v3 (mirrored images, layout-message texts); 1.8: supported_game_builds; 1.7: declarative guest save profiles; 1.4: "experimental" flag; 1.5: game_id "wwhd"; 1.6: Mod SDK wwhd_screen_point, touch pinches, the microphone (wwhd_mic_*, option "permission")
 struct Option {
     std::string id,name,description,type;
     // The item menu's settings page (game_settings.h): "menu": true shows the option there, in the Mods tab
@@ -41,6 +41,8 @@ struct View {
     bool native_confirmed=true; // false: code the player has not confirmed (native library or guest ELF)
     bool isolated_save_profile=false; // valid guest claim: Android warns before enabling
     bool experimental=false;    // untested: enabling asks first and backs up the saves
+    bool trust_rebuilds=false;     // developer mode: rebuilds of this confirmed guest mod load without asking
+    bool can_trust_rebuilds=false; // a guest mod installed locally, without setup tools, its current files confirmed
     std::vector<Conflict> graphics_conflicts; // currently enabled packs, before enabling
     std::vector<Option> options;
     std::vector<std::string> dependencies,conflicts;
@@ -95,6 +97,12 @@ std::vector<std::pair<std::string,std::string>> unacknowledged_experimental(cons
 bool acknowledge_experimental(const std::string& id,std::string& error);
 // Catalogue installs record the catalogue's flag (a package built before its manifest had it).
 void mark_experimental(const std::string& id,bool on);
+// Catalogue installs record where the package came from: those never qualify for trust_rebuilds(). Also called for
+// a package the catalogue lists with the same ID and version (installed from it before this record existed).
+void mark_from_catalogue(const std::string& id);
+// Developer mode, per mod: rebuilds of a guest mod installed locally (no setup tools) whose current files
+// the player confirmed load without asking again. A new or changed dependency, setup tools or another kind still ask.
+bool trust_rebuilds(const std::string& id,bool on,std::string& error);
 bool configure(const std::string& id,const std::string& option,const json::Value& value,std::string& error);
 bool configure_option(const std::string& id,const std::string& option,const json::Value& value,std::string& error,bool& live);
 // After a successful configure: the mod, the option, its new value and whether the manifest marks it "live"
@@ -125,9 +133,28 @@ std::vector<std::string> startup_problems();
 // Notices are consumed once by the Mods tab.
 std::vector<std::string> take_notices();
 // One-line notices over the game (overlay/mods_tab.h shows each for a few seconds): any thread.
-void post_toast(const std::string& text);
-std::vector<std::string> take_toasts();
+// centre: a notice the player must not miss (a game action refused): larger, in the middle of the screen, longer.
+// album: about the picto album: it goes when the album closes.
+struct Toast {
+    std::string text;
+    bool centre = false, album = false;
+};
+void post_toast(const std::string& text, bool centre = false, bool album = false);
+bool toasts_waiting();  // posted and not taken yet: the overlay draws a frame to show them
+std::vector<Toast> take_toasts();
 void disable_all();
+// GameCube player models (kind "player-model", player_model_packages.h): installed by install() from an archive or
+// folder with a Link.arc, converted on a thread afterwards (the package's status says how far). Each save file 1..3
+// shows one or HD Link (""), in the current profile; the game takes a change over at once.
+std::string player_model(int file);
+bool choose_player_model(int file,const std::string& id,std::string& error);
+std::string player_model_report(const std::string& id);  // what the conversion did ("" none yet)
+bool convert_player_model(const std::string& id,std::string& error);  // convert again (after a failure, a game update)
+// the runtime side (player_models.h, main.cpp): each file's {id, Link.szs}; called after every change and at startup
+using PlayerModelSink=std::function<void(const std::vector<std::pair<std::string,std::string>>& files)>;
+void set_player_model_sink(PlayerModelSink sink);
+std::string player_model_szs(const std::string& id);  // the converted model of an installed package ("" none)
+void player_model_new_game(int file);  // a new game was started in that file (0..2): HD Link, the choice forgotten
 std::vector<std::string> profiles();
 std::string current_profile();
 bool create_profile(const std::string& name,std::string& error);

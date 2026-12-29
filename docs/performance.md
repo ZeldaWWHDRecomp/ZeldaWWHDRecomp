@@ -96,12 +96,18 @@ sleep 45; sample $! 20 -file sample.txt; kill $!
 `WWHD_PRESS` presses A to get past the title screen, `WWHD_STATE_LOAD_AT=1800:2` loads save-state
 slot 2 at TV frame 1800, and `WWHD_DUMP_FRAMES=2400` writes `frame_2400.png` (in the working
 directory) to check that the run still renders correctly. The "Sort by top of stack" section of
-`sample.txt` shows where the CPU time goes. `run.log` prints the shader and pipeline counts every
-few seconds.
+`sample.txt` shows where the CPU time goes. With `WWHD_RENDER_STATS=1` (or detailed profiling on, below)
+`run.log` prints the shader and pipeline counts every 300 frames.
 
 For a performance bug report, turn on Settings → Graphics → **Detailed performance profiling**, play
 a few seconds, then press **Copy performance report**. The setting is off by default and takes effect
 at once; without it the report leaves out the detailed timings, uploads and draw classes.
+
+The renderers' statistics lines every 300 frames (Metal's `[gfx] frame ...` block; in the decomp version
+`[native-draw] ... last 300 frames`, `[j3d-desc]`, `[native-pass]`, `[j3d-d1]`, `[j3d-desc-depth]`, `[pkt-persist]`
+and `[pardecide-s1]`) are only logged while detailed profiling is on, or with `WWHD_RENDER_STATS=1`
+(`WWHD_RENDER_STATS=0`: never). The counters run either way. Log lines are written by a writer thread (the thread
+that logs only formats and queues the line); `WWHD_LOG_SYNC=1` writes them on the calling thread instead.
 
 Crash logs and the overlay's "Copy performance report" carry one line with the renderer's live
 objects (`runtime/src/render_objects.h`): `renderer objects: 572 shaders, 337 pipelines`, plus on
@@ -762,4 +768,26 @@ devel vs this change. Indicative only: measured while the machine ran other long
 16 cores). Metal 5.50 / 5.53 before, 5.31 / 5.69 after; Vulkan (AppKit) 6.73 / 7.02 before,
 6.79 / 6.52 after: within run-to-run noise. About 2 write faults and 2 full checks of small
 textures per frame in steady play (0.1-1.5 MiB hashed per 300 frames); an idle re-measure is open.
+
+## Metal: CPU hot-path switches (2026-12-23)
+
+Flags default on unless noted; unset, empty or nonzero enables, `0` disables.
+
+| Flag | Default | Effect | Disable to |
+|---|---|---|---|
+| `WWHD_MTL_STATE_DEDUP` | on | skip redundant encoder binds | compare binding cost |
+| `WWHD_MTL_SUPPORT_REUSE` | on | reuse each stage's support buffer | re-zero it per draw |
+| `WWHD_MTL_CPU_MEMO` | on | master switch for all six `WWHD_MTL_MEMO_*` families | compare without memos |
+| `WWHD_MTL_MEMO_FETCH` | on | fetch-shader and program-hash last hits | rehash programs per draw |
+| `WWHD_MTL_MEMO_SAMPLER` | on | sampler and depth-stencil last hits | rehash state per draw |
+| `WWHD_MTL_MEMO_VIEW` | on | stage texture/sampler entries, identity views, pre-resolved surfaces | recreate views in `bind_stage` |
+| `WWHD_MTL_MEMO_TARGET` | on | per-frame color/depth target lookups | look up targets per draw |
+| `WWHD_MTL_MEMO_PIPELINE` | on | last pipeline entry | rehash pipeline state per draw |
+| `WWHD_MTL_MEMO_RESERVE` | on | reserve lookup maps at cache load | leave growth to insertion |
+| `WWHD_MTL_FUSE_SMALL_REGS` | on | per-word path for writes up to 16 words | use the bulk path |
+| `WWHD_MTL_NATIVE_INDICES` | on | native primitives, raw LE 16/32-bit index snapshots, swapped u16 BE indices | expand all indices to u32 |
+| `WWHD_MTL_TEXTURE_STAGING` | unset (own buffers) | `pool`: stage levels through the upload pool within the next budget | force own buffers |
+| `WWHD_MTL_TEXTURE_STAGING_MB` | 16 | MiB of pool staging per command buffer | cap or expand staging |
+| `WWHD_MTL_SHADER_KEY_VERIFY` | off | `1`: re-translate each new wide key and compare MSL/bindings | diagnostic only; leave off |
+| `WWHD_MTL_WIDE_SHADER_KEYS` | off | `1`: old wide shader key | leave off except comparisons |
 

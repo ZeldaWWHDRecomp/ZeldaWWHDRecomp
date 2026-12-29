@@ -55,6 +55,14 @@ inline fs::path find(const fs::path& exe_dir, const std::string& chosen, const s
     return {};
 }
 
+// The install folder of the game in `exe_dir`: setup's data folder, where randomizer/, code-builds/, code-mods-active.json
+// and guest-sdk.json are (mods::code::startup, WWHD_INSTALL_DIR). <data>/bin -> <data>; the macOS app holds only the
+// game's executable (Contents/MacOS) and its launcher names the data folder.
+inline fs::path install_folder(const fs::path& exe_dir) {
+    const fs::path app = app_launcher_folder(exe_dir);
+    return is_data_folder(app) ? app : exe_dir.parent_path();
+}
+
 // Whether the game has to change folder: not when it already runs in `data` (the launcher's start).
 inline bool needs_change(const fs::path& current, const fs::path& data) {
     if (data.empty()) return false;

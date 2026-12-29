@@ -17,7 +17,10 @@ forward to the renderer chosen once at start-up:
 3. the saved choice from **Graphics > Renderer** (`renderer` in
    `~/Library/Application Support/wwhd/display.plist`), which takes effect at the next start; the
    menu offers "Restart Now" (the game relaunches itself with the same arguments),
-4. Metal.
+4. the default: Vulkan (MoltenVK), except while the Phone GamePad is on (Settings > Controls > Phone
+   GamePad, `remotePad` in the same file, or `WWHD_REMOTE_PAD`): then Metal, because the phone's picture is
+   encoded only on the Metal path (`gfx/remote_video.mm`). This only changes the default; a choice above wins
+   (`render::default_api` in `gfx/renderer.cpp`).
 
 If Vulkan cannot start, the game falls back to Metal and shows why (log, a sheet on the TV window,
 the window title says "Metal (Vulkan unavailable)"): no Vulkan loader or glslang installed (both are
@@ -34,7 +37,7 @@ Source builds use Homebrew's loader, MoltenVK and glslang as below.
 Both renderers use the same AppKit host (`gfx/display.mm`, `menu.mm`, `input.mm`,
 `controls_ui.mm`, `mods/mouse.mm`): TV and GamePad windows, full screen, GamePad screen modes
 (separate window, picture-in-picture, automatic), scaling filters, aspect ratio, the Controls window,
-the Gameplay mods including the mouse camera, save states, 40/60/120/240 fps frame interpolation. Vulkan presents into
+the Gameplay mods including the mouse camera, save states, 40/60/90/120/240 fps frame interpolation. Vulkan presents into
 the windows' views through a `CAMetalLayer` and `VK_EXT_metal_surface`; `display_plan()` gives it the
 same layout as the Metal composition (picture rectangle, GamePad overlay with frame and opacity,
 filter), and `gfx/vulkan/present.cpp` draws it. The TV window title starts with the renderer in use.
@@ -47,10 +50,11 @@ can also be dragged while placement is open. See [GamePad screen modes](gamepad-
 | --- | --- | --- |
 | TV / GamePad windows, full screen, display modes, PiP, automatic PiP | yes | yes |
 | Scaling smooth / sharp / integer, FXAA | yes | yes |
+| Sharpening (CAS) and colour saturation (`gfx/post_color.h`) | yes | yes |
 | Internal resolution, AO modes, full-size AO depth, 16x AF | yes | yes |
 | Dynamic resolution (Settings → Graphics: off, down to 75 % or 50 %) | yes | yes |
 | Aspect ratio (16:9, 4:3, 16:10, 21:9, 32:9, match window) | yes | yes |
-| 40/60/120/240 fps interpolation | yes | yes |
+| 40/60/90/120/240 fps interpolation | yes | yes |
 | Save states (menu, Shift+F1..F5 / F6, F2..F5) | yes | yes (a state loads with either renderer) |
 | Controls window, keyboard, game controllers, mouse camera, mods | yes | yes |
 | Climb mod stamina wheel | yes | yes (ported shader; not yet seen in a test run) |
@@ -161,8 +165,12 @@ MRT pass. The cutoff is conservatively the next legacy-driver release after that
 establishes that release, but does not document a fix for this crash. This rule applies to Windows
 only; Intel Mesa drivers on Linux keep the normal capability-based selection.
 
+On Android the renderer uses render passes by default, even where dynamic rendering is available:
+there they cost less render-thread CPU per frame (`kRenderPassesByDefault` in
+`gfx/vulkan/rendering_path.h`). Desktop platforms keep dynamic rendering.
+
 For testing, set `WWHD_VK_FORCE_RENDERPASS=1` to force render passes on any supported device, or
-`WWHD_VK_FORCE_RENDERPASS=0` to bypass automatic fallback and require dynamic rendering. With `=0`,
+`WWHD_VK_FORCE_RENDERPASS=0` to bypass automatic fallback and the Android default and require dynamic rendering. With `=0`,
 a device without dynamic rendering cannot start. Unset the variable to restore automatic selection.
 The startup log and GPU report name the selected path and its reason. Render-pass mode uses a
 separate on-disk pipeline cache with a `-rp` suffix; switching paths does not discard either cache.
@@ -718,7 +726,7 @@ controls remain disabled until the renderer reports support.
 | `O` | Cycle AO mode: 0 original Wii U behavior, 1 centre-depth filtering fix, 2 centre fix plus corrected noise tiling. |
 | `M` | Toggle full-size AO depth. A private 1.5× replay of the game's depth-downsample pass supplies the AO pass without changing guest surface metadata. |
 | `N` | Toggle anisotropic filtering up to 16×, bounded by device support, for eligible mipmapped asset textures. |
-| `8` | Toggle FXAA in final screen presentation. This is post-process antialiasing; it does not enable multisampled guest surfaces. |
+| `8` | Anti-aliasing: Original (the game's own FXAA pass), Off, FXAA, SMAA, Temporal (experimental) in turn (#1033, #1056; every choice but Original neutralises the game's pass, `runtime/src/game_fxaa.cpp`). Post-process antialiasing of the TV picture's scene before the HUD; it does not enable multisampled guest surfaces. Temporal is AMD FSR 3 at the picture's own size (`fsr3.cpp`, shaders vendored in `runtime/third_party/fsr3`), offered when the device has the storage formats it needs. |
 | `6` | Toggle 60 FPS interpolation mode. Selecting it does not guarantee its target frame rate. |
 | Graphics menu: Scaling | Select smooth, sharp, or integer scaling for presentation. |
 
@@ -726,9 +734,12 @@ Startup overrides match Metal: `WWHD_RES_SCALE` selects the initial internal sca
 (1–4); `WWHD_AO_MODE` selects AO mode 0–2. If `WWHD_AO_MODE` is absent, presence of
 `WWHD_NO_AO_QUIRK` selects mode 0, otherwise mode 2 is the default. The explicit AO
 mode takes precedence over the legacy flag, whose value is ignored.
-`WWHD_AO_HIRES` defaults to on (off on Android, where the phone GPU is the limit in heavy views, issue #56); `0` disables it, `1` enables it. `WWHD_FULL_LIGHT` (Full-size torchlight: the point-light buffer at the screen's resolution) defaults to on (off on Android, like `WWHD_AO_HIRES`); `0` disables it, `1` enables it. `WWHD_ANISO` defaults to off and a
+`WWHD_AO_HIRES` defaults to on (off on Android, where the phone GPU is the limit in heavy views, issue #56); `0` disables it, `1` enables it. `WWHD_FULL_LIGHT` (Full-size torchlight: the point-light buffer at the screen's resolution) defaults to on (off on Android, like `WWHD_AO_HIRES`); `0` disables it, `1` enables it. `WWHD_SHARP_TEXT` (Sharper text: the game's glyphs keep crisp edges above 1x, `runtime/src/gfx/sharp_text.h`, both renderers) defaults to on; `0` disables it, `1` enables it (`WWHD_SHARP_TEXT_LOG=1` logs each text draw's sheet and gain once). `WWHD_SHADOW_EDGES` and `WWHD_SHADOW_RIMS` set Shadow blur (the sun shadow mask's softening at outlines, see `gfx/area_sample.h`), original by default. `WWHD_SHADOW_EDGES=1` (hybrid, with `WWHD_SHADOW_RIMS` on by default): keeps the original shadow softening on objects and backgrounds while replacing outer halos behind foreground silhouettes with the depth-aware blur. With `WWHD_SHADOW_RIMS=0` (depth-aware) the softening keeps to each surface both ways, so objects keep their own shadow right up to their outline; `WWHD_SHADOW_EDGES=0` (original) keeps the game's blur. Enabling Depth-aware or Hybrid uses extra GPU time and VRAM (about 83 MB at 3x / 150 MB at 4x for Depth-aware, and about 120 MB at 3x / 205 MB at 4x for Hybrid including Original snapshots and foreground silhouette scratch) and compiles new pipelines the first time it is switched on. `WWHD_ANISO` defaults to off and a
 nonzero value enables it. `WWHD_FXAA` defaults to off and its presence enables it,
 including a value of `0`, matching Metal's existing behavior.
+`WWHD_SHARPEN=0..1` (Graphics › Sharpening (CAS), 0 off by default) and `WWHD_VIBRANCE=0..2` (Graphics › Colour
+saturation, 1 the original, 1.3 Vivid) set the colour step of issue #746, described in
+[Sharpening and colour saturation](#sharpening-and-colour-saturation) below.
 `WWHD_SCALE_FILTER=smooth|sharp|integer` selects the initial presentation filter (sharp is pixel perfect:
 each rendered pixel a crisp block of the same size at any scale, only the screen pixels on a block's edge blended);
 smooth is the default. Live settings currently apply to this process.
@@ -752,7 +763,7 @@ Settings → Shortcuts) works in every game window the same way; `WWHD_TEST_SCRE
 runs do not accept the shortcuts. State files remain in the configured state directory.
 
 The Shortcuts tab also offers picture-in-picture, the performance overlay, mute and volume,
-initially unbound. Bindings are stored with the game controls in `controls.json`; older Screenshot
+Switch first-person aiming and Show HUD, initially unbound, and Mark a spot (F9, the world editor's test mode only). Bindings are stored with the game controls in `controls.json`; older Screenshot
 bindings migrate automatically. Conflicts include game keys and duplicate combinations.
 Home is the default controller button shown under **Settings**, and is remappable there.
 Esc (or F1) opens Settings. With a captured mouse, the first Esc frees the mouse and a second
@@ -846,7 +857,17 @@ The renderer records into a ring of submission slots (command buffer, fence, des
 upload memory each). When the render thread comes back round to a slot the GPU has not finished, it
 waits for it. `WWHD_VK_SUBMISSION_POOL=N` sets the number of slots at start, 4 to 16 (default 4);
 `WWHD_VK_SUBMISSION_POOL8=1` (8 slots) and `=0` (4) are accepted as an older name. The log names the
-active size (`[vulkan] submission pool 4 slots`) and so does the performance report header. With
+active size (`[vulkan] submission pool 4 slots`) and so does the performance report header.
+
+The count is the number of slots in rotation. With "Faster rendering (replays unchanged draws)" (decomp
+build, `WWHD_CHEAPIB_B1_SKIP=1`) the logic frame's slot stays held for the in-between frames that replay
+its commands, and the rotation passes it over. The renderer then creates one slot more for it, and the
+default rotates 5 slots instead of 4, since the cheap in-between frames let the render thread run further
+ahead of the GPU: 6 slots by default, `WWHD_VK_SUBMISSION_POOL=N` gives N in rotation (N + 1 in all), the
+phone and Steam Deck default 8 gives 9, at most 16. The log says so (`faster rendering: one held, the rest
+in rotation`). Before, the rotation had one slot fewer than chosen (issue #721; Mac, 240 fps, Outset: 0.31
+ms of slot waits per frame with 3 in rotation, 0.07-0.09 with 4, 0.005 with 5). With replays off nothing
+changes. With
 `WWHD_VK_STATS=1`, `[vulkan submission ring]` reports the waits for a free slot and the submissions
 and frames still in flight at each swap.
 
@@ -868,7 +889,7 @@ positive draw count to tune it. Empty or invalid values disable batching.
 `WWHD_VK_DRAW_BATCH_CAP=1|2|3` sets the maximum mid-frame submissions (default three).
 See `docs/performance.md` for the local Windows comparison.
 
-## Recording graphics on a second thread (on by default on Android, optional elsewhere)
+## Recording graphics on a second thread (on by default on phones and the Steam Deck)
 
 Settings → Graphics → Advanced → "Record graphics on a second thread" moves the recording and
 submission of the Vulkan commands from the render thread to a second thread. The render thread
@@ -881,6 +902,12 @@ Vulkan calls and submits them. The pictures are the same either way.
   two threads can make frame times less even.
 - It uses a little more CPU time and battery.
 
+It is on by default on Android and the Steam Deck, whose render thread limits the frame rate, and the
+commands are then also prepared in parallel (`WWHD_VK_RECORD_MT`, see below); everywhere else it stays
+off by default. (On the Steam Deck it was off for a while because the game crashed at start in Gaming
+Mode, issue #178; that crash came from reading display timings through gamescope's layer, which the
+game now does safely, see Smooth frame pacing below.)
+
 The choice is saved with the other graphics settings and applies the next time the game starts.
 `WWHD_VK_RECORD_WORKER=1` turns it on and any other value turns it off for one start; the
 environment variable takes precedence over the saved setting. The log says which path runs
@@ -891,6 +918,76 @@ completes, exactly as without the second thread. Screenshots and other readbacks
 save states and shutdown first wait for the second thread to finish the commands they depend on.
 A command whose arguments do not fit the stream is recorded directly by the render thread after
 the second thread has caught up, so the order of the commands never changes.
+
+## Phones and the Steam Deck: defaults and Smooth frame pacing
+
+On Android and the Steam Deck the renderer starts with (the normal build and the decomp build alike; cmake
+`WWHD_VK_SMOOTH`, on by default, compiles this code in, and OFF leaves it out):
+
+- graphics recorded on a second thread with multi-threaded preparation: `WWHD_VK_RECORD_MT=127`
+  (command-pool resets on the second thread, hand-over at pass ends, recycled buffers, the second
+  thread presents, descriptor tokens, pipeline futures, no mid-frame draw-batch submissions while it
+  records);
+- hot vsync waits (`WWHD_VSYNC_HOT_WAIT_US=8000`): the game thread's waits in GX2WaitForVsync of at
+  most 8 ms spin instead of sleeping (longer ones sleep). On a phone the passes after such a sleep ran
+  40-50 % slower (the cores clock down while both threads wait), and with the faster second-thread
+  recording the game waits more often, so without this the slowest frames got slower in places.
+  Only with frame interpolation on (40-240 fps): at 30 fps the default is 0, since spinning gave no
+  pacing gain there on a Xiaomi 14 (lava 1 % low 20.7 instead of 21.3 fps) and the phone warmed
+  faster. The default follows the frame rate setting while the game runs; the log names the value
+  in use and why. `WWHD_VSYNC_HOT_WAIT_US=0` turns it off everywhere, any other value applies in
+  every mode;
+- 8 submission slots (`WWHD_VK_SUBMISSION_POOL=8`): with the second thread recording, a slot the GPU had
+  not finished came round once every 64 frames and cost a refresh;
+- the late present acknowledgment (`WWHD_VK_LATE_PRESENT_ACK=1`): the render thread waits for the second
+  thread's TV submission only right before that frame's present instead of right after it;
+- submission pool resets on a reset thread (`WWHD_VK_ASYNC_POOL_RESET=1`; the decomp build's fast mode
+  uses it on every device);
+- on the Steam Deck also even frame pacing, as on Android (`WWHD_INTERP_EVEN_PACING`);
+- Settings → Graphics → Advanced → "Smooth frame pacing" (on by default; applies after a restart):
+  display pacing (`WWHD_VK_DISPLAY_PACING=11`). Each TV frame asks the screen for its refresh
+  (`VK_GOOGLE_display_timing`), one frame interval after the previous frame's, at least the present
+  call plus the measured present-to-screen time (`WWHD_VK_DISPLAY_PACING_Q`, default 0.5, of frames that
+  asked for nothing). The TV swapchain gets one more image (bit 2) so that a frame waiting for its
+  refresh does not hold the image the next frame needs. Where the driver has no
+  `VK_GOOGLE_display_timing` nothing changes (the log says
+  `VK_GOOGLE_display_timing unavailable (display pacing off)`). Bit 8 (bounded latency) keeps the
+  present-to-screen time from creeping up; each part has its own variable, and bit 8 sets these defaults:
+  - `WWHD_VK_DISPLAY_PACING_GRID=1`: each asked refresh is snapped to the screen's real refresh grid,
+    because the driver's refresh duration can be slightly short (8.31 instead of 8.333 ms; the chain
+    then drifted and moved a refresh later every couple of seconds).
+  - `WWHD_VK_DISPLAY_PACING_CAP=4.2`: a frame that misses its refresh raises the target by half a
+    refresh, to at most this many ms above the measured time.
+  - `WWHD_VK_DISPLAY_PACING_DECAY=300`: after this many frames without a miss the target goes a
+    quarter refresh back down, never below the measured time.
+  - `WWHD_VK_DISPLAY_PACING_KEEP` (ms, default 0): a present call up to this late keeps its refresh.
+
+  `WWHD_VK_DISPLAY_PACING=3` is the earlier rule without bit 8: every miss raised the target for good,
+  so the latency grew over a session (26–34 ms within one 75 s bench run). Bit 4 (adaptive target,
+  lower after 120 frames without a miss, down to one refresh) is off: it made the frames less even.
+
+  On Linux outside Android (the Steam Deck, also in Gaming Mode, where `VK_GOOGLE_display_timing`
+  comes from gamescope's WSI layer, not from the driver) the extension is checked before it paces:
+  the refresh duration must match the display's refresh rate (gamescope's layer reports 16.667 ms
+  until the compositor has sent its own value, and the OLED Deck runs at 90 Hz), and 16 plausible past
+  timings must come back within 300 presents. If they do not, or stop coming, the game asks for no
+  more present times and keeps the CPU-side even pacing; the log line
+  `[vulkan display pacing] source:` says which source paces and why. Past timings are read by asking
+  for the count first: gamescope's layer up to 3.16.31 erased as many stored timings as the caller's
+  array holds, which corrupts its memory when fewer are stored (fixed in gamescope 3.17.0); this is
+  the likely cause of the Gaming Mode start crash on the Steam Deck (issue #178).
+
+Every environment variable still wins over these defaults; on other devices none of them is on. On a
+Xiaomi 14 at the cliff in the decomp build (fast mode, against the single-thread renderer): render thread 17.3 → 12.7 ms per frame, 53.5 → 59.8 frames
+a second on screen; dropped in-between frames 374–415 → 5–22 per 90 s. With Smooth frame pacing,
+frame intervals that are not two refreshes of the 120 Hz screen are 0.7–0.9 % (6–7 % with it off)
+and frames reach the screen about 22 ms after the present call (15 ms with it off), steady at the
+cliff and in the lava area; turn it off for the lowest latency.
+
+`WWHD_VK_FRAME_BREAKDOWN=1` (with `WWHD_VK_STUTTER_TRACE`) adds per-frame rows to the stutter trace:
+the render thread's idle, swap, acquire, present and wait times, each even-pacing present, every game
+flip, the game thread's waits and dropped in-between frames, and on Android the on-screen time of each
+frame. `[vulkan display timing]` (with `WWHD_VK_STATS`) counts the on-screen intervals in refreshes.
 
 ## macOS defaults and tuning
 
@@ -1025,6 +1122,13 @@ contains:
 - ms per frame per op and, sampled on one draw in 64, per draw phase (shader lookup, index
   conversion, targets, pipeline, uniforms, textures, descriptors, pass, recording, vertex
   snapshots, draw/submit);
+- the `other` op bucket per command (`other ops`), and the draws by kind (`draws by kind`: translated
+  draws, the decomp build's native packet instances with and without a draw, and its described J3D
+  draws, each with the part of its time the phase marks cover: only translated draws mark phases, so
+  the others are the draw phases' `untracked`), and the packet instances by draw site (`packet
+  instances by site`: grass, flower, layout, ...). A packet instance is one call of the site (one grass
+  tuft); most are drawn in shader-rewrite or multi-draw batches, so their count is not the GPU's draw
+  count, and the normal build's draw runs count a whole run as one draw;
 - the uniforms phase in parts (stage setup, packing the support uniforms, guest uniform blocks,
   the support-uniform upload), timed on another one draw in 64 so that the phase totals do not
   carry these timers; one timer call's cost is taken off each part;
@@ -1220,6 +1324,33 @@ needed for a fresh configuration. Remove those launch options to use picture-in-
 existing launch overrides still take precedence. The aspect default is unchanged: choose
 **Match window** or **16:10** to use the Deck screen's shape.
 
+### 90 fps
+
+**Settings → Graphics → Frame rate → 90 fps** draws 3 frames for every game step (two in-between
+frames), 11.1 ms apart. The game keeps its speed (30 steps a second); **Keep game speed** is the
+same setting as for 120 and 240 fps. When the computer cannot draw 3 frames a step it draws 2
+(60 fps) and goes back to 3 only after they have fitted for about a second, so it does not flip
+between 90 and 60 every few frames.
+
+90 fps needs a display that shows every frame for the same time:
+
+- **A 90 Hz or 180 Hz display** (the Steam Deck OLED at 90 Hz): every frame stays for one (two) refreshes.
+- **Variable refresh** (FreeSync, G-Sync, Adaptive-Sync) at 90 Hz or more: the display refreshes when a
+  frame comes. The game cannot see whether variable refresh is on, so turn on **My display has variable
+  refresh** under the frame rate (shown while 90 fps is chosen). It needs variable refresh on in the
+  display's menu and the graphics driver, and usually full screen. A Mac's ProMotion screen does not
+  count: it shows every frame on its 120 Hz grid (measured), so a MacBook Pro draws an even 60 at 90 fps.
+
+Elsewhere (a fixed 60, 120 or 144 Hz display) 90 fps would be shown for 1 and 2 refreshes in turn,
+which looks like judder, so the game draws an even 60 fps instead; Settings shows a note under the
+frame rate and the log says so. `WWHD_DISPLAY_VRR=0|1` overrides the detection and the choice for a
+start; `WWHD_INTERP_UNEVEN_90=1` (developer builds) draws 90 anyway.
+
+**90 fps (true logic)** (decomp version only): the game logic itself runs 90 steps a second, three per
+30 Hz frame, and every drawn frame is a step of its own (none blended). It needs the same displays as
+90 fps above. Where 90 fps would be drawn as 60 (a fixed 60, 120 or 144 Hz display) it runs as **60 fps
+(true logic)**: two steps per 30 Hz frame on the 60 frames. `WWHD_T60_STEPS=3` chooses it for a start.
+
 ### 40 fps on the Steam Deck
 
 **Settings → Graphics → Frame rate → 40 fps** draws 4 frames for every 3 game steps: smoother than
@@ -1230,7 +1361,8 @@ existing launch overrides still take precedence. The aspect default is unchanged
 quick access menu (**...** button → Performance → Refresh Rate):
 
 - **Steam Deck LCD:** 40 Hz. Every frame stays on screen for one refresh.
-- **Steam Deck OLED:** 80 Hz. Every frame stays on screen for two refreshes.
+- **Steam Deck OLED:** 80 Hz. Every frame stays on screen for two refreshes. (At 90 Hz the OLED shows
+  90 fps evenly instead: see 90 fps above.)
 
 At 60 Hz, 40 fps can't be even: frames alternate between one and two refreshes, which looks like a
 slight judder. The game still runs it, but Settings shows a note under the frame rate, and the log
@@ -1239,3 +1371,54 @@ same menu off (or at 40) so it doesn't hold frames back.
 
 Keep game speed works at 40 fps as at 60 fps: if the Deck can't draw 40 frames a second, it skips
 some in-between frames, never the game's speed.
+
+## Sharpening and colour saturation
+
+Settings › Graphics › **Sharpening (CAS)** (0–100 %, off by default) and **Colour saturation** (0–200 %, 100 %
+the original, the *Vivid* button 130 %), also in the item menu's settings page and the macOS Graphics menu
+(issue #746). Saved with the other graphics options; `WWHD_SHARPEN=0..1` and `WWHD_VIBRANCE=0..2` override them
+at start. Both renderers draw it with the same shader text (`runtime/src/gfx/post_color.h`).
+
+- **What:** sharpening is contrast-adaptive sharpening after AMD FidelityFX CAS (MIT; written from the published
+  algorithm): a cross-shaped negative lobe whose weight shrinks where the 3x3 neighbourhood has little room left,
+  so flat areas, dark and bright parts and hard edges do not ring; the result is kept within the neighbourhood's
+  range (no halos). 100 % is CAS at its full sharpness. Colour saturation scales each pixel's chroma around its
+  Rec. 709 luma (brightness and hue kept); above 100 % pale colours gain more than strong ones (vibrance) and the
+  boost stops where a channel would leave the picture's range, so it never clips.
+- **Where:** on the TV picture's finished 3D scene, at the first HUD layout drawn into it, right after FXAA
+  before the HUD (#587): the HUD and the text stay as they are. A picture without a HUD layout (cutscenes, the
+  title, stereo 3D eyes) gets it on its scan, the whole picture, with FXAA first. The order is the game's frame
+  (with its ambient occlusion and bloom) → FXAA → sharpening → saturation → HUD → window composition (scaling,
+  HDR). In HDR (scRGB or HDR10) the step works on the game's SDR picture before the HDR mapping, so the HDR
+  output gets the same, in-range result and highlights are not sharpened into halos.
+- **Frame generation:** 60 fps (generated) copies the scene after this step; an in-between picture is made from
+  that copy and the real frame's HUD, and is not filtered again, so every presented frame, real or in-between,
+  carries the step exactly once. Frame interpolation draws every frame in full, each with its own step.
+- **Cost:** off, nothing runs. On, one copy and one full-screen pass of the TV picture per frame (about the
+  cost of FXAA before the HUD).
+
+
+## ReShade (Windows)
+
+ReShade can work with the game, but only set up this way (issue #746, where it "doesn't hook in"):
+
+- **Pick the game, not the launcher.** `Wind Waker HD.exe` in the release folder is the setup and launcher: it
+  starts the game built on your computer as a separate program and closes. ReShade installed for the launcher never
+  sees the game. In the ReShade installer pick `data\bin\wwhd.exe` in the release folder (portable releases;
+  `data\bin\wwhd-decomp.exe` for the decomp version), or `bin\wwhd.exe` in the data folder of a non-portable install
+  (`decomp\bin\wwhd.exe` for the decomp version).
+- **Pick Vulkan.** The game draws with Vulkan only and loads no Direct3D, DXGI or OpenGL library, so ReShade's
+  DirectX or OpenGL install (a `dxgi.dll`, `d3d11.dll` or `opengl32.dll` next to the program) never runs. ReShade's
+  Vulkan support is an implicit Vulkan layer that the installer registers for the whole computer (it asks for
+  administrator rights) and that turns itself on only for the programs picked in the installer.
+- **Check the log.** At start the game's log lists the Vulkan layers the loader offers (`[vulkan] layers: ...`;
+  Settings › Graphics › Bug reports › Write a log file). ReShade's layer (`VK_LAYER_reshade...`) must be in that
+  list; if it is not, ReShade's Vulkan layer is not registered: run the ReShade installer again and choose Vulkan.
+- **After an update**, setup replaces the whole `bin` folder with the new build (the old one is moved to
+  `bin.previous`), so a `ReShade.ini`, presets and a `reshade-shaders` folder kept in `bin` are gone: keep them in
+  another folder (ReShade's settings name the preset and effect folders) or run the ReShade installer again.
+- **What it sees.** ReShade works on the window's final picture: the game with its HUD, the GamePad picture-in-
+  picture and the settings overlay. Depth-based effects find no usable depth buffer (the game's depth stays in the
+  renderer's own images at the internal resolution). Colour effects work. For sharpening and colour, the built-in
+  Sharpening (CAS) and Colour saturation (above) work before the HUD and in HDR; for a HUD that steps aside,
+  Display › Screen (HUD) fades it while nothing needs it.

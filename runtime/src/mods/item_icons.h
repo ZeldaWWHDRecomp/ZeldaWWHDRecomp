@@ -38,6 +38,9 @@ std::map<std::string, Bytes> read_sarc(const Bytes& sarc);
 Bytes yaz0_decode(const Bytes& data);
 // Yaz0 with a greedy LZ search (item_icons.py yaz0_compress: the same bytes).
 Bytes yaz0_compress(const Bytes& data);
+// A SARC with every member aligned to 0x2000, as the game lays out its 2D language pack and the message
+// archives in it (*_msbt.szs).
+Bytes pack_archive(const std::map<std::string, Bytes>& members);
 // The 2D language pack with BtnItemIcon_00.szs extended (Yaz0); the other members as they were.
 Bytes extend_pack(const Bytes& pack, const std::vector<Bytes>& icons);
 
@@ -45,7 +48,18 @@ Bytes extend_pack(const Bytes& pack, const std::vector<Bytes>& icons);
 struct Item {
     uint16_t key = 0;       // the item (story_items key; 0 the notebook)
     std::string icon_png;   // its picture (any size; scaled to 128 x 128)
+    // a mode's icon (item_modes.h): the game's own icon of frame `over` (from the player's pack) multiplied by `tint`, with
+    // icon_png drawn over it; -1: icon_png alone
+    int over = -1;
+    uint32_t tint = 0xFFFFFF;
 };
+// A mode's icon: `game` (128 x 128 RGBA) multiplied by the tint (0xRRGGBB), `overlay` (128 x 128 RGBA) over it by its alpha;
+// the alpha is the larger of the two
+Bytes compose(const Bytes& game, const Bytes& overlay, uint32_t tint);
+// The RGBA picture of a frame's icon in the pack's BtnItemIcon_00 (128 x 128), through the decoder the port sets
+// (game_layouts::decode_bflim; item_icons' tests have none: the frame's picture is then an error)
+Bytes game_icon(const Bytes& pack, int frame);
+void set_decoder(Bytes (*decode)(const Bytes& flim, uint32_t& width, uint32_t& height));
 // The mod items with an icon, in frame order (frame 56 + index). Before the game opens its 2D pack.
 // `spares`: that many more frames after them with an empty picture, for items added while the game runs
 // (the editor launch mode, live_icon()).

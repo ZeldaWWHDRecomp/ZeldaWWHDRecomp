@@ -1,6 +1,12 @@
 #include <algorithm>
 #include <atomic>
+#if WWHD_DECOMP
+#include "t60/t60.h"
+void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's draw counters start anew with the seeds)
+#endif
 #include <chrono>
+#include <fstream>
+#include <iterator>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
@@ -22,9 +28,13 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include "game_hooks.h"
 #include "state_load_result.h"
 #include "mods/fast_forward.h"
 #include "mods/story_store.h"
+#include "mods/story_block.h"
+#include "mods/story_record_keys.h"
+#include "portable_mod_progress.h"
 #include "mods/mod_stages.h"
 #include "editor/stage_files.h"
 #include "mods/mods.h"
@@ -54,7 +64,9 @@
 // runtime allocations) and guest memory (MEM2, runtime objects, fixed slots, foreground bucket,
 // MEM1; all-zero 64 KiB chunks are left out).
 #include "savestate.h"
+#if WWHD_ONLINE
 #include "mods/coop_pose.h"
+#endif
 #include "aspect.h"
 #include "savestate_native_gate.h"
 #include "mods/story_native_restore_resume.h"
@@ -93,6 +105,8 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "crashrec.h"
 #include "portable_state.h"
 #include "portable_restart.h"
+#include "state_files.h"
+#include "state_names.h"
 #include "fixed_seed.h"
 #include "hle/os_time.h"
 #include "state_memory.h"
@@ -108,6 +122,8 @@ namespace ss {class NativeRestorePipelineIssuer {public:
 #include "quit_prompt.h"
 #include "rumble.h"
 #include "save_convenience.h"
+#include "mods/player_models.h"
+#include "mods/player_models_core.h"
 
 // module sections
 bool threads_ss_save(ss::Writer& w, std::string& why);
@@ -135,7 +151,7 @@ namespace aspect { void ss_reset(); }
 namespace button_glyphs { void ss_reset(); }
 namespace dispatch { std::vector<std::pair<uint32_t, std::string>> host_functions(); }
 
-namespace interp { uint64_t logic_steps(); }
+namespace interp { uint64_t logic_steps(); bool hold_pass(); }
 namespace ss {
 namespace {
 
@@ -143,6 +159,9 @@ mods::save_profile::Selection g_save_profile;
 mods::save_profile::Paths g_save_profile_paths;
 bool g_save_profile_configured=false,g_profile_state_dir_used=false;
 std::string g_profile_state_directory;
+// Chosen save folder's states/ (set by main after save_folder::startup) and the sync mode.
+std::string g_cloud_states_directory;
+int g_cloud_state_sync = 0;
 mods::save_profile::StateIdentity current_profile_identity() {
     return {g_save_profile.namespace_key(),g_save_profile.owner,g_save_profile.fingerprint};
 }
@@ -179,12 +198,17 @@ using Region=MemoryRegion;
 
 std::vector<Region> regions() {
     uint32_t top = (mem::runtime_top() + kChunk - 1) & ~(kChunk - 1);
-    return {{mem::kMem2Start, mem::kMem2End - mem::kMem2Start},
+    std::vector<Region> r = {{mem::kMem2Start, mem::kMem2End - mem::kMem2Start},
             {mem::kRuntimeStart, top - mem::kRuntimeStart},
             {mem::kFixedStart, mem::kFixedSize},
             {mem::kFgBucket, mem::kFgBucketSize},
             {mem::kMem1, mem::kMem1Size},
             {guestmods::kRegionStart,guestmods::kRegionSize}};
+    // a GameCube player model's appended data while one is in (mods/player_models.h); states without one are as before
+    uint32_t pmUsed = 0;
+    const uint32_t pm = player_models::area(&pmUsed);
+    if (pmUsed) r.push_back({pm, (pmUsed + kChunk - 1) & ~(kChunk - 1)});
+    return r;
 }
 
 // A snapshot in memory: header + payload (sections); memory chunks point into the payload.
@@ -226,7 +250,7 @@ struct Snapshot {
         const std::vector<Region> allowed={{mem::kMem2Start,mem::kMem2End-mem::kMem2Start},
             {mem::kRuntimeStart,mem::kHostStart-mem::kRuntimeStart},{mem::kFixedStart,mem::kFixedSize},
             {mem::kFgBucket,mem::kFgBucketSize},{mem::kMem1,mem::kMem1Size},
-            {guestmods::kRegionStart,guestmods::kRegionSize}};
+            {guestmods::kRegionStart,guestmods::kRegionSize},{player_models::kArea,player_models::kAreaSize}};
         for(const auto& region:regs) {
             bool valid=false;
             for(const auto& range:allowed)if(region.base>=range.base && uint64_t(region.base)+region.size<=uint64_t(range.base)+range.size)valid=true;
@@ -258,6 +282,14 @@ void message(const char* fmt, ...) {
     LOG("[savestate] %s", buf);
     std::lock_guard<std::mutex> lk(g_mu);
     g_message = buf;
+    g_message_time = std::chrono::steady_clock::now();
+}
+
+void append_message(const std::string& more) {
+    if (more.empty()) return;
+    LOG("[savestate] %s", more.c_str());
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_message += g_message.empty() ? more : "; " + more;
     g_message_time = std::chrono::steady_clock::now();
 }
 
@@ -303,6 +335,24 @@ std::string state_dir() {
 }
 bool is_auto(int slot) { return slot > crashrec::kAutoBase && slot <= crashrec::kAutoBase + crashrec::kAutoSlots; }
 namespace conv = convenience;
+static_assert(state_files::kManualSlots == kSlots, "portable state slots must match state_files.h");
+static_assert(state_files::kAutoSaves == conv::kAutoSaves, "auto save slots must match state_files.h");
+// Synced portable slots live in the chosen save folder's states/; everything else stays local.
+bool slot_synced(int slot) {
+    if (g_cloud_states_directory.empty() || g_cloud_state_sync <= 0) return false;
+    if (slot >= 1 && slot <= kSlots) return state_files::sync_manual(slot, g_cloud_state_sync);
+    if (slot == conv::kLastSessionSlot) return state_files::sync_last_session(g_cloud_state_sync);
+    if (conv::is_auto_save(slot)) return state_files::sync_auto(slot - conv::kAutoSaveBase, g_cloud_state_sync);
+    return false;
+}
+std::string portable_state_dir(int slot) {
+    if (slot_synced(slot)) {
+        std::error_code ec;
+        std::filesystem::create_directories(g_cloud_states_directory, ec);
+        return g_cloud_states_directory;
+    }
+    return state_dir();
+}
 std::string slot_label(int slot) {
     if(slot==-1)return "Editor state";
     if (slot == conv::kLastSessionSlot) return "Last session";
@@ -310,15 +360,19 @@ std::string slot_label(int slot) {
     return is_auto(slot) ? "Automatic state " + std::to_string(slot - crashrec::kAutoBase) : "Slot " + std::to_string(slot);
 }
 std::string slot_path(int slot, const char* ext = "bin") {
+    const std::string extension = ext ? ext : "bin";
+    // Only the portable state file follows the cloud folder; full states, screenshots and temporary
+    // files of full states stay in the local states folder.
+    const std::string dir = extension == state_files::kExtension ? portable_state_dir(slot) : state_dir();
     // the convenience slots (save_convenience.h) hold portable states only
-    if (slot == conv::kLastSessionSlot) return state_dir() + "/last_session." + ext;
+    if (slot == conv::kLastSessionSlot) return dir + "/" + state_files::kLastSessionBase + "." + extension;
     if (conv::is_auto_save(slot)) {
         std::error_code ec;
-        std::filesystem::create_directories(state_dir() + "/autosave", ec);
-        return state_dir() + "/autosave/autosave" + std::to_string(slot - conv::kAutoSaveBase) + "." + ext;
+        std::filesystem::create_directories(dir + "/" + state_files::kAutoSubdir, ec);
+        return dir + "/" + state_files::kAutoSubdir + "/" + state_files::auto_base(slot - conv::kAutoSaveBase) + "." + extension;
     }
-    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + ext;  // crashrec.cpp
-    return state_dir() + "/slot" + std::to_string(slot) + "." + ext;
+    if (is_auto(slot)) return state_dir() + "/auto/auto" + std::to_string(slot - crashrec::kAutoBase) + "." + extension;  // crashrec.cpp
+    return dir + "/" + state_files::manual_base(slot) + "." + extension;
 }
 
 void build_uuid(uint8_t out[16]) {
@@ -453,8 +507,31 @@ bool write_memory_slot(int slot,const Header& h,const Writer& metadata,const std
     return host::replace_file(tmp,(destination.empty()?slot_path(slot):destination));
 }
 
+// the build kind this executable writes into its full states (full_state_header.h kBuildKindMask)
+constexpr uint32_t kOwnBuildKind =
+#if defined(WWHD_DECOMP_FAST)
+    2;
+#elif defined(WWHD_DECOMP)
+    1;
+#else
+    0;
+#endif
+// scripted comparisons load one full state into builds of different kinds (tools/gametest, the decomp build's A/B
+// checks): their test variables, or WWHD_STATE_ANY_BUILD=1, allow it; a player's load is refused
+bool cross_build_allowed() {
+    static const bool on = [] {
+        for (const char* t : {"WWHD_STATE_ANY_BUILD", "WWHD_STATE_LOAD_AT", "WWHD_TEST_LOAD"})
+            if (const char* v = getenv(t); v && *v && strcmp(v, "0")) return true;
+        return false;
+    }();
+    return on;
+}
 bool read_header(FILE* f, Header& h, std::string& why) {
     if (!read_full_state_header(f, h, why)) return false;
+    if (const uint32_t kind = build_kind(h.reserved); kind != kOwnBuildKind && !cross_build_allowed()) {
+        why = std::string("full state of the ") + build_kind_name(kind) + "; it loads only there (use a portable state)";
+        return false;
+    }
     if (!full_state_version_supported(h.version)) { why = "saved by another version"; return false; }
     if (!memchr(h.area,0,sizeof h.area)) {why="invalid state area";return false;}
     if (h.cpu_size != sizeof(Cpu)) { why = "saved by an incompatible build"; return false; }
@@ -639,7 +716,7 @@ bool do_save_fast(int slot, const std::string& destination, std::function<void(b
     Header h{};
     memcpy(h.magic, kMagic, 8);
     h.version = kFastVersion;
-    h.reserved = g_save_profile.empty() ? 0 : kRequiresSaveProfile;
+    h.reserved = (g_save_profile.empty() ? 0 : kRequiresSaveProfile) | (kOwnBuildKind << kBuildKindShift);
     h.header_size = sizeof(Header);
     h.created = (uint64_t)time(nullptr);
     std::string stage = stage_name();
@@ -763,7 +840,7 @@ bool do_save_streaming(int slot, const std::string& destination, std::function<v
     Header h{};
     memcpy(h.magic, kMagic, 8);
     h.version = kVersion;
-    h.reserved = g_save_profile.empty() ? 0 : kRequiresSaveProfile;
+    h.reserved = (g_save_profile.empty() ? 0 : kRequiresSaveProfile) | (kOwnBuildKind << kBuildKindShift);
     h.header_size = sizeof(Header);
     h.created = (uint64_t)time(nullptr);
     std::string stage = stage_name();
@@ -917,7 +994,9 @@ bool do_load(const std::shared_ptr<Snapshot>& s) {
     r = s->section(kSecGx2);
     gx2_ss_load(r);
     guestmods::state_loaded();
+#if WWHD_ONLINE
     mods::coop::state_loaded();  // (online co-op's puppets: GAPS C11)
+#endif
     interp::ss_reset();
     aspect::ss_load_particles(s->section(kSecAspectParticles));
     {  // the calendar clock continues from the state's (os_time::restored_bias)
@@ -974,8 +1053,8 @@ const uint32_t kPlay = GD(0x1046F0B0);              // g_dComIfG_gameInfo.play (
 const uint32_t kStartStage = kPlay + 0x5134;    // dStage_startStage_c: name[8], point s16, room s8, layer s8
 const uint32_t kNextStage = kPlay + 0x5140;     // dStage_nextStage_c: the same + enabled, wipe
 const uint32_t kStageData = kPlay + 0x5150;     // dStage_stageDt_c (getStagInfo: vtable +0x15C)
-const uint32_t kLinkPtr = kPlay + 0x5B34;       // mpPlayerPtr[0]: daPy_lk_c
-const uint32_t kShipPtr = kPlay + 0x5B3C;       // dComIfGp_getShipActor: daShip_c (0 without a boat)
+const uint32_t kLinkPtr = kPlay + GI(0x5B34);       // mpPlayerPtr[0]: daPy_lk_c
+const uint32_t kShipPtr = kPlay + GI(0x5B3C);       // dComIfGp_getShipActor: daShip_c (0 without a boat)
 constexpr uint32_t kActorPos = 0x314, kActorRoom = 0x326, kShapeAngleY = 0x32A;  // fopAc_ac_c (WWHD)
 constexpr uint32_t kLinkProc = 0x65F0;              // daPy_lk_c::mCurProc
 constexpr uint32_t kInfo = 0x20;                    // dSv_info_c in the save area
@@ -1030,6 +1109,14 @@ int current_stage_no(Cpu* c) {
     return (ld8(stag + 9) >> 1) & 0x7F;
 }
 
+// direct start (WWHD_DIRECT_START, on unless 0): a portable load asked for on the title screen (at start, a hotkey or
+// the menu) is applied there, before any Quest Log is chosen, so the game goes from the title straight into the saved
+// place (no file select, no intro). Off, it waits until a Quest Log is being played, as before.
+bool direct_start_on() {
+    static const bool on = [] { const char* e = getenv("WWHD_DIRECT_START"); return !(e && !strcmp(e, "0")); }();
+    return on;
+}
+
 // a Quest Log is being played (not the title screen or file select) and nothing is changing stage
 bool gameplay_ready(std::string& why, bool& retry) {
     retry = false;
@@ -1054,11 +1141,11 @@ bool gameplay_ready(std::string& why, bool& retry) {
 // while the Telescope or the Picto Box aims; that is left out (Link restarts standing, harmless).
 // Updated every frame for the event delay.
 const uint32_t kEventRun = kPlay + 0x5292;     // dComIfGp_event_runCheck (dEvt_control_c mode)
-const uint32_t kMesgStatus = kPlay + 0x5BB2;   // dComIfGp_getMesgStatus (messageState 025F795C)
-const uint32_t kScopeMesgStatus = kPlay + 0x5BB3;
+const uint32_t kMesgStatus = kPlay + GI(0x5BB2);   // dComIfGp_getMesgStatus (messageState 025F795C)
+const uint32_t kScopeMesgStatus = kPlay + GI(0x5BB3);
 const uint32_t kMenuFlag = GD(0x101EA069);         // dMenu_flag (025986BC)
-const uint32_t kPlayerPtr = kPlay + 0x5B2C;    // mpPlayer[0]: the controlled actor
-const uint32_t kPlayerStatus0 = kPlay + 0x5CD8; // dComIfGp_checkPlayerStatus0 (mPlayerStatus[0][0])
+const uint32_t kPlayerPtr = kPlay + GI(0x5B2C);    // mpPlayer[0]: the controlled actor
+const uint32_t kPlayerStatus0 = kPlay + GI(0x5CD8); // dComIfGp_checkPlayerStatus0 (mPlayerStatus[0][0])
 constexpr uint32_t kSttsRope = 0x00800000;          // daPyStts0_UNK800000_e: set by Link's rope procedures (procRope*)
 const uint32_t fn_ovlpDoingReq = GC(0x025DBE38);   // fopOvlpM_IsDoingReq (a wipe or scene overlap runs)
 int g_event_wait = 0;                              // d_menu_window.cpp event_wait_frame
@@ -1134,6 +1221,104 @@ std::string now_text() {
 
 float be_f32(const uint8_t* p) { return u32_as_f32((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]); }
 
+// ---- mod progress beside a portable state (portable_mod_progress.h): `<state file>.records`
+// What loading found beside the state: nothing (a state from before, or from a session without story mods), the
+// state's own mod progress, a file of another state (stale), or a file that can't be read.
+struct ModProgressFile {
+    enum Kind { None, Valid, Stale, Damaged } kind = None;
+    pmods::Progress progress;
+    std::string why;  // (Damaged)
+};
+std::string mod_progress_path(const std::string& state_path) { return state_path + pmods::kSuffix; }
+
+// the loaded Quest Log's story area as the state's mod progress (main thread, right after capture_portable: its
+// putSave has put a mod stage's working record into the area); empty without story mods
+bool capture_mod_progress(uint32_t state_crc, pmods::Progress& out) {
+    if (!story_store::ready()) return false;
+    out = pmods::capture(story_store::area(), guestmods::story_record_owners(), state_crc);
+    return true;
+}
+
+std::string mod_progress_summary(const pmods::Progress& p) {
+    std::string text;
+    for (const auto& m : p.mods)
+        text += (text.empty() ? "" : ", ") + m.id + (m.version.empty() ? "" : " " + m.version) + ": " + std::to_string(m.records.size()) + " records";
+    if (!p.other.empty()) text += (text.empty() ? "" : ", ") + std::to_string(p.other.size()) + " records of no installed package";
+    return text.empty() ? "no records" : text;
+}
+
+// reads the file beside a state (`state_text`: the state's text, whose CRC-32 the file names)
+ModProgressFile read_mod_progress(const std::string& state_path, const std::string& state_text) {
+    ModProgressFile f;
+    const std::string path = mod_progress_path(state_path);
+    FILE* in = fopen(path.c_str(), "rb");
+    if (!in) return f;
+    std::string text;
+    char buf[4096];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0 && text.size() <= pmods::kMaxFileSize) text.append(buf, n);
+    fclose(in);
+    if (!pmods::read(text, f.progress, f.why)) {
+        f.kind = ModProgressFile::Damaged;
+        LOG("[savestate] %s: not used (%s)", path.c_str(), f.why.c_str());
+        return f;
+    }
+    const uint32_t crc = pstate::crc32(state_text.data(), state_text.size());
+    if (f.progress.state_crc != crc) {
+        f.kind = ModProgressFile::Stale;
+        LOG("[savestate] %s: belongs to another state (crc32 %08X, this state %08X); not used", path.c_str(), f.progress.state_crc, crc);
+        return f;
+    }
+    f.kind = ModProgressFile::Valid;
+    return f;
+}
+
+// Puts the state's mod progress into the loaded Quest Log's story area (main thread, inside apply_portable, after
+// the state's card_to_memory and before getSave). `log`: the Quest Log the state goes into. Without the state's own
+// file the area is that Quest Log's as last saved. Only the area in memory changes: the Quest Logs' saved copies
+// and cking.sav wait for the game save, as the game's own progress from a portable state does. Returns a notice for
+// the player ("" none).
+std::string apply_mod_progress(const ModProgressFile* f, int log) {
+    if (!story_store::ready()) {
+        if (f && f->kind == ModProgressFile::Valid && f->progress.records())
+            return "This state holds mod progress, but no story mod is active: it was not loaded";
+        return "";
+    }
+    const unsigned quest_log = log >= 0 && log < int(story_block::kQuestLogs) ? unsigned(log) : 0;
+    std::string why;
+    if (f && f->kind == ModProgressFile::Valid) {
+        std::vector<uint8_t> area(story_block::kAreaSize);
+        if (pmods::build_area(f->progress, story_store::saved_area(quest_log), area.data(), why)) {
+            story_store::load_area(area.data());
+            LOG("[savestate] portable load: mod progress loaded (%s)", mod_progress_summary(f->progress).c_str());
+            std::vector<std::string> installed;
+            for (const auto& o : guestmods::story_record_owners()) installed.push_back(o.mod);
+            const auto missing = pmods::missing(f->progress, installed);
+            if (missing.empty()) return "";
+            std::string names;
+            for (const auto& m : missing) names += (names.empty() ? "" : ", ") + m;
+            return "Mod progress of " + names + " is kept aside: " + (missing.size() == 1 ? "that mod isn't" : "those mods aren't") +
+                   " installed (install it and save in game to keep it)";
+        }
+        LOG("[savestate] portable load: the mod progress does not fit (%s)", why.c_str());
+    }
+    story_store::load_area(story_store::saved_area(quest_log));
+    const std::string from = "mod progress is as last saved in Quest Log " + std::to_string(quest_log + 1);
+    LOG("[savestate] portable load: %s (%s)", from.c_str(),
+        !f || f->kind == ModProgressFile::None ? "no mod progress beside the state"
+        : f->kind == ModProgressFile::Stale    ? "the file beside it belongs to another state"
+        : f->kind == ModProgressFile::Damaged  ? f->why.c_str()
+                                               : why.c_str());
+    if (f && f->kind == ModProgressFile::Stale) return "This state's mod progress file belongs to another state: " + from;
+    if (f && f->kind == ModProgressFile::Damaged) return "This state's mod progress could not be read: " + from;
+    if (f && f->kind == ModProgressFile::Valid) return "This state's mod progress does not fit: " + from;
+    // a state from before mod progress was kept: said once per session
+    static bool said = false;
+    if (said) return "";
+    said = true;
+    return "This state has no mod progress (made by an older version): " + from;
+}
+
 // the current game as a portable state (main thread, frame boundary)
 bool capture_portable(Cpu* c, pstate::State& s, std::string& why) {
     mods::quick_use_reset();
@@ -1157,7 +1342,7 @@ bool capture_portable(Cpu* c, pstate::State& s, std::string& why) {
     memset(mem::ptr(buf), 0, pstate::kSaveDataSize);
     int32_t r;
     {
-        story_store::Quiet quiet;  // a scratch buffer: not a game save (story progress stays as it is)
+        story_store::Quiet quiet;  // a scratch buffer: not a game save (the mod progress goes beside the state: write_portable)
         r = (int32_t)guest_call(c, fn_memory_to_card, {info, buf, 0});
     }
     memcpy(mem::ptr(sv + kReturnPlace), rp, sizeof rp);
@@ -1218,16 +1403,39 @@ void apply_hd_sections(Cpu* c, const pstate::State& s) {
 }
 
 // puts a portable state into the running game; false + retry when the game is not ready yet
-bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retry) {
+bool apply_portable(Cpu* c, const pstate::State& s, const ModProgressFile* mods, std::string& notice, std::string& why, bool& retry) {
     if(!mods::save_profile::portable_compatible(s.save_profile,g_save_profile.namespace_key())) {
         why="portable state belongs to another save profile";retry=false;return false;
+    }
+    // a direct start (direct_start_on): applied on the title screen, which leaves for the play scene at the end
+    const bool from_title = direct_start_on() && stage_name() == "sea_T";
+    if (from_title) {
+        CallScope scope(c);
+        if (guest_call(c, fn_ovlpDoingReq) & 0xFF) {  // (the title fading in, or its idle intro starting)
+            why = "a scene transition is in progress";
+            retry = true;
+            return false;
+        }
     }
     mods::quick_use_reset();
     mods::item_ring_reset();
     mods::touch_talk_reset();
     mods::steer_reset();
     if (mod_stages::missing(s.stage)) { why = "it was made in a mod stage that no installed package makes"; retry = false; return false; }
-    if (!gameplay_ready(why, retry)) return false;
+    if (from_title) {
+        // the title screen is no gameplay (no Link, no Quest Log chosen yet: the state chooses it below), but this
+        // load alone may start from it; saving and every other load still need gameplay_ready
+        if (!in_mem2(ld32(kSaveInfoPtr))) { why = "no game in progress"; retry = true; return false; }
+        if (ld8(kNextStage + 12)) { why = "a stage change is in progress"; retry = true; return false; }
+        if (s.file_slot < 0 || s.file_slot > 2) {
+            // no Quest Log to play it in: wait for one, as without the direct start (then it goes into that log)
+            why = "the state names no Quest Log (start or continue a Quest Log first)";
+            retry = true;
+            return false;
+        }
+    } else if (!gameplay_ready(why, retry)) {
+        return false;
+    }
     // Portable states do not overwrite the runtime arena. Prove clean owned
     // unpublished lineage while workers are parked, or revoke/quarantine the
     // previous native publication before copying any portable progress.
@@ -1253,18 +1461,32 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     native_hold.reset();
     if(parked.held){parked.held=false;threads::thaw();}
     CallScope scope(c);
+    // the title's scene, which changes to the play scene at the end: looked up before anything is applied
+    uint32_t title_scene = 0;
+    if (from_title) {
+        title_scene = guest_call(c, GC(0x025DC80C), {ld32(GD(0x1047E6C4))});  // fopScnM_SearchByID(stage process)
+        if (!in_mem2(title_scene)) { why = "the title screen's scene was not found"; retry = true; return false; }
+    }
     const uint32_t sv = ld32(kSaveInfoPtr), info = sv + kInfo, buf = scratch();
     memcpy(mem::ptr(buf), s.savedata.data(), pstate::kSaveDataSize);
     {
-        story_store::Quiet quiet;  // story progress is not part of a portable state
+        story_store::Quiet quiet;  // the mod progress comes from beside the state (below), not from the card
         if ((int32_t)guest_call(c, fn_card_to_memory, {info, buf, 0}) == -1) { why = "the game refused the save data"; return false; }
     }
+    // the mod progress before getSave: a mod stage's working record is then the state's (mod_stages.cpp getSave)
+    notice = apply_mod_progress(mods, from_title ? s.file_slot : ld8(sv + kDataNum));
     int stage_no = current_stage_no(c);
     if (stage_no >= 0 && stage_no < 16) guest_call(c, fn_getSave, {info, (uint32_t)stage_no});
     guest_call(c, fn_danInit, {info + 0x79C, 0xFFFFFFFFu});  // dSv_danBit_c::init(-1): the next stage starts fresh
     guest_call(c, fn_eventInit, {info + 0x1158});             // dSv_info_c::mTmp (temporary flags)
     apply_hd_sections(c, s);
     guest_call(c, fn_refreshGame, {0});  // SaveMgr: item buttons and equipment from the loaded data (does not use its object)
+    if (from_title) {  // (file_slot 0..2, checked above)
+        // no Quest Log is being played yet: the one the state was made in (saving in game writes to it). While one is
+        // being played the state goes into that one, as before (service_portable_load says so)
+        st8(sv + kDataNum, (uint8_t)s.file_slot);
+        LOG("[savestate] direct start: from the title screen, Quest Log %d", s.file_slot + 1);
+    }
     // Keep the ordinary restart record coherent, but enter through the independent turn-restart
     // record below. Leaving the old stage can overwrite the ordinary room restart before the
     // new Link reads it; that would put a dungeon resume at the previous sea position.
@@ -1298,6 +1520,32 @@ bool apply_portable(Cpu* c, const pstate::State& s, std::string& why, bool& retr
     st8(kNextStage + 13, 0);  // wipe: fade
     mods::moon_jump_reset();
     mods::jump_reset();
+    if (from_title) {
+        // the title is not a play scene (its own next-stage check returns to the title): change to the play scene,
+        // which starts at the next stage, as the file select does (fopScnM_ChangeReq(scene, PLAY_SCENE); dsweep's
+        // visits from the title do the same)
+        // the title loads the static sound waves in its create phase (JAIZelBasic::loadStaticWaves); a play scene with
+        // a real stage waits for them, so load them here in case the title did not get that far (a second load hung)
+        guest_call(c, GC(0x02031090));  // hdSnd jaiQuery1 -> JAIZelBasic::loadStaticWaves
+        st8(kNextStage + 12, 0);
+        if (!guest_call(c, GC(0x025DC86C), {title_scene, 7, 0, 5, 1})) {  // fopScnM_ChangeReq
+            // final: the state is in already, and applying it again would not make the request any likelier
+            why = "the title screen did not change scene";
+            retry = false;
+            return false;
+        }
+        // The file select tells the sound the next stage here (dScnName_c::changeGameScene, mDoAud_setSceneName); a play
+        // scene's own next-stage check does it for every other load. Without it the sound stays in the title's scene: only
+        // the file select's music may play (JAIZelBasic +0x76), and the new stage starts no music and loads no instruments
+        // of its own. The call does nothing while the title's own one waits for its sounds (mLoadTimer), so end that wait.
+        // (A build of the game without the function is left without music until the next load; the byte is in every known build,
+        // tools/recomp/test_coverage.py.)
+        if (const uint32_t set_scene_name = GC_OPTIONAL(0x025E17CC)) {
+            st8(GD(0x101F4707), 0);
+            guest_call(c, set_scene_name, {kNextStage, (uint32_t)(int32_t)s.room, (uint32_t)(int32_t)s.layer});
+        }
+        return true;
+    }
     st8(kNextStage + 12, 1);  // enabled
     return true;
 }
@@ -1318,10 +1566,11 @@ bool read_text(const std::string& path, std::string& out, std::string& why) {
     return true;
 }
 
-bool read_portable(const std::string& path, pstate::State& s, std::string& why) {
+bool read_portable(const std::string& path, pstate::State& s, std::string& why, ModProgressFile* mods = nullptr) {
     std::string text;
     if (!read_text(path, text, why)) return false;
     if (!pstate::read(text, s, why)) return false;
+    if (mods) *mods = read_mod_progress(path, text);
     if (s.title_id != title_id()) { why = "made with another game (title " + s.title_id + ")"; return false; }
     if(!mods::save_profile::portable_compatible(s.save_profile,g_save_profile.namespace_key())) {
         why="portable state belongs to another save profile";return false;
@@ -1329,21 +1578,62 @@ bool read_portable(const std::string& path, pstate::State& s, std::string& why) 
     return true;
 }
 
-bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
-    std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
-    if (text.empty()) return false;
-    std::string tmp = path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) { why = "cannot write " + tmp; return false; }
+bool write_text(const std::string& path, const std::string& text) {
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) return false;
     bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
     ok = fclose(f) == 0 && ok;
-    if (ok) ok = host::replace_file(tmp, path);
-    else remove(tmp.c_str());
-    if (!ok) why = "write failed";
+    if (!ok) remove(path.c_str());
     return ok;
 }
 
-struct PendingPortable { std::shared_ptr<pstate::State> s; int slot = 0; std::string path; LoadResult result; };
+// the state, and its mod progress beside it (`<path>.records`, portable_mod_progress.h). Called on the main thread
+// right after capture_portable, so the mod progress is that same moment's. Both are written to temporary files
+// first: when either fails, the slot keeps its previous pair. Without story mods a file left beside the slot is
+// removed (it would belong to another state anyway).
+// A cloud app can hold a file open right when the rename lands (Windows): retry for about a second.
+bool replace_retry(const std::string& from, const std::string& to, int tries = 10, int wait_ms = 100) {
+    for (int i = 0; i < tries; i++) {
+        if (host::replace_file(from, to)) return true;
+        if (i + 1 < tries) std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+    }
+    return false;
+}
+
+bool write_portable(const std::string& path, const pstate::State& s, std::string& why) {
+    std::string text = pstate::write(s, why);  // refuses anything that is not small (the guard)
+    if (text.empty()) return false;
+    const std::string records = mod_progress_path(path), tmp = path + ".tmp", records_tmp = records + ".tmp";
+    pmods::Progress progress;
+    const bool with_mods = capture_mod_progress(pstate::crc32(text.data(), text.size()), progress);
+    if (with_mods && !write_text(records_tmp, pmods::write(progress))) { why = "cannot write " + records_tmp; return false; }
+    if (!write_text(tmp, text)) {
+        if (with_mods) remove(records_tmp.c_str());
+        why = "cannot write " + tmp;
+        return false;
+    }
+    if (!replace_retry(tmp, path)) {
+        remove(tmp.c_str());
+        if (with_mods) remove(records_tmp.c_str());
+        why = "write failed";
+        return false;
+    }
+    if (with_mods) {
+        if (!replace_retry(records_tmp, records)) {
+            remove(records_tmp.c_str());
+            why = "the mod progress could not be written";
+            LOG("[savestate] %s: %s", records.c_str(), why.c_str());
+            return false;
+        }
+        LOG("[savestate] mod progress written beside the state: %s (%s)", records.c_str(), mod_progress_summary(progress).c_str());
+    } else {
+        std::error_code ec;
+        if (std::filesystem::remove(std::filesystem::u8path(records), ec)) LOG("[savestate] %s removed (no story mods in this session)", records.c_str());
+    }
+    return true;
+}
+
+struct PendingPortable { std::shared_ptr<pstate::State> s; int slot = 0; std::string path; LoadResult result; std::shared_ptr<ModProgressFile> mods; };
 std::atomic<int> g_psave_req{0};
 PendingPortable g_pload;          // under g_mu
 bool g_pload_waiting = false;     // the "waiting for gameplay" message was shown
@@ -1362,6 +1652,9 @@ void cancel_portable_arrival(const std::string&why){
 }
 
 std::atomic<int> g_conv_result{0};  // a convenience slot's save finished: +slot written, -slot not
+std::mutex g_conv_why_mutex;
+std::string g_conv_why;  // why the last convenience save was not written
+const long long g_run_started = static_cast<long long>(std::time(nullptr));
 
 void do_portable_save(Cpu* c, int slot) {
     // the convenience slots (last session, auto saves) save quietly: a log line, no message
@@ -1369,6 +1662,7 @@ void do_portable_save(Cpu* c, int slot) {
     auto fail = [&](const std::string& shown, const std::string& why) {
         if (quiet) {
             LOG("[savestate] %s: not saved (%s)", slot_label(slot).c_str(), why.c_str());
+            { std::lock_guard lock(g_conv_why_mutex); g_conv_why = why; }
             g_conv_result = -slot;
         } else {
             message("%s", shown.c_str());
@@ -1432,16 +1726,30 @@ void do_portable_save(Cpu* c, int slot) {
 const bool g_fixed_seed = fixed_seed::enabled();
 fixed_seed::BootGate g_fixed_seed_boot;
 fixed_seed::LoadGate g_fixed_seed_load;
+// test aid (true 60 pairs, WWHD_TEST_LOAD_SEED_HOLD=1 only): the stage change of a WWHD_TEST_WARP_AT warp is followed
+// like a portable load's (seeds at its loading start and arrival, held over its loading frames), so two runs whose warp
+// load takes another number of frames enter the new stage from the same random state. Its own gate: no load-relative
+// clock or capture start (those belong to the portable load).
+fixed_seed::LoadGate g_fixed_seed_warp;
+std::atomic<bool> g_warp_gate_req{false};
+// the scenario clock does not count a test warp's loading frames (their number differs by host between the pair's runs;
+// counted, the rest of the scenario's input and the compare's frames would land a frame apart): logic steps paused so
+// far, and the step the running warp load began at (0: none). compare60 drops the same steps (the log line at arrival).
+std::atomic<uint64_t> g_warp_paused{0}, g_warp_load_from{0};
 void apply_fixed_seed(const char* when) {
     if (!g_fixed_seed) return;
     g_fixed_seed_boot.mark();
+#if WWHD_DECOMP
+    ::t60_test_rng_restart();
+#endif
     const auto a = fixed_seed::apply([](uint32_t ea) { return ld32(ea); }, [](uint32_t ea, uint32_t v) { st32(ea, v); },
                                      GD(0x101FF9D4), GD(0x104B5730), GD(0x101FF558),
                                      GD(0x101FF560));  // cM_rnd seeds, JPA emitter seed, g_Counter.mCounter0, mTimer
     LOG("[test] WWHD_TEST_FIXED_SEED: %s: cM_rnd seeds %u %u %u (were %u %u %u), particle seed %u (was %08X), mCounter0 %u "
-        "(was %u, mTimer %u)",
+        "(was %u, mTimer %u), logic step %llu",
         when, fixed_seed::kSeeds[0], fixed_seed::kSeeds[1], fixed_seed::kSeeds[2], a.seeds_before[0], a.seeds_before[1],
-        a.seeds_before[2], fixed_seed::kParticleSeed, a.particle_seed_before, a.counter0_after, a.counter0_before, a.timer);
+        a.seeds_before[2], fixed_seed::kParticleSeed, a.particle_seed_before, a.counter0_after, a.counter0_before, a.timer,
+        (unsigned long long)interp::logic_steps());
 }
 
 // a pending portable load at the frame boundary
@@ -1457,7 +1765,9 @@ void service_portable_load(Cpu* c) {
     bool retry = false;
     const uint32_t sv0 = ld32(kSaveInfoPtr);
     const int current_log = in_mem2(sv0) ? ld8(sv0 + kDataNum) : -1;
-    if (!apply_portable(c, *p.s, why, retry)) {
+    const bool from_title = direct_start_on() && stage_name() == "sea_T";  // (a direct start: the state's own Quest Log)
+    std::string notice;
+    if (!apply_portable(c, *p.s, p.mods.get(), notice, why, retry)) {
         if (retry) {
             if (!g_pload_waiting) message("%s: waiting to load (%s)", portable_label(p.slot).c_str(), why.c_str());
             g_pload_waiting = true;
@@ -1468,11 +1778,23 @@ void service_portable_load(Cpu* c) {
     } else {
         LOG("[savestate] %s: portable state applied: entering %s room %d layer %d at %.1f %.1f %.1f", portable_label(p.slot).c_str(),
             p.s->stage.c_str(), p.s->room, p.s->layer, p.s->pos[0], p.s->pos[1], p.s->pos[2]);
+#if WWHD_DECOMP
+        // test aid (true 60 pairs, opt-in): WWHD_TEST_PROC_ID_BASE=V makes V the next process id, so the new stage's
+        // processes get the same ids in both runs of a pair (the boot before the load creates a host-timing-dependent
+        // number of short-lived title processes; test pairs saw ids 2-3 apart in about one pair in three)
+        if (const char* pb = getenv("WWHD_TEST_PROC_ID_BASE")) {
+            const uint32_t v = (uint32_t)strtoul(pb, nullptr, 0);
+            if (v) {
+                wwhd_test_proc_id_base = v;
+                LOG("[test] WWHD_TEST_PROC_ID_BASE: next process id 0x%X after the portable load", v);
+            }
+        }
+#endif
         if (g_fixed_seed) {
             g_fixed_seed_boot.mark();
-            g_fixed_seed_load.start(ld32(GD(0x101FF560)));  // written once the old stage is gone (service)
+            g_fixed_seed_load.start(ld32(GD(0x101FF560)), interp::logic_steps());  // written once the old stage is gone (service)
         }
-        if (current_log >= 0 && current_log <= 2 && current_log != p.s->file_slot) {
+        if (!from_title && current_log >= 0 && current_log <= 2 && current_log != p.s->file_slot) {
             // decision: loading goes into the Quest Log being played; say so when the state is from another one
             LOG("[savestate] %s: this state is from Quest Log %d; it is loaded into Quest Log %d", portable_label(p.slot).c_str(),
                 p.s->file_slot + 1, current_log + 1);
@@ -1484,8 +1806,13 @@ void service_portable_load(Cpu* c) {
                     area_label(p.s->stage.c_str()).c_str());
         }
         append_mod_warning(guestmods::different_mods(p.s->guest_mods,guestmods::enabled_mods()));
+        append_message(notice);
         g_arrival.result.complete(false,"superseded by a newer portable load");
-        g_arrival = Arrival{p.s->stage, {p.s->pos[0], p.s->pos[1], p.s->pos[2]}, render::frame_count(), ld32(ld32(kLinkPtr) + 4), 0, p.s, p.result};
+        // the Link being replaced (fpcBs mBsPcId), if any: none at the title screen (a direct start; the pointer can
+        // be stale after quitting to the title), where 0xFFFFFFFF (fpcM_ERROR_PROCESS_ID) is no Link's id
+        const uint32_t old_link = ld32(kLinkPtr);
+        const uint32_t old_id = !from_title && in_mem2(old_link) ? ld32(old_link + 4) : 0xFFFFFFFFu;
+        g_arrival = Arrival{p.s->stage, {p.s->pos[0], p.s->pos[1], p.s->pos[2]}, render::frame_count(), old_id, 0, p.s, p.result};
         std::lock_guard<std::mutex> lk(g_mu);
         g_last_portable = p.path;
     }
@@ -1567,6 +1894,20 @@ int full_env() {  // 1 / 0 forced by the environment, -1 not forced
     return v;
 }
 
+// the player's names for slots 1..5 (state_names.h), read once
+std::mutex g_names_mu;
+bool g_names_read = false;
+state_names::Names g_names;
+std::string names_path() { return state_dir() + "/" + state_names::kFile; }
+const state_names::Names& slot_names() {  // (under g_names_mu)
+    if (!g_names_read) {
+        g_names_read = true;
+        std::string text, why;
+        if (read_text(names_path(), text, why)) g_names = state_names::parse(text);
+    }
+    return g_names;
+}
+
 // which file of a slot to load: the newer one
 bool newer_is_portable(int slot) {
     struct stat a{}, b{};
@@ -1582,16 +1923,28 @@ bool newer_is_portable(int slot) {
     return port;
 }
 
-// test aid: WWHD_STATE_SAVE_AT=frame:slot,...  WWHD_STATE_LOAD_AT=frame:slot,... (TV frames)
-struct Timed { uint64_t frame; int slot; };
+// test aid: WWHD_STATE_SAVE_AT=frame:slot,...  WWHD_STATE_LOAD_AT=frame:slot,... (TV frames; with WWHD_TEST_FIXED_SEED
+// counted from the first gameplay frame). Game time instead of TV frames: an entry sN:slot is due once the logic
+// step count (interp::logic_steps) reaches N, an entry tN:slot once g_Counter.mTimer (the game's gameplay step
+// counter: no loading frames) does. A build slower than the TV clock (a step the game thread misses under host
+// load) then still acts after the same number of steps. Each such entry fires once.
+struct Timed { uint64_t frame; int slot; char clock; };  // clock: 0 = script/TV frame, 's' = logic step, 't' = mTimer
 std::vector<Timed> parse_timed(const char* var) {
     std::vector<Timed> v;
     const char* e = getenv(var);
     unsigned long long f;
     int s, n;
-    while (e && sscanf(e, "%llu:%d%n", &f, &s, &n) == 2) {
-        v.push_back({f, s});
-        e += n;
+    while (e) {
+        const char clock = *e == 't' || *e == 's' ? *e : 0;
+        if (sscanf(e + (clock != 0), "%llu:%d%n", &f, &s, &n) != 2) break;
+        // the request functions drop a slot outside 1..kSlots without a word (a slot 6 entry used to log "due" and
+        // write nothing): say so once here and leave the entry out
+        if ((s < 1 || s > kSlots) && !is_auto(s))
+            LOG("[test] %s: entry %s%llu:%d ignored: slot %d is not a state slot (1..%d)", var, clock == 's' ? "s" : clock == 't' ? "t" : "",
+                f, s, s, kSlots);
+        else
+            v.push_back({f, s, clock});
+        e += (clock != 0) + n;
         if (*e != ',') break;
         e++;
     }
@@ -1685,7 +2038,27 @@ SlotInfo slot_info(int slot) {
         info.older_other = true;
         info.older_bytes = (uint64_t)st.st_size;
     }
+    if (info.used && slot >= 1 && slot <= kSlots) {
+        std::lock_guard<std::mutex> lk(g_names_mu);
+        info.name = slot_names()[size_t(slot)];
+    }
     return info;
+}
+
+bool set_slot_name(int slot, const std::string& name) {
+    if (slot < 1 || slot > kSlots) return false;
+    std::lock_guard<std::mutex> lk(g_names_mu);
+    state_names::Names names = slot_names();
+    names[size_t(slot)] = state_names::clean(name);
+    if (names == g_names) return true;
+    const std::string path = names_path(), tmp = path + ".tmp";
+    if (!write_text(tmp, state_names::format(names)) || !host::replace_file(tmp, path)) {
+        remove(tmp.c_str());
+        LOG("[savestate] %s could not be written: the names stay as they were", path.c_str());
+        return false;
+    }
+    g_names = names;
+    return true;
 }
 
 void request_save_full(int slot) {
@@ -1743,8 +2116,9 @@ void request_load_portable_file(const std::string& path) { request_load_portable
 void request_load_portable_file(const std::string& path, std::function<void(bool,const std::string&)> done) {
     LoadResult result(std::move(done));
     auto s = std::make_shared<pstate::State>();
+    auto mods = std::make_shared<ModProgressFile>();
     std::string why;
-    if (!read_portable(path, *s, why)) {
+    if (!read_portable(path, *s, why, mods.get())) {
         message("Portable state: %s", why.c_str());
         result.complete(false,why);return;
     }
@@ -1760,7 +2134,7 @@ void request_load_portable_file(const std::string& path, std::function<void(bool
     {
         std::lock_guard<std::mutex> lk(g_mu);
         replaced=g_pload.result;
-        g_pload = PendingPortable{s, slot, path, result};
+        g_pload = PendingPortable{s, slot, path, result, mods};
     }
     replaced.complete(false,"superseded by a newer load request");
 }
@@ -1894,6 +2268,11 @@ std::string bug_report_text() {
     save = absolute(save);
     std::string out;
     if (!pstate_path.empty()) out += "Portable save state (attach): " + pstate_path + "\n";
+    if (!pstate_path.empty()) {
+        std::error_code ec;
+        const std::string records = mod_progress_path(pstate_path);
+        if (std::filesystem::exists(std::filesystem::u8path(records), ec)) out += "Its mod progress (attach): " + records + "\n";
+    }
     else out += "Portable save state: none yet (Save a state first: it is small and contains no game data)\n";
     out += "Save file (attach): " + save + "\n";
     out += "Never attach full save states (.bin): they contain game data.\n";
@@ -1919,6 +2298,23 @@ std::atomic<uint32_t> g_seeded_arrival_counter{0};
 uint64_t seeded_arrival_frame() { return g_seeded_arrival_frame.load(); }
 uint64_t seeded_arrival_step() { return g_seeded_arrival_step.load(); }
 uint32_t seeded_arrival_counter() { return g_seeded_arrival_counter.load(); }
+// test aid WWHD_TEST_LOAD_QUIET=mask (savestate.h; opt-in): the gates' phases (bit 1: phase 1,
+// bit 2: phase 2) in which the in-between passes skip the per-frame function
+static int test_load_quiet_mask() {
+    static const int mask = [] {
+        const char* s = getenv("WWHD_TEST_SYNC_LOADS");
+        const char* h = getenv("WWHD_TEST_LOAD_SEED_HOLD");
+        const char* q = getenv("WWHD_TEST_LOAD_QUIET");
+        return g_fixed_seed && s && s[0] && s[0] != '0' && h && atoi(h) && q ? atoi(q) : 0;
+    }();
+    return mask;
+}
+bool test_load_quiet() {
+    const int mask = test_load_quiet_mask();
+    if (!mask) return false;
+    const int ph = std::max(g_fixed_seed_load.phase, g_fixed_seed_warp.phase);
+    return ph && (mask & ph);
+}
 
 void set_save_profile(const mods::save_profile::Selection& selected,const mods::save_profile::Paths& paths) {
     const mods::save_profile::StateIdentity identity{selected.namespace_key(),selected.owner,selected.fingerprint};
@@ -1960,6 +2356,18 @@ void set_save_profile(const mods::save_profile::Selection& selected,const mods::
 
 std::string states_dir() { return state_dir(); }
 uint64_t game_data_id() { return game_id(); }
+void set_cloud_states(const std::string& dir, int mode) {
+    mode = mode < 0 ? 0 : mode > 2 ? 2 : mode;
+    if (dir.empty() || mode == 0) {
+        g_cloud_states_directory.clear();
+        g_cloud_state_sync = 0;
+        return;
+    }
+    g_cloud_states_directory = dir;
+    g_cloud_state_sync = mode;
+}
+std::string synced_states_dir() { return g_cloud_states_directory; }
+int state_sync_mode() { return g_cloud_states_directory.empty() ? 0 : g_cloud_state_sync; }
 
 // ---- conveniences (save_convenience.h) ----
 namespace {
@@ -2010,7 +2418,11 @@ void service_at_start() {
         LOG("[savestate] at start: %s is empty; the game starts as usual", slot_label(slot).c_str());
         return;
     }
-    LOG("[savestate] at start: loading %s once a Quest Log is being played", slot_label(slot).c_str());
+    if (st == "sea_T" && newer_is_portable(slot) && direct_start_on()) {
+        LOG("[savestate] at start: loading %s directly from the title screen", slot_label(slot).c_str());
+    } else {
+        LOG("[savestate] at start: loading %s once a Quest Log is being played", slot_label(slot).c_str());
+    }
     request_load(slot);
 }
 
@@ -2049,20 +2461,53 @@ void set_auto_save_minutes(int minutes) {
     LOG("[savestate] auto save: %s", o.autosave_minutes ? (std::to_string(o.autosave_minutes) + " min").c_str() : "off");
 }
 
+namespace {
+// issue #876: the quit couldn't save Link's place (a game menu's flag still set, a cutscene...): the newest Auto save
+// written in this run becomes the Last session when it is newer than the one there (conv::last_session_fallback)
+bool last_session_from_auto_save(const std::string& why) {
+    auto mtime = [](const std::string& path) -> long long { struct stat st{}; return stat(path.c_str(), &st) == 0 ? static_cast<long long>(st.st_mtime) : 0; };
+    std::vector<conv::StateFile> saves;
+    for (int n = 1; n <= conv::kAutoSaves; ++n) saves.push_back({conv::kAutoSaveBase + n, mtime(slot_path(conv::kAutoSaveBase + n, pstate::kExtension))});
+    const std::string target = slot_path(conv::kLastSessionSlot, pstate::kExtension);
+    const int slot = conv::last_session_fallback(saves, mtime(target), g_run_started);
+    if (!slot) {
+        LOG("[savestate] Last session: not saved (%s), and no Auto save of this run is newer than the one there", why.c_str());
+        return false;
+    }
+    std::ifstream in(slot_path(slot, pstate::kExtension), std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(in), {}};
+    const std::string tmp = target + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        if (!in || bytes.empty() || !out) { LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    }
+    if (!replace_retry(tmp, target)) { remove(tmp.c_str()); LOG("[savestate] Last session: not saved (%s), and %s could not be copied", why.c_str(), slot_label(slot).c_str()); return false; }
+    LOG("[savestate] Last session written from %s (Link's place couldn't be saved at the quit: %s)", slot_label(slot).c_str(), why.c_str());
+    return true;
+}
+}  // namespace
+
 bool save_last_session(int timeout_ms) {
     if (!conv::last_session_enabled(getenv("WWHD_LAST_SESSION"), getenv("WWHD_NO_HOST_INPUT") != nullptr)) return false;
-    if (!in_gameplay() || g_loading.load()) return false;
+    // every skipped Last session says why in the log
+    if (!in_gameplay()) { LOG("[savestate] Last session: not saved (not in gameplay: stage %s)", stage_name().c_str()); return false; }
+    if (g_loading.load()) return last_session_from_auto_save("a state is loading");
     g_conv_result = 0;
     g_psave_req = conv::kLastSessionSlot;
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < until) {
         const int r = g_conv_result.load();
         if (r == conv::kLastSessionSlot) return true;
-        if (r == -conv::kLastSessionSlot) return false;
+        if (r == -conv::kLastSessionSlot) {
+            std::string why;
+            { std::lock_guard lock(g_conv_why_mutex); why = g_conv_why; }
+            return last_session_from_auto_save(why);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     LOG("[savestate] last session: the game did not save within %d ms", timeout_ms);
-    return false;
+    return last_session_from_auto_save("the game did not save in time");
 }
 
 namespace {
@@ -2072,10 +2517,13 @@ void service_file_save(Cpu* c);
 
 void service(Cpu* c) {
     crashrec::service();
+    static const bool step_source = (fixed_seed::set_step_source(&interp::logic_steps), true);  // WWHD_TEST_STEP_CLOCK
+    (void)step_source;
     if (g_fixed_seed && g_fixed_seed_boot.due(ld32(GD(0x101FF560)))) {
         fixed_seed::set_boot_frame(render::frame_count());
-        LOG("[test] WWHD_TEST_FIXED_SEED: TV frame %llu counts as frame %llu for scripted test aids",
-            (unsigned long long)render::frame_count(), (unsigned long long)fixed_seed::kBootFrame);
+        LOG("[test] WWHD_TEST_FIXED_SEED: TV frame %llu (logic step %llu) counts as frame %llu for scripted test aids%s",
+            (unsigned long long)render::frame_count(), (unsigned long long)interp::logic_steps(),
+            (unsigned long long)fixed_seed::kBootFrame, fixed_seed::step_clock() ? " (WWHD_TEST_STEP_CLOCK: logic steps)" : "");
         apply_fixed_seed("first gameplay frame");
     }
     // test aids (TV frames): WWHD_STATE_SAVE_AT / WWHD_STATE_LOAD_AT for full states,
@@ -2086,14 +2534,31 @@ void service(Cpu* c) {
     if (!save_at.empty() || !load_at.empty() || !psave_at.empty() || !pload_at.empty()) {
         static uint64_t last = 0;
         uint64_t f = fixed_seed::script_frame(render::frame_count());
+        // sN / tN entries: once each, when the logic step count / mTimer first reaches N (mTimer is guest state: a
+        // load moves it)
+        static std::set<const Timed*> clock_done;
+        const uint32_t timer = ld32(GD(0x101FF560));  // g_Counter.mTimer
+        const uint64_t step = interp::logic_steps();
+        auto due = [&](const Timed& t) {
+            if (!t.clock) {
+                if (!(t.frame > last && t.frame <= f)) return false;
+            } else {
+                if ((t.clock == 's' ? step : timer) < t.frame || clock_done.count(&t)) return false;
+                clock_done.insert(&t);
+            }
+            LOG("[test] timed test aid due: entry %s%llu, script frame %llu (TV %llu), mTimer %u, logic step %llu%s",
+                t.clock == 's' ? "s" : t.clock == 't' ? "t" : "", (unsigned long long)t.frame, (unsigned long long)f, (unsigned long long)render::frame_count(),
+                timer, (unsigned long long)step, interp::hold_pass() ? " (hold pass)" : "");
+            return true;
+        };
         for (auto& t : save_at)
-            if (t.frame > last && t.frame <= f) request_save_full(t.slot);
+            if (due(t)) request_save_full(t.slot);
         for (auto& t : load_at)
-            if (t.frame > last && t.frame <= f) request_load(t.slot);
+            if (due(t)) request_load(t.slot);
         for (auto& t : psave_at)
-            if (t.frame > last && t.frame <= f) request_save_portable(t.slot);
+            if (due(t)) request_save_portable(t.slot);
         for (auto& t : pload_at)
-            if (t.frame > last && t.frame <= f) request_load_portable_file(slot_path(t.slot, pstate::kExtension));
+            if (due(t)) request_load_portable_file(slot_path(t.slot, pstate::kExtension));
         last = f;
     }
     static bool env_load = [] {
@@ -2104,9 +2569,16 @@ void service(Cpu* c) {
     track_events();
     service_at_start();
     service_auto_save();
-    // test aid: WWHD_TEST_WARP_AT=frame:stage:room:point[:x:y:z][,...] enters that stage (the world editor's warp, the game's
-    // own stage change at a spawn point) at each TV frame; a warp the game refuses then (no control yet) is retried
-    // every 30 frames until the next one is due
+    // test aid: WWHD_TEST_WARP_AT=frame:stage:room:point[:layer][,...] enters that stage (the world editor's warp, the
+    // game's own stage change at a spawn point) at each TV frame; a warp the game refuses then (no control yet) is
+    // retried every 30 frames until the next one is due. frame:stage:room:@x:y:z:angle is the editor's position form
+    // (Link's restart point in that room, as a void-out restarts it), for rooms without a spawn point of their own.
+    // The optional layer (0-15) loads that layer of the stage instead of the one the game picks from the story state
+    // (true 60 pairs of layer-only actors, e.g. GTower layer 8)
+    // (a frame written tSECONDS, e.g. t1.3:LinkRM:0:0, is scenario time instead: seconds from the test origin, as
+    // WWHD_TEST_STICK / PRESS, so the two runs of a true 60 pair warp at the same game moment; their origins fall on
+    // different TV frames)
+    static std::vector<double> warp_secs;
     static std::vector<std::pair<uint64_t, Warp>> warps = [] {
         std::vector<std::pair<uint64_t, Warp>> v;
         const char* e = getenv("WWHD_TEST_WARP_AT");
@@ -2116,14 +2588,29 @@ void service(Cpu* c) {
             all = comma == std::string::npos ? "" : all.substr(comma + 1);
             unsigned long long frame = 0;
             char stage[16] = {};
-            int room = 0, point = 0;
-            float x, y, z;
-            const int n = sscanf(item.c_str(), "%llu:%15[^:]:%d:%d:%f:%f:%f", &frame, stage, &room, &point, &x, &y, &z);
-            if (n == 4 || n == 7) {  // (frame:stage:room:point:x:y:z: at that place, point ignored, as "go to" warps)
+            int room = 0, point = 0, angle = 0, layer = -1;
+            float x = 0, y = 0, z = 0;
+            double secs = -1.0;
+            if (sscanf(item.c_str(), "%llu:%15[^:]:%d:%d:%f:%f:%f", &frame, stage, &room, &point, &x, &y, &z) == 7) {
+                // (frame:stage:room:point:x:y:z: at that place, point ignored, as "go to" warps)
+                Warp w;
+                w.stage = stage, w.room = room, w.point = point, w.at_position = true;
+                w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
+                v.push_back({frame, w});
+                warp_secs.push_back(-1.0);
+            } else if (sscanf(item.c_str(), "%llu:%15[^:]:%d:@%f:%f:%f:%d", &frame, stage, &room, &x, &y, &z, &angle) == 7) {
+                Warp w;
+                w.stage = stage, w.room = room, w.angle = angle, w.at_position = true;
+                w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
+                v.push_back({frame, w});
+                warp_secs.push_back(-1.0);
+            } else if (sscanf(item.c_str(), "t%lf:%15[^:]:%d:%d:%d", &secs, stage, &room, &point, &layer) >= 4 ||
+                       sscanf(item.c_str(), "%llu:%15[^:]:%d:%d:%d", &frame, stage, &room, &point, &layer) >= 4) {
                 Warp w;
                 w.stage = stage, w.room = room, w.point = point;
-                if (n == 7) w.at_position = true, w.pos[0] = x, w.pos[1] = y, w.pos[2] = z;
+                w.layer = layer >= 0 && layer < 16 ? layer : -1;
                 v.push_back({frame, w});
+                warp_secs.push_back(item[0] == 't' ? secs : -1.0);
             }
         }
         return v;
@@ -2133,8 +2620,14 @@ void service(Cpu* c) {
         static std::atomic<bool> pending{false}, done{false};
         static uint64_t tried = 0;
         const uint64_t f = fixed_seed::script_frame(render::frame_count());
-        if (next < warps.size() && f >= warps[next].first) {
-            if (done.exchange(false) || (next + 1 < warps.size() && f >= warps[next + 1].first)) {
+#if WWHD_DECOMP
+        const double ts = t60::test_scenario_time();
+#else
+        const double ts = -1.0;  // (scenario-time warps: the decomp build's true 60 pairs only)
+#endif
+        auto due = [&](size_t i) { return warp_secs[i] < 0 ? f >= warps[i].first : ts >= 0 && ts >= warp_secs[i]; };
+        if (next < warps.size() && due(next)) {
+            if (done.exchange(false) || (next + 1 < warps.size() && due(next + 1))) {
                 pending = false;
                 ++next;
             } else if (!pending && f >= tried + 30) {
@@ -2144,6 +2637,7 @@ void service(Cpu* c) {
                 g_warp_force = force;
                 request_warp(warps[next].second, [](bool ok, const std::string&) {
                     if (ok) done = true;
+                    if (ok) g_warp_gate_req = true;  // (followed by the fixed-seed warp gate when the hold is on)
                     pending = false;
                     g_warp_force = false;
                 });
@@ -2153,18 +2647,149 @@ void service(Cpu* c) {
     service_warp(c);       // world editor
     service_file_save(c);  // world editor test states
     if (int slot = g_psave_req.exchange(0)) do_portable_save(c, slot);
+    // diagnostic WWHD_TEST_LOAD_TRACE=1: while a portable load is followed (and 8 boundaries after its arrival), one line
+    // per frame boundary with the logic step, mTimer and cM_rnd's seeds (where two runs' loads part)
+    if (g_fixed_seed && getenv("WWHD_TEST_LOAD_TRACE")) {
+        static uint64_t last_step = 0;
+        static int after = 0;
+        const uint64_t st = interp::logic_steps();
+        if (g_fixed_seed_load.phase) after = 8;
+        if ((g_fixed_seed_load.phase || after > 0) && st != last_step) {
+            last_step = st;
+            if (!g_fixed_seed_load.phase) after--;
+            LOG("[loadtrace] step %llu phase %d mTimer %u rnd %u %u %u", (unsigned long long)st, g_fixed_seed_load.phase,
+                ld32(GD(0x101FF560)), ld32(GD(0x101FF9D4)), ld32(GD(0x101FF9D4) + 4), ld32(GD(0x101FF9D4) + 8));
+        }
+    }
     if (g_fixed_seed) {  // (before service_portable_load: a load applied now is followed from the next boundary on)
-        switch (g_fixed_seed_load.step(ld32(GD(0x101FF560)))) {
-        case fixed_seed::LoadGate::kLoading: apply_fixed_seed("portable state: loading the new stage"); break;
+        switch (g_fixed_seed_load.step(ld32(GD(0x101FF560)), interp::logic_steps())) {
+        case fixed_seed::LoadGate::kLoading:
+            apply_fixed_seed("portable state: loading the new stage");
+#if WWHD_DECOMP
+            // test aid (true 60 pairs, opt-in): WWHD_TEST_PROC_ID_BASE_LOADING=V makes V the next process id once the old
+            // stage is gone. The base at the portable load (WWHD_TEST_PROC_ID_BASE) still raced with the last short-lived
+            // process of the old scene (profile 0x3D0: created just before or just after the new scene's request by host
+            // timing; in enemy test pairs the enemies' ids 1 apart, the keyed draws differed).
+            // A second base, apart from the first (no id is reused while the first base's processes live).
+            if (const char* pb = getenv("WWHD_TEST_PROC_ID_BASE_LOADING")) {
+                const uint32_t v = (uint32_t)strtoul(pb, nullptr, 0);
+                if (v) {
+                    wwhd_test_proc_id_base = v;
+                    LOG("[test] WWHD_TEST_PROC_ID_BASE_LOADING: next process id 0x%X (the old stage is gone)", v);
+                }
+            }
+#endif
+            break;
         case fixed_seed::LoadGate::kArrived:
             apply_fixed_seed("portable state: first frame in the new stage");
             // the load-relative capture's start after a portable load (WWHD_TEST_CAPTURE_LOAD_STEP; gx2_core.cpp)
             g_seeded_arrival_step = interp::logic_steps();
             g_seeded_arrival_counter = ld32(GD(0x101FF560));
             g_seeded_arrival_frame = render::frame_count();
+            game_hooks::portable_arrived();  // (WWHD_TEST_ORIGIN_LOAD after a portable load: the clock starts here)
             break;
         case fixed_seed::LoadGate::kTimedOut: LOG("[test] WWHD_TEST_FIXED_SEED: portable state: no stage change seen"); break;
         default: break;
+        }
+        // the loading frames (2026-11-15, true 60 pairs): the seeds, the particle seed and mCounter0 are held at their
+        // fixed values at every frame boundary until the arrival. How many loading frames a stage change takes depends
+        // on the host (34..37 at the cliff state: the load's asynchronous parts), and processes draw random numbers on
+        // every loading frame; the new stage's actors first execute one frame before mTimer moves (the arrival above),
+        // so a run with another loading length started its actors from another random state (the seagulls and the
+        // grass-cutting NPC parted in about one run in three). Held per frame, the new stage starts from the same state
+        // however long the load took.
+        // Opt-in (WWHD_TEST_LOAD_SEED_HOLD=1: the true 60 pair scripts), so the cliff check's references, made with the
+        // seeds written only at the load's start and arrival, stay valid.
+        static const bool hold_on = getenv("WWHD_TEST_LOAD_SEED_HOLD") && atoi(getenv("WWHD_TEST_LOAD_SEED_HOLD"));
+        if (hold_on) {  // a test warp's stage change, the same way (g_fixed_seed_warp above)
+            static bool game_load = false;  // the gate follows one of the game's own stage changes, not a test warp
+            if (g_warp_gate_req.exchange(false)) g_fixed_seed_warp.start(ld32(GD(0x101FF560)), interp::logic_steps()), game_load = false;
+            static uint64_t wheld_step = 0, wheld = 0;
+            const uint64_t wst = interp::logic_steps();
+#if WWHD_DECOMP
+            // the game's own stage changes after the scenario origin (a door, an event's scene change: pev4's bed event
+            // reloads the room, 17 / 16 loading frames by host), followed the same way as a test warp's: mTimer standing
+            // still over a logic step with no gate running (dScnPly_Draw counts it; after the origin it stops only while
+            // a stage loads, and on the new stage's first actor frame) is the loading start; the gate fires kLoading on
+            // that step at once
+            {
+                // with WWHD_TEST_LOAD_QUIET: the gate starts at the game's scene-change request
+                // instead, the next stage's enable (dStage_nextStage_c, set by dStage_changeScene / the event's scene
+                // change) rising with no gate running, so its phase 1 covers the old stage's fade-out and the quiet
+                // in-between passes apply there as at a test warp (the mTimer detection alone started at phase 2: B
+                // gained a frame in the fade, wf1's stage change held 21 / 20, Link's procedure 40 at 457 / 456)
+                static bool next_on = false;
+                const bool en = ld8(kNextStage + 12) != 0;
+                if (en && !next_on && test_load_quiet_mask() && !g_fixed_seed_warp.phase && !g_fixed_seed_load.phase &&
+                    t60::test_scenario_time() >= 0) {
+                    g_fixed_seed_warp.start(ld32(GD(0x101FF560)), wst);
+                    game_load = true;
+                    char nm[9] = {};
+                    for (int i = 0; i < 8; i++) nm[i] = (char)ld8(kNextStage + i);
+                    LOG("[test] WWHD_TEST_LOAD_QUIET: stage change requested (next stage %s room %d point %d): followed from "
+                        "logic step %llu, mTimer %u", nm, (int)(int8_t)ld8(kNextStage + 10), (int)(int16_t)ld16(kNextStage + 8),
+                        (unsigned long long)wst, ld32(GD(0x101FF560)));
+                }
+                next_on = en;
+            }
+            {
+                static uint64_t tstep = 0;
+                static uint32_t ttimer = 0;
+                const uint32_t tm = ld32(GD(0x101FF560));
+                if (wst != tstep) {
+                    if (tstep && wst == tstep + 1 && tm == ttimer && !g_fixed_seed_warp.phase && !g_fixed_seed_load.phase &&
+                        t60::test_scenario_time() >= 0) {
+                        g_fixed_seed_warp.start(tm, tstep);
+                        game_load = true;
+                    }
+                    tstep = wst, ttimer = tm;
+                }
+            }
+#endif
+            const char* const what = game_load ? "stage change" : "test warp";
+            switch (g_fixed_seed_warp.step(ld32(GD(0x101FF560)), wst)) {
+            // (mCounter0: a constant, not mTimer + offset: mTimer stands one apart between the pair's runs since their
+            // portable load (the origin reseed sets mCounter0 4096 for that reason), and a warp is entered by script time)
+            case fixed_seed::LoadGate::kLoading:
+                apply_fixed_seed(game_load ? "stage change: loading the new stage" : "test warp: loading the new stage");
+                st32(GD(0x101FF558), 8192u);
+                g_warp_load_from = wst;
+                break;
+            case fixed_seed::LoadGate::kArrived:
+                apply_fixed_seed(game_load ? "stage change: first frame in the new stage" : "test warp: first frame in the new stage");
+                st32(GD(0x101FF558), 8192u);
+                LOG("[test] WWHD_TEST_FIXED_SEED: %s: g_Counter.mCounter0 8192", what);
+                if (const uint64_t from = g_warp_load_from.exchange(0)) {
+                    g_warp_paused += wst - from;
+                    LOG("[test] %s: scenario clock paused over logic steps %llu-%llu", what, (unsigned long long)from,
+                        (unsigned long long)(wst - 1));
+                }
+                LOG("[test] WWHD_TEST_FIXED_SEED: %s: seeds held over %llu loading frame(s)", what, (unsigned long long)wheld);
+                wheld = 0;
+                break;
+            case fixed_seed::LoadGate::kTimedOut: LOG("[test] WWHD_TEST_FIXED_SEED: %s: no stage change seen", what); break;
+            default: break;
+            }
+            if (g_fixed_seed_warp.phase == 2 && wst != wheld_step) {
+                wheld_step = wst;
+                fixed_seed::apply([](uint32_t ea) { return ld32(ea); }, [](uint32_t ea, uint32_t v) { st32(ea, v); }, GD(0x101FF9D4),
+                                  GD(0x104B5730), GD(0x101FF558), GD(0x101FF560));
+                st32(GD(0x101FF558), 8192u);
+                ++wheld;
+            }
+        }
+        if (hold_on) {
+            static uint64_t held_step = 0, held = 0;
+            const uint64_t st = interp::logic_steps();
+            if (g_fixed_seed_load.phase == 2 && st != held_step) {
+                held_step = st;
+                fixed_seed::apply([](uint32_t ea) { return ld32(ea); }, [](uint32_t ea, uint32_t v) { st32(ea, v); }, GD(0x101FF9D4),
+                                  GD(0x104B5730), GD(0x101FF558), GD(0x101FF560));
+                ++held;
+            } else if (!g_fixed_seed_load.phase && held) {
+                LOG("[test] WWHD_TEST_FIXED_SEED: portable state: seeds held over %llu loading frame(s)", (unsigned long long)held);
+                held = 0;
+            }
         }
     }
     service_portable_load(c);
@@ -2192,7 +2817,13 @@ void service(Cpu* c) {
             g_last_load_frame = render::frame_count();
             g_last_load_step = interp::logic_steps();
             g_last_load_counter = ld32(GD(0x101FF560));  // g_Counter.mTimer: the game's own step counter, part of the state
-            apply_fixed_seed("full state loaded");
+            // test aid WWHD_TEST_STATE_KEEPS_RANDOM=1 (with WWHD_TEST_FIXED_SEED): a full state is the whole game, its random
+            // seeds and counters included; kept as loaded, a run resumed from it goes on as the run that saved it did (a
+            // take resumed from a state: the same pictures and sound). Without it the seeds are set again, as before.
+            static const bool keep = fixed_seed::enabled_value(getenv("WWHD_TEST_STATE_KEEPS_RANDOM"));
+            if (keep && g_fixed_seed) LOG("[test] WWHD_TEST_STATE_KEEPS_RANDOM: full state loaded: its random state kept (cM_rnd seeds %u %u %u)",
+                                          ld32(GD(0x101FF9D4)), ld32(GD(0x101FF9D4) + 4), ld32(GD(0x101FF9D4) + 8));
+            else apply_fixed_seed("full state loaded");
         } // g_Counter.mTimer is guest state; a refused load must not advance these markers.
         {
             std::lock_guard<std::mutex> lk(g_mu);
@@ -2252,12 +2883,18 @@ void service_warp(Cpu* c) {
     // the game loads the stage's Stage archive (dStage_infoCreate halts the game without its stage.dzs): only a
     // stage it can load, an installed mod stage or one of the game's files, is ever written as the next stage
     if (!warp_stage_loadable(p.w.stage, p.w.room, why)) return finish(false, why);
+    // the title screen, the file select and the ending are no place to play: gameplay_ready refuses every warp from
+    // them, so a warp there could not be left with another one (and the ending's demo needs the archive its event
+    // loads: the game halts without it)
+    if (p.w.stage == "sea_T" || p.w.stage == "Name" || p.w.stage == "ENDumi")
+        return finish(false, "the stage " + p.w.stage + " is the title screen, the file select or the ending, not a place to play");
     if (!gameplay_ready(why, retry) || !player_has_control(c, why)) return finish(false, why);
     const uint32_t sv = ld32(kSaveInfoPtr);
     char name[8] = {};
     memcpy(name, p.w.stage.data(), std::min<size_t>(p.w.stage.size(), 7));
     // the current stage's layer when staying in it; otherwise the game picks the layer (-1)
-    const int8_t layer = p.w.stage == stage_name() ? (int8_t)ld8(kStartStage + 11) : -1;
+    const int8_t layer = p.w.layer >= 0 ? (int8_t)p.w.layer  // (test aid: WWHD_TEST_WARP_AT's layer field)
+                         : p.w.stage == stage_name() ? (int8_t)ld8(kStartStage + 11) : -1;
     uint16_t point = (uint16_t)(int16_t)p.w.point;
     if (p.w.at_position) {
         const uint32_t rs = sv + kRestart;  // dSv_restart_c, as apply_portable sets it
@@ -2347,6 +2984,7 @@ std::string control_problem() {
 
 LinkPlace link_place() {
     LinkPlace p;
+    if (!mem::game_loaded()) return p;  // asked before the game is in memory (the editor's MCP during boot)
     const uint32_t link = ld32(kLinkPtr);
     const std::string st = stage_name();
     if (!in_mem2(link) || st.empty()) return p;
@@ -2358,4 +2996,81 @@ LinkPlace link_place() {
     return p;
 }
 
+}  // namespace ss
+
+// tests (WWHD_TEST_ORIGIN_RESEED with WWHD_TEST_FIXED_SEED): the fixed seeds and g_Counter again at the scenario's origin
+// (input_sdl / input.mm, WWHD_TEST_ORIGIN_LOAD), so that two runs whose state load landed at another phase of the
+// frame counter (true 60 pairs: the N-step run boots at another pass rate) start the scenario from the same RNG and
+// counter state
+namespace ax { void step_clock_origin(); }  // hle/ax.cpp
+namespace ss {
+// the scenario clock's paused logic steps (input_sdl / input.mm apply_scenario): a test warp's loading frames
+uint64_t test_scenario_paused(uint64_t now) {
+    const uint64_t from = g_warp_load_from.load();
+    return g_warp_paused.load() + (from && now > from ? now - from : 0);
+}
+void test_origin_reseed() {
+    if (!getenv("WWHD_TEST_ORIGIN_RESEED") || !g_fixed_seed) return;
+    apply_fixed_seed("scenario origin (WWHD_TEST_ORIGIN_RESEED)");
+    // (fixed_seed::apply derives mCounter0 from mTimer, which the load phase shifts too: a constant here)
+    st32(GD(0x101FF558), 4096u);
+    // the sound system's own random state: JAIZelBasic::getRandomU32's seed (jai_rng_seed) and its TRandom_enough_
+    // (+0x216C: Link's voice variant pick, linkVoiceStart -> randomIndex). Boot and the state load start a different
+    // number of sounds in the two runs (p16_move: two more Link voices before the origin in the N-step run), so the
+    // first voice after the origin picked another variant (frame 148: 1816 vs 1814). Fixed values here.
+    st32(GD(0x1018D4F0), 0x5A17C0DEu);
+    const uint32_t basic = ld32(GD(0x101FFC78));  // JAIZelBasic::zel_basic
+    if (in_mem2(basic)) {
+        const uint32_t r = basic + 0x216C;  // TRandom_enough_ {mSeed, mValue, mShuffle[32]}: setSeed(0)
+        uint32_t seed = 1;
+        auto next = [](uint32_t v) { return (uint32_t)(((uint64_t)v * 16807u) % 0x7FFFFFFFu); };
+        for (int i = 0; i < 8; i++) seed = next(seed);
+        for (int i = 31; i >= 0; i--) {
+            seed = next(seed);
+            st32(r + 8 + 4 * (uint32_t)i, seed);
+        }
+        st32(r, seed);
+        st32(r + 4, 0);
+    }
+    LOG("[test] WWHD_TEST_ORIGIN_RESEED: g_Counter.mCounter0 4096, sound RNG (seed, voice TRandom %s) at the origin",
+        in_mem2(basic) ? "set" : "absent");
+    // the AX step clock's phase (hle/ax.cpp, WWHD_TEST_STEP_CLOCK): its ninths accumulator again at 0, so both runs give
+    // the scenario's 30 Hz frames the same 11 / 12 AX-frame pattern from the origin on (mdP2r: a sub-BGM fanfare started
+    // after the origin ended a frame apart, the two runs' boots having left the accumulator at another phase)
+    ax::step_clock_origin();
+    // test aid (true 60 pixel pairs) WWHD_TEST_ORIGIN_TIMER=v: g_Counter.mTimer = v at the origin. Two runs whose state
+    // load landed a frame apart reach the origin with mTimer one apart (compare60's origin-clock gate); the timer drives
+    // world animation, so their pictures differ on every frame even with the logic otherwise equal. v must lie far from
+    // the run's own mTimer (the stage-change detection above takes a standing mTimer for a loading start).
+    if (const char* tv = getenv("WWHD_TEST_ORIGIN_TIMER")) {
+        const uint32_t was = ld32(GD(0x101FF560));
+        const uint32_t v = (uint32_t)strtoul(tv, nullptr, 10);
+        st32(GD(0x101FF560), v);
+        LOG("[test] WWHD_TEST_ORIGIN_TIMER: g_Counter.mTimer %u (was %u) at the origin", v, was);
+    }
+    // test aid WWHD_TEST_ORIGIN_MEMDUMP=path: guest memory 10000000-50000000 at the origin (after the reseeds above),
+    // sparse: records {u32 address, 64 KiB} for the blocks that are not all zero
+    if (const char* mp = getenv("WWHD_TEST_ORIGIN_MEMDUMP")) {
+        if (FILE* f = fopen(mp, "wb")) {
+            constexpr uint32_t kBlock = 0x10000;
+            size_t n = 0;
+            for (uint64_t a = 0x10000000u; a < mem::kMem2End; a += kBlock) {
+                const uint8_t* p = mem::ptr((uint32_t)a);
+                bool zero = true;
+                for (uint32_t i = 0; i < kBlock && zero; i += 8) {
+                    uint64_t w;
+                    memcpy(&w, p + i, 8);
+                    zero = w == 0;
+                }
+                if (zero) continue;
+                const uint32_t a32 = (uint32_t)a;
+                fwrite(&a32, 4, 1, f);
+                fwrite(p, 1, kBlock, f);
+                n++;
+            }
+            fclose(f);
+            LOG("[test] WWHD_TEST_ORIGIN_MEMDUMP: %zu non-zero 64 KiB blocks to %s", n, mp);
+        }
+    }
+}
 }  // namespace ss

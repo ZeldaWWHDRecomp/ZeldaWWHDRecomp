@@ -3,6 +3,7 @@
 #include "mods/achievements_host.h"
 #include "mods/manager.h"
 #include "mods/mods.h"
+#include "mods/mouse_wheel.h"
 #include "mods/climb.h"
 #include "overlay/hostui.h"
 #include "platform/process.h"
@@ -36,6 +37,8 @@ void set_letterbox_while_targeting(bool on) { target_letterbox = on ? 0 : 1; }
 static bool ff_on = false, ff_mute = true;
 static unsigned ff_rate = 2;
 static uint32_t ff_button = 0x40;
+bool skip_on = true;
+bool cutscene_skip() { return skip_on; } void set_cutscene_skip(bool on) { skip_on = on; }
 bool fast_forward() { return ff_on; } void set_fast_forward(bool on) { ff_on = on; }
 unsigned fast_forward_rate() { return ff_rate; }
 void set_fast_forward_rate(unsigned r) { if (r >= 2 && r <= 4) ff_rate = r; }
@@ -72,7 +75,12 @@ static bool camera_items = false;
 bool camera_directed_items() { return camera_items; } void set_camera_directed_items(bool b) { camera_items=b; }
 bool direct_camera() { return state[0]; } void set_direct_camera(bool b) { state[0]=b; }
 bool mouse_camera() { return state[1]; } void set_mouse_camera(bool b) { state[1]=b; }
-bool first_person_wheel() { return state[2]; } void set_first_person_wheel(bool b) { state[2]=b; }
+// the Mouse wheel choice as mods.cpp keeps it (mouse_wheel.h); state[2] mirrors First person
+static int wheel_mode = mouse_wheel::kDefault;
+int mouse_wheel_mode() { return wheel_mode; } void set_mouse_wheel_mode(int m) { wheel_mode = m; state[2] = m == mouse_wheel::kFirstPerson; }
+bool mouse_wheel_owned() { return mouse_wheel::owns_wheel(wheel_mode); }
+bool first_person_wheel() { return wheel_mode == mouse_wheel::kFirstPerson; }
+void set_first_person_wheel(bool b) { set_mouse_wheel_mode(mouse_wheel::from_switch(wheel_mode, b)); }
 bool climb_enabled() { return state[3]; } void set_climb_enabled(bool b) { state[3]=b; }
 bool quick_doors() { return state[4]; } void set_quick_doors(bool b) { state[4]=b; }
 static int door_mode_v = 0; static bool doors_by_a = false;
@@ -82,6 +90,8 @@ bool fast_scenes() { return state[5]; } void set_fast_scenes(bool b) { state[5]=
 static bool instant = false, no_pauses = false;
 bool instant_text() { return instant; } void set_instant_text(bool b) { instant=b; }
 bool no_text_pauses() { return no_pauses; } void set_no_text_pauses(bool b) { no_pauses=b; }
+static bool fix_bugs = true;
+bool fix_game_bugs() { return fix_bugs; } void set_fix_game_bugs(bool b) { fix_bugs=b; }
 bool quick_use() { return state[6]; } void set_quick_use(bool b) { state[6]=b; }
 static float quick_speed = 1.f;
 float quick_use_speed() { return quick_speed; }
@@ -90,6 +100,9 @@ float camera_speed() { return speed; }
 void set_camera_speed(float f) { speed=f; }
 float mouse_sensitivity() { return sensitivity; }
 void set_mouse_sensitivity(float f) { sensitivity=f; }
+static float first_person_scale = 1.f;
+float mouse_first_person_scale() { return first_person_scale; }
+void set_mouse_first_person_scale(float f) { first_person_scale=f; }
 }
 // the built-in Achievements (mods/achievements.cpp)
 namespace achievements {

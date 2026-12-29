@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -24,7 +25,10 @@
 #include "../audio_out.h"
 #include "../audio_channels.h"
 #include "../dsp_overload_guard.h"
+#include "../remote_pad/remote_pad.h"
 #include "../runtime.h"
+#include "../fixed_seed.h"
+#include "ax_resample.h"
 
 namespace interp { const char* phase_name(); }
 
@@ -42,7 +46,9 @@ constexpr uint32_t kVpbIndex = 0x00, kVpbState = 0x04, kVpbPriority = 0x1C, kVpb
 constexpr uint32_t kVpbSize = 0x58;
 
 enum Format : uint16_t { ADPCM = 0, PCM16 = 0x0A, PCM8 = 0x19 };
-enum FilterMode : uint16_t { FILTER_TAP = 0, FILTER_LINEAR = 1, FILTER_NONE = 2 };
+// FILTER_TAP: the DSP's 4-tap SRC at its full band (also every voice of an older save state); TAP_34 / TAP_12 its
+// narrower sets (ax_resample.h), as AXSetVoiceSrcType picks them
+enum FilterMode : uint16_t { FILTER_TAP = 0, FILTER_LINEAR = 1, FILTER_NONE = 2, FILTER_TAP_34 = 3, FILTER_TAP_12 = 4 };
 
 struct ChMix {
     uint16_t vol = 0;
@@ -84,6 +90,19 @@ struct Voice {
 
 std::mutex g_ax_mutex;
 Voice g_voices[kMaxVoices];
+// the 4-tap SRC's two older history samples per voice (Voice::prev / cur are the newer two). Host scratch, outside
+// Voice so save states keep their layout; cleared on acquire, AXSetVoiceSrc and a state load
+int32_t g_src_old[kMaxVoices][2] = {};
+// test aid WWHD_AX_LINEAR=1: the straight-line SRC and 32 -> 48 kHz of before (before/after captures with one build)
+bool ax_linear() {
+    static const bool on = [] {
+        const char* e = getenv("WWHD_AX_LINEAR");
+        const bool v = e && *e == '1';
+        if (v) LOG("[ax] WWHD_AX_LINEAR: straight-line rate conversion (test aid)");
+        return v;
+    }();
+    return on;
+}
 uint32_t g_vpb_base = 0;
 uint32_t g_app_frame_cb[64] = {};
 uint32_t g_final_mix_cb[3] = {};
@@ -177,15 +196,33 @@ void decode(Voice& v, float* out) {
         return;
     }
     uint32_t ratio = std::min<uint32_t>(v.ratio, 0x80000);
+    if (v.filter == FILTER_LINEAR || ax_linear()) {
+        for (int i = 0; i < kSamples; i++) {
+            v.frac += ratio;
+            while (v.frac >= 0x10000) {
+                v.prev = v.cur;
+                v.cur = next_sample(v);
+                v.frac -= 0x10000;
+            }
+            float f = v.frac / 65536.0f;
+            out[i] = ((float)v.prev + (float)(v.cur - v.prev) * f) * 256.0f;
+        }
+        return;
+    }
+    // the DSP's 4-tap polyphase SRC (ax_resample.h): history h0 h1 (g_src_old) prev cur, the point between h1 and prev
+    const auto& t = ax_resample::taps(v.filter == FILTER_TAP_34 ? 1 : v.filter == FILTER_TAP_12 ? 2 : 0);
+    int32_t* old = g_src_old[&v - g_voices];
     for (int i = 0; i < kSamples; i++) {
         v.frac += ratio;
         while (v.frac >= 0x10000) {
+            old[0] = old[1];
+            old[1] = v.prev;
             v.prev = v.cur;
             v.cur = next_sample(v);
             v.frac -= 0x10000;
         }
-        float f = v.frac / 65536.0f;
-        out[i] = ((float)v.prev + (float)(v.cur - v.prev) * f) * 256.0f;
+        const float* c = t.c[(v.frac >> 10) & (ax_resample::kPhases - 1)];
+        out[i] = (c[0] * (float)old[0] + c[1] * (float)old[1] + c[2] * (float)v.prev + c[3] * (float)v.cur) * 256.0f;
     }
 }
 
@@ -231,7 +268,7 @@ float g_tv_bus[kBuses][kTvChannels][kSamples];
 float g_drc_bus[kBuses][kDrcChannels][kSamples];
 // Host-only scratch, deliberately outside Voice/DrcState and save-state serialization.
 float g_gamepad_only[2][kSamples];
-float g_gamepad_only_hist[2] = {};
+ax_resample::UpHist g_gamepad_only_hist[2] = {};
 double g_sfx_energy = 0;   // stats: output of non-stream voices
 uint32_t g_sfx_started = 0;
 
@@ -336,14 +373,14 @@ struct GuestBuffers {
     uint32_t drc48 = 0, drc_ptrs = 0, drc_param = 0;  // 8 channels x 144 int32
 } G;
 int g_aux_frame = 0;
-float g_up_hist[kTvChannels] = {};
+ax_resample::UpHist g_up_hist[kTvChannels] = {};
 // GamePad aux buffers (per aux frame and bus: 4 channels x 96 int32). Host scratch memory, not
 // runtime_alloc: they only carry one frame to the next, and new runtime objects would change the
 // layout that save states check.
 uint32_t g_drc_aux[2][kAuxBuses] = {};
 int g_drc_aux_idle[kAuxBuses] = {};  // frames without GamePad aux input (the effect is skipped)
-float g_drc_up_hist[kDrcChannels] = {};
-float g_post_hist[2][kTvChannels] = {};  // upsampling after the final mix: [device][AX channel]
+ax_resample::UpHist g_drc_up_hist[kDrcChannels] = {};
+ax_resample::UpHist g_post_hist[2][kTvChannels] = {};  // upsampling after the final mix: [device][AX channel]
 
 void init_buffers() {
     for (auto& f : G.aux)
@@ -484,9 +521,13 @@ void merge_drc(int32_t out[kDrcChannels][kSamples]) {
         }
 }
 
-// 2 -> 3 linear upsampler (Cemu's AXUpsampleLinear32To48)
-void upsample(const int32_t* in, int32_t* out, float& hist, int shift) {
-    float prev = hist;
+// 32 -> 48 kHz (ax_resample.h: a polyphase low-pass; was Cemu's straight-line AXUpsampleLinear32To48)
+void upsample(const int32_t* in, int32_t* out, ax_resample::UpHist& hist, int shift) {
+    if (!ax_linear()) {
+        ax_resample::upsample(in, kSamples, out, hist, shift);
+        return;
+    }
+    float prev = hist.x[0];
     for (int i = 0; i < kSamples; i += 2) {
         float s0 = (float)in[i], s1 = (float)in[i + 1];
         *out++ = (int32_t)(prev * 0.66666669f + s0 * 0.33333331f) >> shift;
@@ -494,7 +535,7 @@ void upsample(const int32_t* in, int32_t* out, float& hist, int shift) {
         *out++ = (int32_t)(s1 * 0.66666669f + s0 * 0.33333331f) >> shift;
         prev = s1;
     }
-    hist = prev;
+    hist.x[0] = prev;
 }
 
 void call_final_mix(Cpu* c, int dev, uint32_t param, uint32_t ptrs, uint32_t data, int channels, int devices, int samples) {
@@ -509,7 +550,7 @@ void call_final_mix(Cpu* c, int dev, uint32_t param, uint32_t ptrs, uint32_t dat
 
 // a device's final-mix input: its merged buses as s16-range int32 per channel, at 48 kHz when the
 // device upsamples before the final mix; returns the samples per channel
-int final_mix_input(const int32_t (*in)[kSamples], int channels, uint32_t data, bool before, float* hist) {
+int final_mix_input(const int32_t (*in)[kSamples], int channels, uint32_t data, bool before, ax_resample::UpHist* hist) {
     int n = before ? kSamples48 : kSamples;
     for (int ch = 0; ch < channels; ch++) {
         if (before) {
@@ -524,7 +565,7 @@ int final_mix_input(const int32_t (*in)[kSamples], int channels, uint32_t data, 
 }
 
 // A device's requested channels after its final mix, at 48 kHz.
-void final_mix_lr(uint32_t data, int n, float* hist, int32_t lr[][kSamples48], int channels = 2) {
+void final_mix_lr(uint32_t data, int n, ax_resample::UpHist* hist, int32_t lr[][kSamples48], int channels = 2) {
     for (int ch = 0; ch < channels; ch++) {
         if (n == kSamples48) {
             for (int i = 0; i < kSamples48; i++) lr[ch][i] = (int32_t)ld32(data + 4 * (ch * n + i));
@@ -560,7 +601,12 @@ void output_frame(Cpu* c) {
             input[i] = (int32_t)std::clamp(g_gamepad_only[ch][i], -2147483648.0f, 2147483520.0f);
         upsample(input, pad_lr[ch], g_gamepad_only_hist[ch], 8);
     }
-    const float pad_gain = g_output.play_gamepad_only && audio::gamepad_sounds() ? audio::gamepad_sounds_volume() : 0.f;
+    // the iPhone GamePad's speaker (remote_pad.h): the GamePad mix goes to the phone, and the host plays
+    // the TV mix alone, as a Wii U does (GamePad-only sounds and Off-TV Play from the GamePad)
+    const bool remote_speaker = remote_pad::audio_wanted();
+    if (remote_speaker) remote_pad::send_audio(drc_lr[0], drc_lr[1], kSamples48);
+    const bool host_drc = g_output.play_drc && !remote_speaker;
+    const float pad_gain = !remote_speaker && g_output.play_gamepad_only && audio::gamepad_sounds() ? audio::gamepad_sounds_volume() : 0.f;
     static const bool trace_pad = getenv("WWHD_AX_GAMEPAD_TRACE") != nullptr;
     static uint64_t output_block = 0;
     if (trace_pad) {
@@ -578,7 +624,9 @@ void output_frame(Cpu* c) {
     int16_t pcm[kSamples48 * kTvChannels];
     if (channels == 2) {
         // Preserve the original stereo path, including its rounding and fader rules.
-        g_output.mix(tv_lr[0], tv_lr[1], drc_lr[0], drc_lr[1], kSamples48, lr[0], lr[1]);
+        static const int32_t silent[kSamples48] = {};
+        g_output.mix(tv_lr[0], tv_lr[1], remote_speaker ? silent : drc_lr[0], remote_speaker ? silent : drc_lr[1], kSamples48,
+                     lr[0], lr[1]);
         for (int i = 0; i < kSamples48; ++i)
             for (int ch = 0; ch < 2; ++ch)
                 pcm[i * 2 + ch] = int16_t(std::clamp<int64_t>(int64_t(lr[ch][i]) + int64_t(pad_lr[ch][i] * pad_gain), -32768, 32767));
@@ -590,8 +638,8 @@ void output_frame(Cpu* c) {
             for (int ch = 0; ch < kTvChannels; ++ch)
                 pcm[i * kTvChannels + ch] =
                     audio::tv_sample(ax, ch, g_output.play_tv,
-                                     ch < 2 ? (g_output.play_drc ? drc_lr[ch][i] : 0) + int32_t(pad_lr[ch][i] * pad_gain) : 0,
-                                     g_output.play_drc || pad_gain > 0);
+                                     ch < 2 ? (host_drc ? drc_lr[ch][i] : 0) + int32_t(pad_lr[ch][i] * pad_gain) : 0,
+                                     host_drc || pad_gain > 0);
         }
     }
     audio::push(pcm, kSamples48);
@@ -617,12 +665,61 @@ void keep_dsp_channels() {
     }
 }
 
+// WWHD_TEST_STEP_CLOCK (test scenarios): the AX frames are clocked by the game's audio frame (step_clock_release, from
+// the audio frame callback 020315CC: once per 30 Hz frame, also at N > 1) instead of the wall clock: 1000 / 30 / 3 =
+// 11 1/9 AX frames (3 ms) per 30 Hz frame (an exact accumulator: 100 ninths a frame), so a sound's length in game frames
+// (checkSound-style gates: the sploosh game's SE_FIRE) does not depend on the machine's speed or N (an N 4 run at 0.51x
+// real time ended every sound after half as many frames). The release waits (at most 200 ms) until the frame's AX frames
+// are done, so the game's next step sees them. Before the first release (boot) and after 500 ms without one, the
+// frames keep the wall clock. Shipping (no step clock): unchanged. debug: WWHD_AX_WALL_CLOCK=1 keeps the wall clock.
+std::mutex g_clk_mutex;
+std::condition_variable g_clk_cv;
+int64_t g_clk_budget = 0;      // AX frames released and not run yet
+uint32_t g_clk_ninths = 0;     // the accumulator's remainder (ninths of an AX frame)
+bool g_clk_started = false;    // a release arrived
+std::chrono::steady_clock::time_point g_clk_last;
+uint64_t g_clk_timeouts = 0, g_clk_wall = 0;
+bool step_clocked() {
+    static const bool on = [] {
+        const char* w = getenv("WWHD_AX_WALL_CLOCK");
+        bool v = fixed_seed::step_clock() && !(w && *w && strcmp(w, "0") != 0);
+        if (v) LOG("[ax] WWHD_TEST_STEP_CLOCK: AX frames clocked by the game's audio frame (11 1/9 per 30 Hz frame)");
+        return v;
+    }();
+    return on;
+}
+// the frame thread: wait for a released frame; true = run one now (false: the thread stops)
+bool step_clock_take() {
+    std::unique_lock<std::mutex> lk(g_clk_mutex);
+    for (;;) {
+        if (!g_running) return false;
+        if (g_clk_budget > 0) {
+            g_clk_budget--;
+            return true;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (!g_clk_started || now - g_clk_last > std::chrono::milliseconds(500)) {
+            lk.unlock();  // boot / no audio frames for a while: one wall-clock frame
+            std::this_thread::sleep_for(std::chrono::microseconds(3000));
+            g_clk_wall++;
+            return true;
+        }
+        g_clk_cv.wait_for(lk, std::chrono::milliseconds(50));
+    }
+}
+void step_clock_done() {
+    std::lock_guard<std::mutex> lk(g_clk_mutex);
+    g_clk_cv.notify_all();
+}
+
 void frame_thread() {
     Cpu* c = threads::make_service_cpu("AX frame", 0x20000);
     host::set_thread_name("AX frame");
     threads::set_service_core(0);  // the game's audio threads live on core 0
     auto next = std::chrono::steady_clock::now();
+    const bool clocked = step_clocked();
     while (g_running) {
+        if (clocked && !step_clock_take()) break;
         // pace frames by the device: run slightly faster/slower to keep ~40 ms queued
         double level = (double)(audio::buffered_frames() - audio::target_frames()) / audio::target_frames();
         double stretch = 1.0 + std::clamp(level * 0.05, -0.05, 0.05);
@@ -648,6 +745,18 @@ void frame_thread() {
         if (took) threads::release_core();
         g_aux_frame = 1 - g_aux_frame;
         threads::service_end();
+        if (clocked) {
+            // the next AX frame runs once the game's audio threads have done what this one asked of them (refill a
+            // stream's buffer, step the sequences), as with 3 ms between frames: run back to back, a frame's voices
+            // read buffers not yet refilled and the recording clicked at every refill (~1.7 a second on the title)
+            static uint64_t waits = 0, late = 0;
+            ++waits;
+            if (!threads::audio_idle_wait(5000) && (++late <= 5 || late % 1000 == 0))
+                LOG("[ax] step clock: the game's audio threads still busy 5 ms after an AX frame (%llu of %llu)",
+                    (unsigned long long)late, (unsigned long long)waits);
+            step_clock_done();
+            continue;
+        }
         std::this_thread::sleep_until(next);
         auto now = std::chrono::steady_clock::now();
         if (now - next > std::chrono::milliseconds(30)) next = now;  // don't try to catch up after a stall
@@ -730,6 +839,7 @@ void ax_ss_load(ss::Reader& r) {
     memset(g_up_hist, 0, sizeof g_up_hist);
     memset(g_drc_up_hist, 0, sizeof g_drc_up_hist);
     memset(g_post_hist, 0, sizeof g_post_hist);
+    memset(g_src_old, 0, sizeof g_src_old);
     memset(g_gamepad_only_hist, 0, sizeof g_gamepad_only_hist);
     memset(g_gamepad_only, 0, sizeof g_gamepad_only);
     memset(g_drc_aux_idle, 0, sizeof g_drc_aux_idle);
@@ -846,6 +956,27 @@ static FILE* sound_trace_file() {  // g_ax_mutex held
     return g_sound_trace;
 }
 namespace ax {
+// WWHD_TEST_ORIGIN_RESEED (savestate.cpp test_origin_reseed): the accumulator's phase at the scenario origin, the same in
+// every run (released frames still pending stay released)
+void step_clock_origin() {
+    if (!step_clocked()) return;
+    std::lock_guard<std::mutex> lk(g_clk_mutex);
+    g_clk_ninths = 0;
+    LOG("[ax] step clock: phase reset at the scenario origin");
+}
+void step_clock_release() {
+    if (!step_clocked() || !g_running) return;
+    std::unique_lock<std::mutex> lk(g_clk_mutex);
+    g_clk_started = true;
+    g_clk_last = std::chrono::steady_clock::now();
+    g_clk_ninths += 100;
+    g_clk_budget += g_clk_ninths / 9;
+    g_clk_ninths %= 9;
+    g_clk_cv.notify_all();
+    if (!g_clk_cv.wait_for(lk, std::chrono::milliseconds(200), [] { return g_clk_budget <= 0 || !g_running; })) {
+        if (g_clk_timeouts++ < 5) LOG("[ax] step clock: the frame's AX frames not done within 200 ms (%lld left)", (long long)g_clk_budget);
+    }
+}
 void start_sound_trace(const char* path, double seconds) {
     std::lock_guard<std::mutex> lk(g_sound_trace_mutex);
     if (g_sound_trace) fclose(g_sound_trace);
@@ -943,6 +1074,7 @@ HLE(snd_core, AXAcquireVoiceEx) {
         uint32_t vpb = v.vpb;
         v = Voice{};
         memset(g_drc.mix[&v - g_voices], 0, sizeof g_drc.mix[0]);
+        memset(g_src_old[&v - g_voices], 0, sizeof g_src_old[0]);
         v.vpb = vpb;
         v.acquired = true;
         st32(vpb + kVpbState, 0);
@@ -1065,13 +1197,20 @@ HLE(snd_core, AXSetVoiceSrc) {
         v->frac = ld16(s + 4);
         v->prev = (int16_t)ld16(s + 6);
         v->cur = (int16_t)ld16(s + 8);
+        memset(g_src_old[v - g_voices], 0, sizeof g_src_old[0]);
     }
 }
 HLE(snd_core, AXSetVoiceSrcType) {
     std::lock_guard<std::mutex> lk(g_ax_mutex);
     if (Voice* v = voice(arg(c, 0))) {
         uint32_t t = arg(c, 1);
-        v->filter = t == 0 ? FILTER_NONE : t == 1 ? FILTER_LINEAR : FILTER_TAP;
+        // AX_SRC_TYPE_NONE 0, LINEAR 1, 4TAP_8K 2, 4TAP_12K 3, 4TAP_16K 4 (the game sets 3 and 4)
+        v->filter = t == 0 ? FILTER_NONE : t == 1 ? FILTER_LINEAR : t == 2 ? FILTER_TAP_12 : t == 3 ? FILTER_TAP_34 : FILTER_TAP;
+        static uint32_t seen = 0;
+        if (t < 32 && !(seen & (1u << t))) {
+            seen |= 1u << t;
+            LOG("[ax] voice SRC type %u first set (lr %08X)", t, c->lr);
+        }
     }
 }
 HLE(snd_core, AXSetVoiceVe) {

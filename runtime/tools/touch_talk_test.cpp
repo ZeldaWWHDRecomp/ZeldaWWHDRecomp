@@ -4,6 +4,7 @@
 #include "tv_pointer.h"
 #include "mods/touch_talk.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -98,6 +99,27 @@ int main() {
     assert(tv_pointer::picture_takes_click(true, false) && !tv_pointer::picture_takes_click(true, true));
     assert(tv_pointer::gamepad_takes_click(false, true) && tv_pointer::gamepad_takes_click(true, false));
     assert(!tv_pointer::gamepad_takes_click(true, true));
+    // #844: a bound left button is the binding's also without the mouse camera, except on a game menu of the GamePad screen
+    assert(tv_pointer::left_binding_owns_click(true, true, false) && tv_pointer::left_binding_owns_click(false, false, false));
+    assert(!tv_pointer::left_binding_owns_click(false, true, false) && !tv_pointer::left_binding_owns_click(false, false, true));
+    assert(!tv_pointer::gamepad_takes_click(true, tv_pointer::left_binding_owns_click(false, false, false)));
+    // issue #514: a left click on the GamePad picture. Two screens (picture-in-picture): a touch there, the TV
+    // picture's elsewhere, whatever the game shows. One screen's Off-TV Play (the whole window is the GamePad
+    // picture): with the mouse camera, in play the click goes on to its capture, in a game menu it is a touch;
+    // without the mouse camera always a touch, as before
+    using tv_pointer::gamepad_picture_touch;  // (on the GamePad picture, One screen Off-TV, game menu, mouse camera)
+    for (bool menu : {false, true})
+        for (bool camera : {false, true}) {
+            assert(gamepad_picture_touch(true, false, menu, camera));    // One screen off: unchanged
+            assert(!gamepad_picture_touch(false, false, menu, camera));
+            assert(!gamepad_picture_touch(false, true, menu, camera));   // (never off the picture)
+        }
+    assert(!gamepad_picture_touch(true, true, false, true));  // One screen + mouse camera + play: the capture's
+    assert(gamepad_picture_touch(true, true, true, true));    // ... + a game menu: the game's touch screen
+    assert(gamepad_picture_touch(true, true, false, false) && gamepad_picture_touch(true, true, true, false));  // no camera
+    // a left button bound to a game button keeps winning: with the mouse camera an uncaptured click in play captures
+    // (above), a captured one is the bound button before the picture is asked (gamepad_takes_click)
+    assert(tv_pointer::picture_takes_click(true, true) == false && !tv_pointer::gamepad_takes_click(true, true));
 
     // ---- claims
     {
@@ -311,6 +333,79 @@ int main() {
         v = h.run(talk(true), 60);
         assert(count_press(v, kBtnA) == 0);
     }
+    // ---- #1094: a shop that opens with nothing chosen (Beedle's) and takes only some pushes from "none":
+    // a tap on any item gets an item chosen first, then steers there; a tap never presses A until then
+    {
+        // the shop: three items in a row, left to right 0, 1, 2; from "none" only `from_none` chooses
+        // (right: item 0, left: item 2, as the game's select_list_data_tbl), up / down never
+        struct Sim {
+            Driver d;
+            bool was = false;
+            float none_lx;  // the push that chooses from "none" (+1: right -> 0, -1: left -> 2)
+            explicit Sim(float lx) : none_lx(lx) {
+                Shop s;
+                s.open = true;
+                s.seen[0] = s.seen[1] = s.seen[2] = true;
+                s.x[0] = -300, s.x[1] = 0, s.x[2] = 300;
+                s.y[0] = s.y[1] = s.y[2] = -200;  // below the middle: from the middle the push would be "down"
+                d.in.shop = s;
+            }
+            std::vector<Out> run(int n) {
+                std::vector<Out> v;
+                for (int i = 0; i < n; i++) {
+                    const Out o = d.read(shop_choice());
+                    v.push_back(o);
+                    const bool is = o.stick && (o.lx != 0 || o.ly != 0);
+                    if (is && !was) {  // the shop sees a push once, at its start
+                        int& sel = d.in.shop.selected;
+                        if (sel < 0) {
+                            if (o.ly == 0 && o.lx == none_lx) sel = none_lx > 0 ? 0 : 2;
+                        } else if (o.ly == 0) {
+                            sel = std::max(0, std::min(2, sel + (o.lx > 0 ? 1 : -1)));
+                        }
+                    }
+                    was = is;
+                }
+                return v;
+            }
+            std::vector<Out> tap(float x, float y, int n) {
+                d.down(x, y);
+                std::vector<Out> v = run(1);
+                d.up(x, y);
+                std::vector<Out> w = run(n);
+                v.insert(v.end(), w.begin(), w.end());
+                return v;
+            }
+        };
+        for (float none_lx : {1.0f, -1.0f}) {
+            for (int target = 0; target < 3; target++) {
+                Sim sim(none_lx);
+                const float tx = sim.d.in.shop.x[target], ty = sim.d.in.shop.y[target];
+                auto v = sim.tap(tx, ty, 120);
+                assert(sim.d.in.shop.selected == target);
+                assert(count_press(v, kBtnA) == 0);  // reaching it never buys
+                assert(sim.d.m.shop_target() < 0 && !sim.d.m.busy());
+                // pushes are bounded
+                int pushes = 0;
+                for (float lx : {-1.0f, 0.0f, 1.0f})
+                    for (float ly : {-1.0f, 0.0f, 1.0f})
+                        if (lx != 0 || ly != 0) pushes += count_stick(v, lx, ly);
+                assert(pushes <= kShopPushes);
+                // now a tap on it asks to buy it (A)
+                v = sim.tap(tx, ty, 6);
+                assert(count_press(v, kBtnA) == 1);
+            }
+        }
+        // a shop that ignores every push: a tap never presses A, the pushes stop
+        {
+            Sim sim(0);  // (no push chooses from "none")
+            auto v = sim.tap(-300, -200, 200);
+            assert(sim.d.in.shop.selected == -1 && count_press(v, kBtnA) == 0);
+            assert(sim.d.m.shop_target() < 0 && !sim.d.m.busy());
+            v = sim.tap(-300, -200, 200);  // a second tap: still no A
+            assert(count_press(v, kBtnA) == 0);
+        }
+    }
     // ---- a shop whose shelf is wider than the picture: one push towards the item out of view
     {
         Driver d;
@@ -461,6 +556,47 @@ int main() {
         v = g.run(q, 12);
         assert(count_press(v, kBtnA) == 0);
     }
+    // ---- the game over's question as the game runs it: dGameover_c sets dMenu_flag while it asks (kMenu), in a
+    // stage (kInGame), and the phone check saw no claim (the menu rule came first). The question wins, whether
+    // a game menu would show on the TV (Pro Controller) or not; and Link isn't the player there
+    {
+        PlayContext q;
+        q.flags = kInGame | kMenu | kQuestion;
+        q.question_shown = 3;
+        q.question_x[0] = -250, q.question_y[0] = -170, q.question_x[1] = 250, q.question_y[1] = -170;
+        q.question_scale[0] = 1000, q.question_scale[1] = 1100;  // the cursor on the right one ("Save" / "Continue")
+        Options o;
+        for (bool tv : {false, true}) {
+            assert(claims(q, o, tv) && mode_of(q, tv) == kModeQuestion);
+            // a tap on the left one ("Cancel" / "To Title Screen"): the stick left, then A
+            Driver d;
+            d.in.menu_on_tv = tv;
+            d.down(-250, -170);
+            d.read(q);
+            d.up(-250, -170);
+            std::vector<Out> v = d.run(q, 16);
+            assert(count_stick(v, -1, 0) == 1 && count_stick(v, 1, 0) == 0 && count_press(v, kBtnA) == 1 && count_press(v, kBtnL) == 0);
+            // a tap on the right one: A only
+            Driver e;
+            e.in.menu_on_tv = tv;
+            e.down(250, -170);
+            e.read(q);
+            e.up(250, -170);
+            v = e.run(q, 12);
+            assert(count_press(v, kBtnA) == 1 && count_stick(v, -1, 0) == 0 && count_stick(v, 1, 0) == 0);
+        }
+        // the buttons gone (the window closes; the menu flag alone): the menu rules again
+        q.question_shown = 0;
+        assert(mode_of(q, false) == kModeNone && !claims(q, o, false) && mode_of(q, true) == kModeMenu);
+        // with touch off nothing is claimed
+        o.touch = false;
+        q.question_shown = 3;
+        assert(!claims(q, o, false));
+        // no Quest Log (title screen, file select): never the question's
+        q.flags = kMenu | kQuestion;
+        o.touch = true;
+        assert(mode_of(q, false) == kModeNone && !claims(q, o, true));
+    }
     // ---- a letter / stone tablet / sign: its scroll window is the message window, so a tap goes on (A)
     {
         PlayContext letter;
@@ -472,6 +608,54 @@ int main() {
         d.read(letter);
         d.up(0, 0);
         assert(count_press(d.run(letter, 8), kBtnA) == 1);
+    }
+    // ---- the telescope: HD keeps a message status there all the time (the scope's own state, 11 SCOPE_ACTIVE, in
+    // dComIfGp_getMesgStatus too; measured at sea with the Mac build), and Aryll's lines show in it. A finger
+    // there looks around and zooms (the touch controls' sticks / swipe), never the talk's; in an event it is the talk's
+    {
+        Options o;
+        PlayContext scope = play();
+        scope.player_status0 = kSt0Telescope;
+        scope.flags = kInGame | kLink | kMessage | kZoomBar;  // as the game had it (no kInPlay: a message status)
+        scope.mesg_status = scope.scope_mesg_status = 11;
+        assert(talking(scope) && scope_look(scope));
+        assert(mode_of(scope, false) == kModeNone && !claims(scope, o, false));
+        PlayContext text = scope;  // her line waits for A: the key icon and the message window show
+        text.flags |= kKeyIcon | kMsgWindow;
+        text.mesg_status = text.scope_mesg_status = 10;
+        assert(!claims(text, o, false));
+        PlayContext event = scope;
+        event.flags |= kEvent;
+        assert(!scope_look(event) && claims(event, o, false) && mode_of(event, false) == kModeTalk);
+        // the Picto Box: only the scope's status (0/11), no talk anyway
+        PlayContext picto = play();
+        picto.player_status1 = kSt1PictoAim;
+        picto.flags |= kMessage | kPictoFinder | kZoomBar;
+        picto.scope_mesg_status = 11;
+        assert(!talking(picto) && !claims(picto, o, false));
+    }
+    // ---- the duets with Makar / Medli at the Wind and Earth Temples (#1052): Link conducts in their tact event
+    // while the song's score is a message waiting for the baton (fopMsgStts_INPUT_e 21). A finger there conducts
+    // (the touch controls' floating sticks in Flexible), never the talk's
+    {
+        Options o;
+        PlayContext duet;
+        duet.flags = kInGame | kLink | kEvent | kMessage | kMsgWindow;
+        duet.player_status1 = kSt1Conduct;
+        duet.mesg_status = kMesgInput;
+        assert(talking(duet) && tact_input(duet));
+        assert(mode_of(duet, false) == kModeNone && !claims(duet, o, false));
+        // their lines before and after (typing, waiting for A): the talk's
+        PlayContext line = duet;
+        line.mesg_status = 6;
+        assert(!tact_input(line) && claims(line, o, false) && mode_of(line, false) == kModeTalk);
+        line.flags |= kKeyIcon;
+        line.mesg_status = 15;
+        assert(claims(line, o, false));
+        // a score waiting for input without the baton up is no conducting
+        PlayContext idle = duet;
+        idle.player_status1 = 0;
+        assert(!tact_input(idle) && claims(idle, o, false));
     }
     printf("touch_talk_test: ok\n");
     return 0;

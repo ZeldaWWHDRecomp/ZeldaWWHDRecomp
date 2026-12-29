@@ -144,6 +144,21 @@ Value Session::dispatch_quest(const std::string& command, const Value& p, std::s
     };
 
     // ---- the game's own villagers: list, pick, a quest talk (the villager itself is never changed)
+    if (command == "searchlight_state") {  // the open mod's data searchlights now (read-only)
+        if (!host_) return why = "the game is not running", r;
+        Package* pkg = package(p, why);
+        if (!pkg) return r;
+        Value list;
+        if (!host_->searchlights(pkg->mod, list, why)) return r;
+        if (!text(p, "id").empty()) {
+            for (const auto& e : list.array)
+                if (e.get("id").string() == text(p, "id")) return ok = true, e;
+            return why = "no lit searchlight \"" + text(p, "id") + "\" (not placed here, or not a searchlight)", r;
+        }
+        ok = true;
+        r["searchlights"] = list;
+        return r;
+    }
     if (command == "list_villagers" || command == "pick_villager") {
         if (!host_) return why = "the game is not running", r;
         Value list;

@@ -40,7 +40,7 @@ mod's page), the *Experimental* tag where it applies and a one-word status (*On*
 - **Built-in** ("Included with the game. Switch on or off any time."): the mods compiled
   into the game: direct camera, mouse camera, camera-directed items, first-person shortcut, extended enemy lock-on, wall climbing,
   run/swim speed, faster ladders, faster sidling, faster ivy climbing, faster ledge hanging, sailing speed, automatic wind, jump anywhere, Deku Leaf: wave to rise,
-  quick doors, fast forward, fast scene changes, instant text and no pauses in texts; all off by default.
+  quick doors, fast forward, fast scene changes, instant text, no pauses in texts and skip cutscenes; all off by default.
 - **Community** ("Made by players. Downloaded from the mod catalogue."): every installed
   package (from the catalogue, from a file or folder, graphics packs and content packs),
   then **Available to download**: the catalogue's mods that aren't downloaded yet (see
@@ -49,9 +49,23 @@ mod's page), the *Experimental* tag where it applies and a one-word status (*On*
   "Loading the mod list…" (or why it couldn't be loaded, with Retry).
 - **More**: what a player rarely needs, in collapsed sections: Switch all mods
   off, Profiles, Install from a file or folder, GameCube game for mods, Code-mod
-  support, Save backups, Mod list (its source and the automatic check), Cheats
-  and the Mods folder. Notices from the manager (for example a graphics pack that
+  support, Save backups, Mod list (its source and the automatic check), Speedrun,
+  Cheats and the Mods folder. Notices from the manager (for example a graphics pack that
   was switched off) appear at the top of the tab until OK.
+
+### Speedrun
+
+**Mods › More › Speedrun › Classic Wind Waker (dive and storage)** (off by default)
+brings back the original GameCube Wind Waker behaviour that speedrun tricks use. HD
+cancels the Wind Waker as soon as Link starts to fall, which stops the dive out of a
+ledge climb, and puts Link back into his waiting state when the Wind Waker ends, which
+stops dry storage. The switch removes both checks, exactly as the TWWHD Randomizer's
+Classic mode does (issue #405), and takes effect at once. It is saved like a built-in
+mod (also in mod profiles; **Switch all mods off** includes it). Off, the game's own
+code runs. A randomized game made with Classic mode already has this; the switch
+changes nothing there. Test switch: `WWHD_MOD_CLASSIC_TACT=1`; in a run that saves player
+preferences (without `WWHD_NO_HOST_INPUT`), `WWHD_TEST_BUILTIN_SET=classic-wind-waker=1` (or `=0`)
+switches it at start as the Settings window does, saved for the next start.
 
 ### Story items
 
@@ -259,6 +273,34 @@ helpers. It applies to every profile. Changing any file asks again; removing a
 package forgets its confirmation. Built-in mods, settings presets, content mods
 and Cemu graphics packs without preparation tools need no confirmation.
 
+#### Trust rebuilds (developer mode)
+
+An author rebuilding their own guest mod can keep the confirmation across builds.
+The switch **Trust rebuilds (developer mode)** is on the mod's own page, under
+Details, and is off by default. It is offered only for a guest package
+(`kind: guest`) without setup tools that was installed locally (not from the
+catalogue) and whose current files the player confirmed. While it is on:
+
+- A rebuild of that package (any file changes) loads without asking again. Each
+  time it does, the log says so (`[mod-manager] <id> was rebuilt: not asked again`) and `native_trust` is updated to the new fingerprint.
+- A manifest change that widens what the mod may do still asks, as without the
+  switch: a dependency added or changed, setup tools, the kind, the guest API
+  version, the heap size, a `save_profile` claim, or an option asking for a
+  permission (the microphone). Confirming again keeps the switch on.
+- The Mods list shows "Trust rebuilds is on" under the mod, so it is not left on
+  unnoticed.
+
+The switch is stored in `profiles.json` as `trust_rebuilds` (per installation,
+not per profile). Turning it off makes the next change ask again. Catalogue
+installs record their origin (`catalogue_installed`): they never qualify, and a
+catalogue install over a local package turns the switch off; the record stays
+until the package is removed. A package installed from the catalogue before this record
+existed isn't marked: the catalogue publishes the archive's SHA-256, not the installed
+files', so it can't be told apart from an author's own build of the same version. Removing the
+package, or deleting its folder by hand (found at the next start or Refresh), forgets
+its trust records (`native_trust`, `trust_rebuilds`, `catalogue_installed`): a package
+dropped in later under the same ID asks again.
+
 Manager 1.3 also recognizes declarative `setup` steps. Packages with a `run_tool`
 preparation step and guest packages use the same trust record. Guest compilation
 keeps its separate ELF fingerprint for address allocation and module-cache validation.
@@ -392,7 +434,7 @@ for); `WWHD_TEST_CATALOGUE_INSTALL=<id>` switches on that catalogue mod once the
 list is loaded; `WWHD_TEST_MOD_SETUP=<id>` accepts that mod's review;
 `WWHD_TEST_MOD_DISABLE`, `WWHD_TEST_MOD_REMOVE` (accepts the confirmation) and
 `WWHD_TEST_MOD_INSTALL=<path>` (More > Install from a file) do the same for those
-actions; `WWHD_TEST_MODS_VIEW=more|page:<id>` opens that area or page. The log
+actions; `WWHD_TEST_MODS_VIEW=more|more:<section>|page:<id>` opens that area (with that section of More open) or page. The log
 says `[catalogue] installed <id>`, `[mods] <id> is on` and `[setup test] ready <id>`.
 
 ## Native mod SDK v1
@@ -421,7 +463,10 @@ providers, or compatibility with Zelda64Recomp/BlueWake packages.
 
 Manager versions: 1.1 content mods, 1.2 Cemu graphics packs, 1.3 setup steps, 1.4 the
 `experimental` flag, 1.5 the region-neutral `game_id` `"wwhd"` (imports written by 1.5 use it and
-require 1.5.0, so an older build shows "Requires mod manager 1.5.0" instead of "targets another game").
+require 1.5.0, so an older build shows "Requires mod manager 1.5.0" instead of "targets another game"),
+1.13 the Japanese game build (`JP`) and per-build play object offsets (`__wwhd_ginfo_*`,
+`guestmod-0.4`; catalogue entries for mods rebuilt with this SDK need `"port_versions": {"minimum": "0.5.2"}`,
+and all-region catalogue entries should omit `"builds"` so `0.5.1` and earlier ports can still parse `index.json`).
 Manifests with `"wwhd-usa"` keep loading.
 
 Package manifest fields:
@@ -436,7 +481,7 @@ Package manifest fields:
 | `supported_game_builds` | Optional array of 1–16 exact compiled build names, such as `["USA"]`; requires manager 1.8.0. Checked before content or code activation; `game_id: "wwhd-usa"` alone remains an any-region legacy alias |
 | `save_profile` | Guest-only declarative save ownership; requires manager 1.7.0 (below) |
 | `experimental` | Optional `true` for untested mods: hidden by default, enabling backs up the saves first (manager 1.4) |
-| `kind` | `native`, `settings`, `content` or `cemu` |
+| `kind` | `native`, `settings`, `content`, `cemu` or `player-model` (made by the import, below; manager 1.9) |
 | `abi_version`, `binaries` | Native ABI `1`; platform-to-relative-library map |
 | `content_dir` | Content package: relative folder holding game-relative replacement files. A content package that only declares story content (letters, charts, items, quests, models, actors, scenes) can leave it out |
 | `cemu_dir` | Cemu package: relative folder holding `rules.txt` and shader files (empty for the package root) |
@@ -444,6 +489,7 @@ Package manifest fields:
 | `dependencies` | Objects with `id` and optional `minimum_version`; `builtin:<id>` allowed |
 | `conflicts` | Package or `builtin:<id>` IDs |
 | `options` | Typed defaults and names; numeric min/max/step or enum choices |
+| `actor_textures` | Guest only: up to four PNGs a code mod shows on native actors it spawns (`id`, `png`, `target`); see [Mod SDK v3](mod-sdk-v3.md#textures-on-native-actors-a-code-mod-spawns-preview) |
 
 Platform keys include `macos-arm64`, `macos-x86_64`, `windows-x86_64`,
 `windows-arm64`, `linux-x86_64`, `linux-arm64` and `android-arm64`.
@@ -611,6 +657,48 @@ by the port itself (docs/rtl-text.md); a Cemu code patch that such a
 translation ships for that purpose is not needed. Install only its `content`
 folder: a package with a code patch is refused as a whole (see below).
 
+### Text mods: merged per message
+
+A content mod's 2D language pack is not used as a whole file: it is merged per
+message over the pack the game would read without it (a randomized game's own
+pack, a language source's, or the installed game's), so a text mod and a
+randomized game, which adds its own messages for its items, work together
+(#740; `runtime/src/mods/text_merge.{h,cpp}`).
+
+* **Message files** (`<name>_msbt.szs` in the pack, holding `<name>.msbt`) are
+  merged by message label. A message the mod changed (it differs from the
+  installed game's own) or added is the mod's. A message the mod left as the game
+  has it keeps the base pack's line, so a seed's changed line is not undone by the
+  mod's copy of the game's line. Messages the mod's file lacks are kept from the
+  base pack. Attributes and styles stay with their message.
+* **Other members** (fonts, layouts) the mod changed are the mod's; members it
+  left as the game has them, and members only the base pack has, are the base's.
+* **Safety net:** a message file or archive of the mod that can't be read (not
+  a big-endian UTF-16 MSBT with the usual `LBL1`/`ATR1`/`TSY1`/`TXT2` sections)
+  is taken from the base pack, so no message the game asks for goes missing. A
+  mod pack that is not a pack at all is read as it is.
+* The merged pack is built once on the player's machine and kept in
+  `ModManager/TextCache` (it is built again when the mod, the seed or the game
+  file changes). When the mod's pack already has every message of the base
+  pack, the mod's file is read unchanged.
+* The log says what happened: `[text] <pack>: the content mod's text merged per
+  message over <base>: N messages of the mod, M kept from the base ...`, with
+  the labels taken from the base pack (for example `00165, 00191`).
+
+**Missing messages:** if the game still asks for a numbered message no pack
+has (a broken pack, a seed made for other text), it shows a stand-in line,
+"(This message is missing from the game's text.)", in an ordinary message box
+instead of stalling the event, and the log names the message once
+(`runtime/src/mods/message_fallback.{h,cpp}`, a hook on the game's message
+lookup on all three releases). Test aids: `WWHD_MESSAGE_FALLBACK=0` turns it
+off, `WWHD_MESSAGE_FALLBACK_LOG=1` logs every lookup while a stand-in is shown,
+and `WWHD_TEXT_MERGE=0` reads a text mod's pack unmerged.
+
+**For mod authors:** ship your whole pack as before, or only the message
+archives you change; either way only your changed lines replace the game's.
+To remove a line from the game, change its text: a message missing from your
+pack is the game's (or the seed's).
+
 These conventions follow the upstream [SDCafiine documentation](https://github.com/wiiu-env/sdcafiine_plugin)
 and [Cemu graphic-pack format](https://github.com/cemu-project/cemu_graphic_packs/wiki/How-to-create-Graphic-Packs).
 Support here covers **content file replacement only**. The importer rejects
@@ -662,6 +750,36 @@ does not record an asset fingerprint yet. Import/staging limits are 4096
 entries, 128 MiB per file and 512 MiB per package. Symlinks and path traversal
 are rejected. Content mods are copied into manager storage; the original game
 files are not changed, and game assets stay outside Git.
+
+## GameCube player models (manager 1.9)
+
+Install from a file also takes a GameCube player model pack you have: an archive
+or folder with a `Link.arc` (a model made for the GameCube game). Each `Link.arc`
+becomes a package of kind `player-model`, named after its folder (the author from
+the pack's `metadata.txt` line `author:`). The package keeps the `Link.arc` in
+`source/`; right after the install it is converted on your device onto HD Link
+(`model/Link.szs`, with `model/conversion.txt` saying what was converted): HD's
+skeleton, materials and animations stay, the pack's meshes are moved onto HD's
+joints and its textures upscaled to HD's sizes and formats. Nothing is
+downloaded; the port ships only the converter.
+
+A texture goes along with the converted meshes when the pack painted it over:
+further from HD's picture than the game's own GameCube texture is. A family of
+frames goes as a whole (the eye shapes `eyeh.1` .. `eyeh.12` that a blink
+swaps), and so does a repainted pupil (`hitomi`): the pack's UVs meet the pack's
+pictures. A pack that lays the body out anew (its `linktexS3TC` in another shape)
+but leaves the game's own casual clothes texture `linktexbci4` gets the hero
+clothes' texture in the island clothes too; `conversion.txt` says so.
+
+A player model is not switched on like other mods. Its page has a switch per
+save file: each save file shows one model or HD Link, and the game changes at
+once, no restart. The choices are kept in the current mod profile. A new game in
+a save file starts with HD Link and forgets that file's choice; removing a model
+puts its save files back to HD Link. **Convert again** redoes the conversion
+(after a game update, say). After loading a save state the save file's choice applies again.
+
+The converter and the live switch come from the GreenNaugahyde Android fork
+(v0.9.9, MPL-2.0): `runtime/src/gcmodel`, `runtime/src/mods/player_models.cpp`.
 
 ## Cemu graphics packs (manager 1.2)
 

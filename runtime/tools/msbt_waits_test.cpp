@@ -1,4 +1,5 @@
-// No pauses in texts (runtime/src/mods/msbt_waits.h): the waits of a message file set to 0 and put back.
+// No pauses in texts (runtime/src/mods/msbt_waits.h): the waits of a message file set to 0 and put back; the
+// texts' instant-off tags made instant-on and put back (Instant text, #753).
 // Fixture files: an MSBT header, a LBL1-like section before TXT2 (skipped), TXT2 strings with waits of various
 // lengths, other tags (a colour tag of 4 bytes, a group-1 tag 6 with another size, a closing tag), a wait of 0
 // frames, a string cut short, and files that are not message files.
@@ -70,25 +71,26 @@ int main() {
         CHECK(file_size(f.data(), f.size()) == f.size());
         CHECK(patch(f.data(), f.size(), saved) == 3);
         CHECK(saved.size() == 3);
-        CHECK(saved[0].second == 15 && saved[1].second == 1 && saved[2].second == 60);
+        CHECK(saved[0].value == 15 && saved[1].value == 1 && saved[2].value == 60);
         size_t changed = 0;
         for (size_t i = 0; i < f.size(); i++) changed += f[i] != original[i];
         CHECK(changed == 3);  // the low bytes of 15, 1 and 60 (their high bytes were 0 already)
-        for (auto& [off, v] : saved) CHECK(is_wait_frames(f.data(), off) && be16(f.data() + off) == 0);
+        for (auto& c : saved) CHECK(c.kind == kWaits && is_wait_frames(f.data(), c.at) && be16(f.data() + c.at) == 0);
         Saved again;
         CHECK(patch(f.data(), f.size(), again) == 0);  // a second patch finds nothing to do
         CHECK(restore(f.data(), f.size(), saved) == 3);
-        CHECK(f == original);
+        CHECK(f == original && saved.empty());
     }
     {  // a wait the game changed since (not a 0 any more) or that is no wait any more stays as it is
         Bytes f = original;
         Saved saved;
         patch(f.data(), f.size(), saved);
-        f[saved[0].first + 1] = 9;
-        f[saved[1].first - 8 + 1] = 0x0D;  // the wait code itself overwritten
+        const Saved before = saved;
+        f[before[0].at + 1] = 9;
+        f[before[1].at - 8 + 1] = 0x0D;  // the wait code itself overwritten
         CHECK(restore(f.data(), f.size(), saved) == 1);
-        CHECK(be16(f.data() + saved[2].first) == 60);
-        CHECK(be16(f.data() + saved[0].first) == 9);
+        CHECK(be16(f.data() + before[2].at) == 60);
+        CHECK(be16(f.data() + before[0].at) == 9);
     }
     {  // not a message file: little endian, size past the readable bytes, no magic, too short
         Bytes f = original;
@@ -107,6 +109,40 @@ int main() {
         Bytes f = msbt({s});
         Saved saved;
         CHECK(patch(f.data(), f.size(), saved) == 0);
+    }
+    {  // Instant text (#753): an item-get message as the game has it (00122: instant on, the name in red, instant
+       // off, a 10-frame wait, the rest), with a choice, a wait for A and an auto-advance wait that must stay
+        auto tag = [](uint16_t grp, uint16_t t, std::initializer_list<uint16_t> params) {
+            Bytes b; w16(b, 0x0E); w16(b, grp); w16(b, t); w16(b, uint16_t(2 * params.size()));
+            for (uint16_t p : params) w16(b, p);
+            return b;
+        };
+        const Bytes on = tag(1, 0, {}), off = tag(1, 1, {}), choice = tag(1, 7, {}), wait_a = tag(1, 4, {0}),
+                    auto_wait = tag(1, 3, {30});
+        auto item = [&](const Bytes& second, uint16_t frames) {
+            return cat({on, text("You got a "), colour(), text("small key"), closing(), text("!"), second, text("\n"),
+                        wait_code(frames), text("Use it."), wait_a, auto_wait, choice, text("Yes\nNo")});
+        };
+        const Bytes orig = msbt({item(off, 10), text("plain")});
+        Bytes f = orig;
+        Saved saved;
+        CHECK(patch(f.data(), f.size(), saved, kInstantOff) == 1);  // the instant-off tag only
+        CHECK(f == msbt({item(on, 10), text("plain")}));
+        CHECK(saved.size() == 1 && saved[0].kind == kInstantOff && saved[0].value == 1);
+        CHECK(patch(f.data(), f.size(), saved, kInstantOff) == 0);  // already done
+        CHECK(patch(f.data(), f.size(), saved, kWaits) == 1);       // the other switch later: the wait too
+        CHECK(f == msbt({item(on, 0), text("plain")}));
+        CHECK(restore(f.data(), f.size(), saved, kInstantOff) == 1);  // Instant text off: only its tag goes back
+        CHECK(f == msbt({item(off, 0), text("plain")}) && saved.size() == 1 && saved[0].kind == kWaits);
+        CHECK(restore(f.data(), f.size(), saved, kWaits) == 1);
+        CHECK(f == orig && saved.empty());
+        // both at once; a tag changed since (by the game, or no longer such a tag) is left as it is
+        CHECK(patch(f.data(), f.size(), saved, kWaits | kInstantOff) == 2);
+        const uint32_t tag_at = saved[0].at;
+        CHECK(saved[0].kind == kInstantOff);
+        f[tag_at + 3] = 4;  // the instant-on tag got a parameter size: no longer the tag patch() made
+        CHECK(restore(f.data(), f.size(), saved) == 1 && saved.empty());
+        CHECK(be16(f.data() + tag_at) == 0);  // left as it was
     }
     if (g_failed) {
         std::fprintf(stderr, "msbt_waits_test: %d check(s) failed\n", g_failed);
