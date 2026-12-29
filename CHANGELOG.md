@@ -5,6 +5,15 @@ release: [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases)
 what is on `devel` and not released yet (also in the
 [development build](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases/tag/devel-build)).
 
+## Next update
+
+### Fixed
+- **GameCube save conversion no longer leaves saves that can't be finished** (#1151). HD moved some rewards (Triforce
+  Chart chests, some Treasure Chart chests, the Hero's Charm, Mrs. Marie). The converter and setup now ask whether you
+  get HD's reward now or collect it again, and `wwsave.py repair-gc` fixes saves converted earlier. Picto Box pictures
+  are now carried over, and the Sail and Wind Waker no longer stay on item buttons. Partly based on Federico Trimboli's
+  ww-gc2hd.
+
 ## v0.6.3
 
 An update to v0.6.2: co-op for up to four players (early version), a new Settings layout, a movable HUD, GamePads on Android and Linux phones and handhelds, portable save state sync, and many graphics, performance and controls fixes.
