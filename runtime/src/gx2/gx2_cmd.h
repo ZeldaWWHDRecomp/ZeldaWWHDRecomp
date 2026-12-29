@@ -94,6 +94,7 @@ void note_uniform_block(uint32_t addr, uint32_t size);
 // (submitted_uniforms.h); nullptr: read guest memory. id: changes with every submission (0: none).
 const uint8_t* submitted_uniform_block(uint32_t addr, uint32_t size);
 const uint8_t* submitted_uniform_block_indexed(uint32_t addr, uint32_t size, uint32_t* indexOut);
+bool submitted_uniforms_active();
 uint64_t submitted_uniforms_id();
 
 // register writes

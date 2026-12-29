@@ -41,7 +41,9 @@ void peek_retire() {
     auto pending = std::move(g_pending_peeks);
     g_pending_peeks.clear();
     for (auto& p : pending) {
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [p.cmd waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
         p.answer(p.cmd.status == MTLCommandBufferStatusCompleted);  // once: the handler may have done it
     }
 }
@@ -263,7 +265,9 @@ void wait_idle() {
         dynres_time(c);
         [c commit];
         R.cmd = nil;
+        const uint64_t t0 = rprof::enabled() ? rprof::now_ns() : 0;
         [c waitUntilCompleted];
+        if (t0) rprof::add_wait(rprof::kWaitGpu, rprof::now_ns() - t0);
     }
 }
 
@@ -654,9 +658,10 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (addr < (uint64_t)b + n && b < end) return true;
         return false;
     };
-    for (auto& [a, s] : R.surfaces)
+    for (Surface* s : R.cpuSurfaces) {
+        const uint32_t a = s->addr;
         // MEM1 holds render targets; CPU-side surfaces there are views of GPU data, not CPU uploads
-        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s.get())) {
+        if (!s->gpuWritten && !(a >= 0xF4000000 && a < 0xF6000000) && hits(s)) {
             s->lastCheckedFrame = ~0ull;
             s->dirty = true;
             g_stat_invalidated_surfaces++;
@@ -664,6 +669,7 @@ void invalidate(uint32_t flags, uint32_t addr, uint32_t size) {
             if (getenv("WWHD_LOG_INVALIDATE") && lg++ < 300)
                 LOG("[inval]   marks %08X %ux%u fmt %X size %X (range %08X+%X)", a, s->width, s->height, s->format, s->dataSize, addr, size);
         }
+    }
 }
 
 }  // namespace gfx

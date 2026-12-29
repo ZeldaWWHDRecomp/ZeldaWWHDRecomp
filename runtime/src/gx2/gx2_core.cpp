@@ -234,15 +234,13 @@ static void build_reg_tables() {
     g_reg_classes.build(shader_address_memo(),
                         [](uint32 r) { return prof_fast_or_dynamic(rprof::fast_class_reg(r), r); });
     g_classify = rprof::enabled();
+    const bool metal = render::g_backend && render::g_backend->api == render::Api::Metal;
+    const char* e = getenv(metal ? "WWHD_MTL_FUSE_SMALL_REGS" : "WWHD_VK_FUSE_SMALL_REGS");
+    if (render::vulkan() || metal) g_fused_small = !e || !*e || strcmp(e, "0") != 0;
 #ifdef WWHD_HAS_VULKAN
-    {
-        const char* e = getenv("WWHD_VK_FUSE_SMALL_REGS");
-        // Enabled by default; explicit zero retains the original bulk path.
-        g_fused_small = render::vulkan() && (!e || strcmp(e, "0") != 0);
-        e = getenv("WWHD_VK_SHADER_KEY_DIRTY");
-        g_key_dirty = e && !strcmp(e, "1");
-        g_collect_stats = render::vulkan() && getenv("WWHD_VK_STATS") != nullptr;
-    }
+    const char* d = getenv("WWHD_VK_SHADER_KEY_DIRTY");
+    g_key_dirty = d && !strcmp(d, "1");
+    g_collect_stats = render::vulkan() && getenv("WWHD_VK_STATS") != nullptr;
     if (g_key_dirty) g_vk_key_bits.build(vulkan_shader_key_mask);
 #endif
     g_key_bits.build(shader_key_mask());
@@ -274,7 +272,6 @@ static inline void copy_words(uint32* d, const uint32* v, uint32 n) {
     for (uint32 i = 0; i < n; ++i) d[i] = v[i];
 }
 
-#ifdef WWHD_HAS_VULKAN
 static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
     const bool keyDirty = g_key_dirty, collectStats = g_collect_stats, classify = g_classify;
     bool changed = false, baselineBump = false, actualBump = false;
@@ -318,7 +315,6 @@ static void apply_small_regs(uint32 first, const uint32* v, uint32 n) {
         shaderKeyDirtyStats.maskedWords += maskedWords;
     }
 }
-#endif
 
 // WWHD_GX2_FORWARD_CHECK=1 (register_forward.h): the check sink, set at the first register command
 static void forward_check_start() {
@@ -404,13 +400,10 @@ static void apply_regs_now(uint32 first, const uint32* v, uint32 n) {
             for (uint32 i = 0; i < 7; ++i) g_shadow[first + i] = v[i];
         return;
     }
-#ifdef WWHD_HAS_VULKAN
-    // Vulkan renderer only (the Metal renderer keeps the original bulk path)
     if (g_fused_small && n <= 16) {
         apply_small_regs(first, v, n);
         return;
     }
-#endif
     if (memcmp(&g_regs[first], v, n * 4) != 0) {
 #ifdef WWHD_NATIVE_DRAW
         if (!native_draw::checked_regs(first, n)) {  // (as apply_small_regs)
@@ -561,6 +554,7 @@ const uint8_t* submitted_uniform_block(uint32 addr, uint32 size) {
 const uint8_t* submitted_uniform_block_indexed(uint32 addr, uint32 size, uint32* indexOut) {
     return g_snap_active ? g_snap_active->find_indexed(addr, size, indexOut) : nullptr;
 }
+bool submitted_uniforms_active() { return g_snap_active != nullptr; }
 uint64_t submitted_uniforms_id() { return g_snap_active ? g_snap_active->id() : 0; }
 #ifdef WWHD_DECOMP_FAST
 bool submitted_uniform_covers(uint32 addr, uint32 size) { return g_snap_active && g_snap_active->covers(addr, size); }  // (drawoff)
