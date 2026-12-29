@@ -14,6 +14,11 @@ bool text_prompt_active();
 // Android: a touch device that belongs to a connected controller (GameSir and others register a
 // virtual touch screen for their buttons); its touches are not the player's fingers
 bool touch_from_controller(SDL_TouchID id);
+// Android's second screen: a normal lift can finish a tap between two live VPAD reads.
+// Cancellation and surface loss still use set_touch(false, ...).
+void end_gamepad_touch();
+struct PadState;
+PadState read_vpad();
 }
 
 // Stable physical key ID for an SDL scancode (or -1), shared with focused-window shortcuts.

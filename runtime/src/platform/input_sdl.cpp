@@ -166,7 +166,7 @@ static bool controller_values_live(){return controllers_live();}
 #endif
 static PadState g_pad;
 static float g_values[input_map::kPadCount]={};
-static bool g_touch=false;static float g_tx=0,g_ty=0;
+static bool g_touch=false,g_touch_unread=false;static float g_tx=0,g_ty=0;
 static std::map<SDL_JoystickID,SDL_Gamepad*> g_controllers;
 static overlay::DeviceGates<SDL_JoystickID> g_gates;  // update(): one per device, see overlay/release_gate.h
 static std::vector<SDL_JoystickID> g_order;  // connect order: the oldest still present is dominant
@@ -334,10 +334,18 @@ static int keycode(SDL_Scancode code) {
  default:return -1;
  }
 }
-void set_touch(bool down,float x,float y){std::lock_guard lk(g_mu);g_touch=down;g_tx=x;g_ty=y;}
+void set_touch(bool down,float x,float y){
+ std::lock_guard lk(g_mu);
+ if(!down||!g_touch)g_touch_unread=down;  // a move updates the position without starting another tap
+ g_touch=down;g_tx=x;g_ty=y;
+}
+void end_gamepad_touch(){
+ std::lock_guard lk(g_mu);
+ g_touch=false;  // keep an unread press and its last position until the next live VPAD sample
+}
 void set_touch_virtual(uint32_t bits){g_touch_virt.store(bits,std::memory_order_relaxed);}
 std::vector<ControllerInfo> controllers(){std::lock_guard lk(g_mu);return g_infos;}
-void release_keys(){mods::fast_forward_reset();mods::lock_on_reset();mods::quick_use_reset();std::lock_guard lk(g_mu);g_mouse_bindings.consume();memset(g_keys,0,sizeof g_keys);g_touch=false;}
+void release_keys(){mods::fast_forward_reset();mods::lock_on_reset();mods::quick_use_reset();std::lock_guard lk(g_mu);g_mouse_bindings.consume();memset(g_keys,0,sizeof g_keys);g_touch=g_touch_unread=false;}
 void held_keys(bool* keys){std::lock_guard lk(g_mu);for(int i=0;i<256;i++)keys[i]=g_keys[i]||g_script_keys[i];}
 void controller_values(float* out){std::lock_guard lk(g_mu);std::copy(std::begin(g_values),std::end(g_values),out);}
 void host_controller_values(float* out){controller_values(out);}
@@ -1690,7 +1698,7 @@ void set_pro_controller(bool on) {
         if (auto fn = g_controller_listener.load()) fn(on);
 }
 
-PadState read() {
+static PadState read(bool live_vpad) {
     static const std::vector<Press> script = scripted();
     static const std::vector<Stick> sticks = scripted_stick();
     static const std::vector<KeyPress> keys = scripted_keys();
@@ -1729,7 +1737,8 @@ PadState read() {
     input_map::merge_buttons(s, k);  // buttons, virtual inputs, the menu buttons (issue #858)
     if (k.lx || k.ly) { s.lx = k.lx; s.ly = k.ly; }
     if (k.rx || k.ry) { s.rx = k.rx; s.ry = k.ry; }
-    s.touch = g_touch;
+    s.touch = g_touch || (live_vpad && g_touch_unread);
+    if (live_vpad) g_touch_unread = false;
     s.tx = g_tx;
     s.ty = g_ty;
     // a finger on the phone GamePad's screen, unless the mouse holds the GamePad window's touch
@@ -1760,4 +1769,6 @@ PadState read() {
 }
 
 
+PadState read(){return read(false);}
+PadState read_vpad(){return read(true);}
 } // namespace input
