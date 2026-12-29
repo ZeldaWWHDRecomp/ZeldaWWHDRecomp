@@ -22,9 +22,13 @@ HD (wwhd_src on decomp-actors, all functions verified against the binary):
   02720848/027207B0 (map, 220 B, zero); file trailer: format word 4 (0271FF4C stores it at
   +0x4D0 = save+0x1790) and the CRC-32 of the extra data (027201E4 -> 0273B264).
 """
+import os
 import struct
+import sys
 import unicodedata
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the release Python leaves this folder out (#280)
 
 # --------------------------------------------------------------------------------------------
 # Packed per-file save data (dSv_save_c_PACKED, 0x768 bytes) as both games write it to the card.

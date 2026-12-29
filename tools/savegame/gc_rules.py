@@ -15,6 +15,10 @@ save does not have, which HD itself can then never give. Two ways to resolve one
 
 Neither takes anything away from the player.
 """
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the release Python leaves this folder out (#280)
 import wwsave as W
 
 F = W.HD_FIELDS

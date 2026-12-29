@@ -15,6 +15,10 @@ import math
 import struct
 import zlib
 
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # the release Python leaves this folder out (#280)
 import wwsave as W
 
 DATA_SIZE = 0x50000
