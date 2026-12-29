@@ -20,10 +20,13 @@ public:
     bool yeah(const std::string& id, std::string& why);
     bool report(const std::string& id, const std::string& reason, std::string& why);
     void deadline(int seconds) { link_.deadline(seconds); }
+    // the last failure was the server saying no to this player (not a lost connection or the request limit)
+    bool refused() const { return refused_; }
 
 private:
     bool ask(const Bytes& request, Bytes& reply, std::string& why);
     Link link_;
+    bool refused_ = false;
 };
 
 // parses a server's reply body (after its status byte); used by Session and the fuzz test

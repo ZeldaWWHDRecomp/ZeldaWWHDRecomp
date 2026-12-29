@@ -134,7 +134,7 @@ static void live(const std::string& scratch, bool open) {
         Session a;
         CHECK(a.open(addr, pin, why));
         if (!open) {
-            CHECK(!a.auth(alice, "wrong secret!!", why));
+            CHECK(!a.auth(alice, "wrong secret!!", why) && a.refused() && why == "wrong join secret");
             CHECK(a.open(addr, pin, why));
         }
         CHECK(a.auth(alice, c.secret, why));
@@ -167,7 +167,7 @@ static void live(const std::string& scratch, bool open) {
         // banning
         store.ban("key", to_hex(st.key, 32));
         Session a;
-        CHECK(a.open(addr, pin, why) && !a.auth(alice, c.secret, why));
+        CHECK(a.open(addr, pin, why) && !a.auth(alice, c.secret, why) && a.refused());
     }
     // rate limit: two posts an hour
     {

@@ -34,6 +34,7 @@ struct State {
     std::string server, secret, name = "Sailor", message;
     std::map<std::string, std::string> known;  // address -> the server's key (hex)
     std::set<uint32_t> hidden;
+    std::set<std::string> reported;
     std::vector<Post> cache;  // newest first
     Query query;
     std::deque<std::function<void()>> tasks;
@@ -94,8 +95,26 @@ std::string key_path() {
     return host::config_dir() + "/bottles-identity.key";
 }
 
-// a signed-in session with the joined server. Each server sees another key of this install, so two hosts can't
-// tell that their players are the same one.
+// signs in on an open session. Each server sees another key of this install, so two hosts can't tell that
+// their players are the same one.
+bool auth_install(Session& s, const uint8_t pin[32], const std::string& secret, std::string& why) {
+    crypto::Identity install;
+    if (!crypto::Identity::load_or_create(key_path(), install, why)) return false;
+    Bytes mix(install.secret, install.secret + 32);
+    mix.insert(mix.end(), pin, pin + 32);
+    uint8_t derived[32];
+    crypto::hash(mix.data(), mix.size(), derived);
+    return s.auth(crypto::Identity::from_secret(derived), secret, why);
+}
+
+// the server said no to this player: its bottles are no longer the player's to see
+void drop_if_refused(const Session& s) {
+    if (!s.refused()) return;
+    std::lock_guard<std::mutex> lk(S.mu);
+    S.cache.clear();
+}
+
+// a signed-in session with the joined server
 bool sign_in(Session& s, std::string& why) {
     std::string server, secret, key;
     {
@@ -105,18 +124,13 @@ bool sign_in(Session& s, std::string& why) {
     }
     uint8_t pin[32] = {};
     from_hex(key, pin, 32);
-    if (!s.open(server, pin, why)) return false;
-    crypto::Identity install;
-    if (!crypto::Identity::load_or_create(key_path(), install, why)) return false;
-    Bytes mix(install.secret, install.secret + 32);
-    mix.insert(mix.end(), pin, pin + 32);
-    uint8_t derived[32];
-    crypto::hash(mix.data(), mix.size(), derived);
+    if (!s.open(server, pin, why)) return drop_if_refused(s), false;
     if (key.empty()) {
         std::lock_guard<std::mutex> lk(S.mu);
         S.known[server] = to_hex(pin, 32);
     }
-    return s.auth(crypto::Identity::from_secret(derived), secret, why);
+    if (!auth_install(s, pin, secret, why)) return drop_if_refused(s), false;
+    return true;
 }
 
 void say(const std::string& m) {
@@ -135,7 +149,8 @@ void sync() {
     Session s;
     std::string why;
     std::vector<ListEntry> list;
-    if (!sign_in(s, why) || !s.list(list, why)) return say("can't get bottles: " + why);
+    if (!sign_in(s, why)) return say("can't get bottles: " + why);
+    if (!s.list(list, why)) return drop_if_refused(s), say("can't get bottles: " + why);
     std::vector<Post> next;
     int fetched = 0;
     for (const ListEntry& e : list) {
@@ -283,17 +298,42 @@ Query query() {
     return S.query;
 }
 void join(const std::string& secret) {
+    std::string address, fingerprint;
+    {
+        std::lock_guard<std::mutex> lk(S.mu);
+        load_locked();
+        if (!S.query.ok || S.query.joining) return;
+        address = S.query.address, fingerprint = S.query.fingerprint;
+        S.query.joining = true;
+        S.query.join_why.clear();
+    }
+    queue([address, fingerprint, secret] {  // nothing is kept unless the server lets us in
+        uint8_t pin[32] = {};
+        from_hex(fingerprint, pin, 32);
+        Session s;
+        std::string why;
+        const bool ok = s.open(address, pin, why) && auth_install(s, pin, secret, why);
+        LOG("[bottles] %s %s%s%s", ok ? "joined" : "can't join", address.c_str(), ok ? "" : ": ", ok ? "" : why.c_str());
+        std::lock_guard<std::mutex> lk(S.mu);
+        if (!S.query.joining || S.query.address != address) return;  // cancelled meanwhile
+        S.query.joining = false;
+        if (!ok) {
+            S.query.join_why = why;
+            return;
+        }
+        S.query.joined = true;
+        S.server = address;
+        S.known[address] = fingerprint;
+        S.secret = secret;
+        S.on = true, S.generation++, S.sync_now = true;
+        S.cache.clear();
+        S.message.clear();
+        save_locked();
+    });
+}
+void cancel_query() {
     std::lock_guard<std::mutex> lk(S.mu);
-    load_locked();
-    if (!S.query.ok) return;
-    S.server = S.query.address;
-    S.known[S.server] = S.query.fingerprint;
-    S.secret = secret;
-    S.on = true, S.generation++, S.sync_now = true;
-    S.cache.clear();
-    start_locked();
-    S.wake.notify_one();
-    save_locked();
+    S.query = {};
 }
 void forget(const std::string& address) {
     std::lock_guard<std::mutex> lk(S.mu);
@@ -301,6 +341,7 @@ void forget(const std::string& address) {
     S.known.erase(address);
     if (S.server == address) S.server.clear(), S.secret.clear(), S.on = false, S.generation++, S.cache.clear();
     S.query = {};
+    S.message.clear();
     save_locked();
 }
 
@@ -323,8 +364,18 @@ void report(const std::string& id, const std::string& reason) {
         Session s;
         std::string why;
         const bool ok = sign_in(s, why) && s.report(id, clean_text(reason, kReasonChars), why);
+        if (ok) {
+            std::lock_guard<std::mutex> lk(S.mu);
+            S.reported.insert(id);
+        } else {
+            drop_if_refused(s);
+        }
         say(ok ? "reported to the server's host" : "the report was not sent: " + why);
     });
+}
+bool reported(const std::string& id) {
+    std::lock_guard<std::mutex> lk(S.mu);
+    return S.reported.count(id) != 0;
 }
 void hide_sender(uint32_t author) {
     std::lock_guard<std::mutex> lk(S.mu);

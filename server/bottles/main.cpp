@@ -57,6 +57,9 @@ int main(int argc, char** argv) {
     std::string why;
     if (!parse_config(std::string(std::istreambuf_iterator<char>(f), {}), c, why))
         return std::fprintf(stderr, "%s: %s\n", config.c_str(), why.c_str()), 1;
+    // a relative data folder is next to the config file, wherever the program is started from
+    if (std::filesystem::path(c.data).is_relative())
+        c.data = (std::filesystem::path(config).parent_path() / c.data).string();
     if (cmd == "run") {
         Server s;
         if (!s.start(c, why)) return std::fprintf(stderr, "%s\n", why.c_str()), 1;

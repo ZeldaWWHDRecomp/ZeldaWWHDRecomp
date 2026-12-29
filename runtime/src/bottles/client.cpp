@@ -32,6 +32,7 @@ bool Session::open(const std::string& address, uint8_t pinned[32], std::string& 
     static const uint8_t none[32] = {};
     if (std::memcmp(pinned, none, 32) != 0 && std::memcmp(pinned, key, 32) != 0) {
         why = "the server's key has changed; it may not be the server you joined";
+        refused_ = true;
         return false;
     }
     std::memcpy(pinned, key, 32);
@@ -40,6 +41,7 @@ bool Session::open(const std::string& address, uint8_t pinned[32], std::string& 
 
 bool Session::ask(const Bytes& request, Bytes& reply, std::string& why) {
     Bytes in;
+    refused_ = false;
     link_.deadline(30);
     if (!link_.send(request) || !link_.recv(in, kMessageMax) || in.empty()) {
         why = "the connection to the server broke";
@@ -49,6 +51,7 @@ bool Session::ask(const Bytes& request, Bytes& reply, std::string& why) {
         Reader r(in.data() + 1, in.size() - 1);
         const std::string e = read_str16(r, 600);
         why = r.ok() && valid_text(e, 200) && !e.empty() ? e : "the server refused";
+        refused_ = why != "too many requests";
         return false;
     }
     reply.assign(in.begin() + 1, in.end());

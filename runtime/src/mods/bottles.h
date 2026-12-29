@@ -39,16 +39,21 @@ struct Query {
     bool busy = false, done = false, ok = false;
     std::string address, fingerprint, why;
     ::bottles::ServerInfo info;
+    bool joining = false, joined = false;  // join() was asked for / the server let us in
+    std::string join_why;                  // or why it did not
 };
 void ask_server(const std::string& address);
 Query query();
-void join(const std::string& secret);  // the server of the last query: keeps its key, switches on
+// the server of the last query: signs in first, and only if that works keeps its key and switches on
+void join(const std::string& secret);
+void cancel_query();  // closes the question, also one waiting for its answer
 void forget(const std::string& address);
 
 // the bottles received, hidden senders left out, newest first
 std::vector<::bottles::Post> received();
 bool image_of(const std::string& id, ::bottles::Bytes& out);
 void report(const std::string& id, const std::string& reason);
+bool reported(const std::string& id);  // the server took a report of it (this session)
 void hide_sender(uint32_t author);
 int hidden_count();
 void unhide_all();
