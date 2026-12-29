@@ -4050,5 +4050,28 @@ class PublishBuildRetry(unittest.TestCase):
             self.assertTrue(os.path.isdir(staging))  # nothing half-published
 
 
+class GameCubeSaveImport(unittest.TestCase):
+    """#1151: a GameCube save whose places need a choice is never imported without one"""
+
+    def test_choice(self):
+        sys.path.insert(0, os.path.join(setup.PKG, "tools", "savegame"))
+        import gc_rewards_test as g
+        with tempfile.TemporaryDirectory() as tmp:
+            gci = os.path.join(tmp, "a.gci")
+            with open(gci, "wb") as f:
+                f.write(g.gci(g.everything_done()))
+            with mock.patch.object(setup, "LOG"), mock.patch.object(setup, "say"):
+                with self.assertRaises(setup.SaveNeedsChoice) as e:
+                    setup.import_save("gc", gci, tmp)
+                self.assertIn("floor50", str(e.exception))
+                self.assertFalse(setup.have_save(tmp))
+                self.assertNotIn("Warning", setup.import_save("gc", gci, tmp, resolve="done"))
+                old = os.path.join(tmp, "old")
+                os.makedirs(old)
+                with open(os.path.join(old, "cking.sav"), "wb") as f:
+                    f.write(g.old_conversion(g.everything_done()))
+                self.assertIn("Warning", setup.import_save("hd", old, tmp, replace=True))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
