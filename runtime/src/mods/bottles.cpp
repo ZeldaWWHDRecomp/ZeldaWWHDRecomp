@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "mods/packages.h"
+#include "no_destroy.h"
 #include "overlay/hostui.h"
 #include "platform/host.h"
 #include "runtime.h"
@@ -40,7 +41,10 @@ struct State {
     bool running = false, sync_now = false;
     bool sent_ready = false, sent_ok = false;
     unsigned generation = 0;  // the server or the switch changed
-} S;
+};
+// never destroyed: the detached worker still waits on it when the game exits (no_destroy.h)
+NoDestroy<State> g_state;
+State& S = g_state.value;
 
 // (locked) the settings once; tests give theirs in the environment (the host's settings are not read there)
 void load_locked() {

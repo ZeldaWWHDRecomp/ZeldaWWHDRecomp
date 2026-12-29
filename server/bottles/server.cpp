@@ -4,10 +4,6 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <fcntl.h>
-#include <io.h>
-#include <sys/locking.h>
-#include <sys/stat.h>
 #else
 #include <fcntl.h>
 #include <netdb.h>
@@ -54,7 +50,8 @@ const char kExampleConfig[] =
     "new_keys_per_ip_per_day = 5\n";
 
 bool parse_config(const std::string& text, Config& c, std::string& why) {
-    std::istringstream in(text);
+    // Notepad may start the file with a UTF-8 byte order mark
+    std::istringstream in(text.rfind("\xEF\xBB\xBF", 0) == 0 ? text.substr(3) : text);
     std::string line;
     auto trim = [](std::string s) {
         const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
@@ -104,20 +101,25 @@ bool parse_config(const std::string& text, Config& c, std::string& why) {
 Store::Lock::Lock(Store& s) {
     const std::string p = s.dir + "/lock";
 #ifdef _WIN32
-    fd = _open(p.c_str(), _O_RDWR | _O_CREAT, _S_IREAD | _S_IWRITE);
-    while (fd >= 0 && _locking((int)fd, _LK_LOCK, 1) != 0) {}
+    // LockFileEx waits for the other holder; _locking would only retry once a second
+    const HANDLE h = CreateFileW(fs::path(p).c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    fd = (intptr_t)h;  // INVALID_HANDLE_VALUE is -1
+    OVERLAPPED at{};
+    if (h != INVALID_HANDLE_VALUE) LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at);
 #else
     fd = ::open(p.c_str(), O_RDWR | O_CREAT, 0600);
     if (fd >= 0) flock((int)fd, LOCK_EX);
 #endif
 }
 Store::Lock::~Lock() {
-    if (fd < 0) return;
 #ifdef _WIN32
-    _lseek((int)fd, 0, SEEK_SET);
-    (void)_locking((int)fd, _LK_UNLCK, 1);
-    _close((int)fd);
+    if (fd == -1) return;
+    OVERLAPPED at{};
+    UnlockFileEx((HANDLE)fd, 0, 1, 0, &at);
+    CloseHandle((HANDLE)fd);
 #else
+    if (fd < 0) return;
     ::close((int)fd);
 #endif
 }

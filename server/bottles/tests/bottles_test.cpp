@@ -60,6 +60,7 @@ static void units() {
     CHECK(!server::parse_config(server::kExampleConfig, c, why));  // the example's secret must be changed
     c = {};
     CHECK(server::parse_config("secret = abcdefghijkl\n", c, why) && !c.needs_approval());
+    CHECK(server::parse_config("\xEF\xBB\xBFsecret = abcdefghijkl\n", c, why));  // a byte order mark
     c = {};
     CHECK(server::parse_config("open = true\ncontact = me\n", c, why) && c.needs_approval());
     c = {};
