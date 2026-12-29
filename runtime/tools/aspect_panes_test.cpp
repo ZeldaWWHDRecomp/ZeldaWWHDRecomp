@@ -162,13 +162,22 @@ int main() {
     check(std::fabs(dFloorBase.sx - 0.68f) < 0.001f && std::fabs(dFloorBase.sy - 1.08f) < 0.001f &&
           std::fabs(dFloor.sx - 1.08f) < 0.001f && std::fabs(dFloor.sy - 1.08f) < 0.001f &&
           std::fabs(dFloorBase.x - dFloor.x) < 0.01f);
-    // MenuItem_00 Page 1 (ITEMS): Y/X/R bar, chevron grid, bottles, Save/Options + collision guards.
+    // MenuItem_00 Page 1 (ITEMS): Y/X/R bar, chevron grid, 1x4 bottles row, side-by-side Save/Options + collision guards.
     auto slideBar = drcPlace("L_IconSlideArea_00", false, false, 249, 190, 1, 1, 964, 139, 1, kThorKy, true, "N_All_01");
-    check(std::fabs(slideBar.sx - 1.20f) < 0.001f && std::fabs(slideBar.y - 344.0f) < 0.1f);
+    check(std::fabs(slideBar.sx - 1.28f) < 0.001f && std::fabs(slideBar.y - 349.0f) < 0.1f);
     check(drcRule("L_IconSlideArea_00", false, false, 249, 190, 964, 139, true, "N_ScreenSize_00") == nullptr);
     check(drcRule("L_BtnItemIcon_00", false, false, -208, -98, 140, 140, true, "N_ScreenSize_00") == nullptr);
     check(drcRule("L_BtnItemIcon_00", false, false, -154, 38, 140, 140, true, "N_All_00") != nullptr);
     check(drcRule("L_BtnItemIcon_00", false, false, -154, 38, 140, 140, false, "N_All_00") == nullptr);
+    // 4 Bottles form a symmetric full-width 1x4 horizontal row at y=-300.
+    auto bot0 = drcPlace("L_BtnItemIcon_05", false, false, -481, -98, 1, 1, 140, 140, 1, kThorKy, true, "N_All_00");
+    auto bot1 = drcPlace("L_BtnItemIcon_06", false, false, -353, -98, 1, 1, 140, 140, 1, kThorKy, true, "N_All_00");
+    auto bot2 = drcPlace("L_BtnItemIcon_12", false, false, -443, -234, 1, 1, 140, 140, 1, kThorKy, true, "N_All_00");
+    auto bot3 = drcPlace("L_BtnItemIcon_13", false, false, -315, -234, 1, 1, 140, 140, 1, kThorKy, true, "N_All_00");
+    check(std::fabs(bot0.y - (-300.0f)) < 0.1f && std::fabs(bot1.y - bot0.y) < 0.01f &&
+          std::fabs(bot2.y - bot0.y) < 0.01f && std::fabs(bot3.y - bot0.y) < 0.01f);
+    check(std::fabs(bot0.x + bot3.x) < 0.1f && std::fabs(bot1.x + bot2.x) < 0.1f &&
+          std::fabs(bot0.sx - 1.28f) < 0.001f);
     // Active bag icon L_BtnItemIconFront_00 aligns with each of the 3 bag slots.
     auto bag0 = drcPlace("L_BtnItemIcon_01", false, false, 54, 38, 1, 1, 140, 140, 1, kThorKy, true, "N_All_00");
     auto bag0Front = drcPlace("L_BtnItemIconFront_00", false, false, 54, 38, 1, 1, 140, 140, 1, kThorKy, true, "N_All_01");
@@ -179,9 +188,13 @@ int main() {
     check(std::fabs(bag0.x - bag0Front.x) < 0.01f && std::fabs(bag0.y - bag0Front.y) < 0.01f);
     check(std::fabs(bag1.x - bag1Front.x) < 0.01f && std::fabs(bag1.y - bag1Front.y) < 0.01f);
     check(std::fabs(bag2.x - bag2Front.x) < 0.01f && std::fabs(bag2.y - bag2Front.y) < 0.01f);
-    // W_InFrame_00 moves in MenuItem_00 (-399,110 under N_All_00), never in SequenceOption_00 / SequenceWindow_00.
+    // W_InFrame_00 + Save/Options form a centred horizontal bottom bar in MenuItem_00, never in SequenceOption_00 / SequenceWindow_00.
     auto itemInFrame = drcPlace("W_InFrame_00", false, false, -399, 110, 1, 1, 310, 226, 1, kThorKy, true, "N_All_00");
-    check(std::fabs(itemInFrame.x - (-290.0f)) < 0.1f && std::fabs(itemInFrame.y - (-367.0f)) < 0.1f);
+    auto itemSave = drcPlace("L_MenuSave_00", false, false, -397, 156, 1, 1, 262, 90, 1, kThorKy, true, "N_All_00");
+    auto itemOpt = drcPlace("L_MenuOption_00", false, false, -397, 64, 1, 1, 262, 90, 1, kThorKy, true, "N_All_00");
+    check(std::fabs(itemInFrame.x) < 0.1f && std::fabs(itemInFrame.y - (-441.0f)) < 0.1f);
+    check(std::fabs(itemSave.y - itemOpt.y) < 0.1f && std::fabs(itemSave.x + itemOpt.x) < 0.1f &&
+          std::fabs(itemSave.sx - 1.30f) < 0.001f);
     check(drcRule("W_InFrame_00", false, false, 99, -271, 910, 174, true, "N_All_01") == nullptr);
     check(drcRule("W_InFrame_00", false, false, 0, 56, 816, 267, true, "N_All_01") == nullptr);
     // MenuItem_00 Page 2 (COLLECTION): Triforce centrepiece centred at local x=1280 (screen 0), boxes scaled.
