@@ -49,6 +49,7 @@ TOOL_FILES = [
     "tools/recomp/builds.py",
     "tools/recomp/randomizer_compat.py",
     "tools/recomp/randomizer-usa.json",
+    "tools/recomp/randomizer-bottles.json",
     "tools/recomp/randomizer-eu.json",
     "tools/recomp/randomizer-jp.json",
     "tools/rando/places.py",  # the spoiler map's places from the player's own stage files
@@ -722,7 +723,7 @@ def main():
         # online_hooks.txt: recomp.py --online-hooks (a release with online co-op)
         # decomp_only_* and decomp_hostrt_hooks.txt: the decomp version's translation in setup (recomp.py --decomp-hooks;
         # without the host runtime list the runtime's hostrt hooks miss their originals f_X_orig at the link)
-        if re.match(r"(decomp_only_|decomp_hostrt_|online_|bottles_)?hooks.*\.txt$", hp):
+        if re.match(r"(decomp_only_|decomp_hostrt_|online_|bottles_|bottles_font_)?hooks.*\.txt$", hp):
             copy(os.path.join(ROOT, "tools", "recomp", hp), os.path.join(pkg, "tools", "recomp", hp))
     # the address maps of the builds the port can be made from (tools/recomp/builds.py, docs/builds.md)
     for bp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp", "builds"))):

@@ -481,7 +481,8 @@ def _glue_worker(rel):
 def runtime_hooks():
     """The functions the runtime hooks itself (canonical addresses; instruction sites are left to recomp.py)."""
     d = os.path.join(ROOT, "tools", "recomp")
-    entries, _ = game_builds.read_hooks(game_builds.hook_files(d) + game_builds.decomp_only_hook_files(d),
+    entries, _ = game_builds.read_hooks(game_builds.hook_files(d) + game_builds.decomp_only_hook_files(d)
+                                          + [os.path.join(d, "bottles_hooks.txt")],
                                         game_builds.canonical_build())
     return {canon for site, canon, _, _ in entries if not site}
 

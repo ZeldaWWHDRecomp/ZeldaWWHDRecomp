@@ -93,6 +93,7 @@ void written(bool ok, const std::u16string& text) {
     b::Post p;
     {
         std::lock_guard<std::mutex> lk(U.mu);
+        if (U.state != Upload::kWriting) return;  // one letter, one send: a second answer is ignored
         U.post.text = b::clean_text(b::to_utf8(text), b::kTextChars);
         p = U.post;
         ok = ok && !(p.text.empty() && p.image.empty());
@@ -134,6 +135,7 @@ HLE(nn_olv, GetErrorCode__Q2_2nn3olvFRCQ2_2nn6Result) { ret(c, 0); }
 HLE(nn_olv, DownloadPostDataList__Q2_2nn3olvFPQ3_2nn3olv19DownloadedTopicDataPQ3_2nn3olv18DownloadedPostDataPUiUiPCQ3_2nn3olv25DownloadPostDataListParam) {
     const uint32_t topic = arg(c, 0), posts = arg(c, 1), count = arg(c, 2), max = arg(c, 3);
     if (!client::active() || !posts || !count) return ret(c, kResultFail);
+    client::game_downloads_here();
     const auto list = client::received();
     const uint32_t n = (uint32_t)std::min<size_t>({list.size(), max, b::kListMax});
     if (topic) std::memset(mem::ptr(topic), 0, kTopicDataSize);

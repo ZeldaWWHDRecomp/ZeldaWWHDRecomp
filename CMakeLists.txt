@@ -149,11 +149,6 @@ if(WWHD_RANDO)
   add_subdirectory(tools/rando)
 endif()
 
-# Tingle Bottles (docs/tingle-bottles.md): game code made with tools/recomp/bottles_hooks.txt calls their hooks
-if(EXISTS "${GEN_DIR}/bottles_hooks.txt" AND NOT WWHD_DECOMP)
-  add_compile_definitions("$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,gamecode>>:WWHD_BOTTLE_HOOKS=1>")
-endif()
-
 # online play (docs/online-server.md): the shared protocol library and wwhd-online-server
 # Player builds turn it on (release.yml, and the desktop CI builds): online co-op is then in the game, off until a
 # player turns it on in Settings. Not in the decomp build (its functions would bypass the co-op hooks).

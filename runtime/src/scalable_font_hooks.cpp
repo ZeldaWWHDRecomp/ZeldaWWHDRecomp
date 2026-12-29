@@ -8,7 +8,6 @@
 // WWHD_FONT_LOG=n: logs the first n advance and glyph requests (character, caller, answer).
 // WWHD_FONT_GUARD=1: any function of the replaced module (0x028B2204-0x028E81E4) that starts running is
 // a fatal error naming it (trace.cpp calls scalable_font_guard_enter at every function entry).
-#if WWHD_DECOMP || WWHD_BOTTLE_HOOKS
 #include <atomic>
 #include <cstdlib>
 
@@ -24,29 +23,33 @@
 #if WWHD_DECOMP
 #define GAME_UNLESS_STAND_IN(addr)
 #else
-extern "C" void f_028B2204_orig(Cpu*);
-extern "C" void f_028B229C_orig(Cpu*);
-extern "C" void f_028B28F8_orig(Cpu*);
-extern "C" void f_028B2A40_orig(Cpu*);
-extern "C" void f_028B4230_orig(Cpu*);
-extern "C" void f_028B2B64_orig(Cpu*);
-extern "C" void f_028B289C_orig(Cpu*);
-extern "C" void f_028B239C_orig(Cpu*);
-extern "C" void f_028B3540_orig(Cpu*);
-extern "C" void f_028B3804_orig(Cpu*);
-extern "C" void f_028B3E8C_orig(Cpu*);
-extern "C" void f_028B3124_orig(Cpu*);
-extern "C" void f_028B24C0_orig(Cpu*);
-extern "C" void f_028B24C8_orig(Cpu*);
-extern "C" void f_028B24D0_orig(Cpu*);
-extern "C" void f_028B24D8_orig(Cpu*);
-extern "C" void f_028B24E0_orig(Cpu*);
-extern "C" void f_028B25C4_orig(Cpu*);
-extern "C" void f_028B2840_orig(Cpu*);
-extern "C" void f_028B28EC_orig(Cpu*);
-extern "C" void f_028B2864_orig(Cpu*);
-extern "C" void f_028B28F4_orig(Cpu*);
-extern "C" void f_028B286C_orig(Cpu*);
+// the game's own functions; the weak stand-ins are for game code made without bottles_font_hooks.txt (a
+// randomized game that changed them), where nothing calls these hooks
+#define GAME_ORIGINAL(addr) \
+    extern "C" __attribute__((weak)) void f_##addr##_orig(Cpu*) { fatal("[font] " #addr " is not hooked in this build"); }
+GAME_ORIGINAL(028B2204)
+GAME_ORIGINAL(028B229C)
+GAME_ORIGINAL(028B28F8)
+GAME_ORIGINAL(028B2A40)
+GAME_ORIGINAL(028B4230)
+GAME_ORIGINAL(028B2B64)
+GAME_ORIGINAL(028B289C)
+GAME_ORIGINAL(028B239C)
+GAME_ORIGINAL(028B3540)
+GAME_ORIGINAL(028B3804)
+GAME_ORIGINAL(028B3E8C)
+GAME_ORIGINAL(028B3124)
+GAME_ORIGINAL(028B24C0)
+GAME_ORIGINAL(028B24C8)
+GAME_ORIGINAL(028B24D0)
+GAME_ORIGINAL(028B24D8)
+GAME_ORIGINAL(028B24E0)
+GAME_ORIGINAL(028B25C4)
+GAME_ORIGINAL(028B2840)
+GAME_ORIGINAL(028B28EC)
+GAME_ORIGINAL(028B2864)
+GAME_ORIGINAL(028B28F4)
+GAME_ORIGINAL(028B286C)
 static bool stand_in() {
 #ifdef __ANDROID__
     return false;
@@ -243,4 +246,3 @@ void hook_028B286C(Cpu* c) { GAME_UNLESS_STAND_IN(028B286C) GuestMem m; MainFont
 
 }  // extern "C"
 
-#endif  // WWHD_DECOMP || WWHD_BOTTLE_HOOKS

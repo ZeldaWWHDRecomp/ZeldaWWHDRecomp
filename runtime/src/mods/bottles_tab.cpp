@@ -29,7 +29,7 @@ void draw() {
     ImGui::TextUnformatted("Tingle Bottles can travel through a server that someone runs. Off until you join one.");
     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", kWarning);
     if (!available()) {
-        ImGui::TextUnformatted("Not available in this build of the game (randomized games and the decomp version).");
+        ImGui::TextUnformatted("Not available in this randomized game: the randomizer changed code that Tingle Bottles needs, or it is not checked for this region.");
         ImGui::PopTextWrapPos();
         return;
     }

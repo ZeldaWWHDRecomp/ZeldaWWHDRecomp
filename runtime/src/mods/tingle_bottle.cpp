@@ -76,12 +76,16 @@ extern "C" void hook_0203C118(Cpu* c) {
 }
 
 // The game's JPEG decoder thread, asked to decode a picture (0 while it is busy). The Miiverse thread storing a
-// received bottle (OliveOperationMgr, 0203D3D4..0203DA00) asks and then busy-waits: the decoder has the higher
+// received bottle (OliveOperationMgr) asks and then busy-waits: the decoder has the higher
 // priority and on the console runs at once, on the same core. The port's scheduler does not switch there, so the
 // wait would never end; this thread gives up the core until the picture is done. Other callers are unchanged.
 extern "C" void hook_02036474(Cpu* c) {
     const uint32_t manager = c->r[3];
-    const bool bottle = c->lr >= GC(0x0203D3D4) && c->lr < GC(0x0203DA00);
+#ifdef __ANDROID__
+    const bool bottle = false;
+#else
+    const bool bottle = mods::bottles::on_download_thread();  // (not by c->lr: decompiled callers don't set it)
+#endif
     f_02036474_orig(c);
     if (!bottle) return;
     const auto nap = [] { threads::park_sleep_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(1)); };

@@ -3,6 +3,7 @@
 #include "mods/bottles.h"
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,8 @@
 #include "overlay/hostui.h"
 #include "platform/host.h"
 #include "runtime.h"
+
+extern "C" const unsigned g_recomp_bottle_hooks;  // the recompiled game's table.c
 
 namespace mods::bottles {
 namespace {
@@ -196,11 +199,14 @@ void queue(std::function<void()> task) {
 }  // namespace
 
 bool available() {
-#if WWHD_BOTTLE_HOOKS
-    return true;
-#else
-    return false;  // game code without tools/recomp/bottles_hooks.txt (randomized or decomp build)
-#endif
+    return g_recomp_bottle_hooks != 0;  // 0: a randomized game whose hooked functions differ
+}
+
+static std::atomic<const Cpu*> g_download_thread{nullptr};
+void game_downloads_here() { g_download_thread = threads::current(); }
+bool on_download_thread() {
+    const Cpu* c = threads::current();
+    return c && c == g_download_thread.load();
 }
 
 bool active_at_launch() {

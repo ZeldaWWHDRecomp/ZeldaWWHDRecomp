@@ -21,6 +21,9 @@ bool active();
 bool available();
 // active() as it was when first asked (at launch, by the game's font): received text shows only if true
 bool active_at_launch();
+// the game's Miiverse thread (it downloads and stores bottles there), for the hook on its picture decode wait
+void game_downloads_here();
+bool on_download_thread();
 
 struct Status {
     bool on = false;

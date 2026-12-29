@@ -1,0 +1,26 @@
+# Tingle Bottles: the scalable font, so that received text shows (scalable_font_hooks.cpp). Each hook runs the game's
+# own function unless Bottles was on at launch. Added with bottles_hooks.txt, except in the decomp build, which
+# always replaces this module (decomp_only_hooks_font.txt, the same addresses).
+028B2204
+028B229C
+028B28F8
+028B2A40
+028B4230
+028B2B64
+028B289C
+028B239C
+028B3540
+028B3804
+028B3E8C
+028B3124
+028B24C0
+028B24C8
+028B24D0
+028B24D8
+028B24E0
+028B25C4
+028B2840
+028B28EC
+028B2864
+028B28F4
+028B286C
