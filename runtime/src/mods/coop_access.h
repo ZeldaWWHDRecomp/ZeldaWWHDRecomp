@@ -38,11 +38,12 @@ inline bool same_code(const std::string& a, const std::string& b) {
 }
 
 // wrong codes: after kTries from one address it is not heard for kLockMs; kAllTries from all addresses together in that
-// time close the door to every new player until it passes (so guessing from many addresses is as slow)
+// time close the door to every new player until it passes (so guessing from many addresses is as slow). A game sends
+// its hello again until it hears the answer: the same `attempt` (its port and code; 0: none) again is one guess
 struct Guesses {
     static constexpr int kTries = 5, kAllTries = 30, kAddresses = 64;
     static constexpr uint32_t kLockMs = 60000;
-    struct One { uint32_t addr = 0, since = 0; int wrong = 0; } one[kAddresses];
+    struct One { uint32_t addr = 0, since = 0; int wrong = 0; uint64_t last = 0; } one[kAddresses];
     uint32_t since = 0;
     int all = 0;
     bool locked(uint32_t addr, uint32_t now) const {
@@ -51,7 +52,10 @@ struct Guesses {
             if (o.wrong >= kTries && o.addr == addr && now - o.since < kLockMs) return true;
         return false;
     }
-    void wrong(uint32_t addr, uint32_t now) {
+    void wrong(uint32_t addr, uint32_t now, uint64_t attempt = 0) {
+        if (attempt)
+            for (const One& o : one)
+                if (o.wrong && o.addr == addr && o.last == attempt && now - o.since < kLockMs) return;
         if (!all || now - since >= kLockMs) since = now, all = 0;
         all++;
         One* slot = &one[0];
@@ -61,6 +65,7 @@ struct Guesses {
         }
         if (slot->addr != addr || now - slot->since >= kLockMs) *slot = {addr, now, 0};
         slot->wrong++;
+        slot->last = attempt;
     }
 };
 

@@ -39,6 +39,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -289,8 +290,10 @@ void hello(const sockaddr_in& from, const uint8_t* d, size_t n, Handler& h) {
         return refuse("The host only lets in players on its local network or VPN.");
     if (proto == kProto) {
         const size_t at = 12u + b[11];
-        if (!access::same_code(g_code, std::string((const char*)b + at + 1, b[at]))) {
-            g_guesses.wrong(ip, now);
+        const std::string code((const char*)b + at + 1, b[at]);
+        if (!access::same_code(g_code, code)) {
+            const uint64_t attempt = (uint64_t)std::hash<std::string>{}(code) << 17 | (uint64_t)from.sin_port << 1 | 1;
+            g_guesses.wrong(ip, now, attempt);
             return refuse("Wrong join code: type the one the host's screen shows.");
         }
     }

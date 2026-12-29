@@ -48,11 +48,11 @@ struct Counter : net::Handler {
 };
 
 // run the transport for `ms`, stopping early when `done` says so
-template <class F> void run(Counter& c, uint32_t ms, F done) {
+template <class F> void run(Counter& c, uint32_t ms, F done, useconds_t step = 10000) {
     const uint32_t end = net::now_ms() + ms;
     while ((int32_t)(net::now_ms() - end) < 0 && !done()) {
         net::poll(c);
-        usleep(10000);
+        usleep(step);
     }
 }
 int connected() {
@@ -108,7 +108,8 @@ void join_code(int port) {
         Counter c;
         std::string why;
         if (!net::start(net::Role::kHost, "", port, "Host", 0, why)) return 1;
-        run(c, 9000, [] { return false; });
+        // (it polls slowly, as on a busy machine: each guest's hello arrives several times and is one guess)
+        run(c, 14000, [] { return false; }, 150000);
         net::stop(nullptr);
         return c.joins == 1 ? 0 : 2;  // (the right code's guest alone)
     });
@@ -120,7 +121,7 @@ void join_code(int port) {
             Counter c;
             std::string why;
             if (!net::start(net::Role::kGuest, "127.0.0.1", port, "Guest", 1, why)) return 9;
-            run(c, 700, [] { return net::role() == net::Role::kOff || connected() == 2; });
+            run(c, 3000, [] { return net::role() == net::Role::kOff || connected() == 2; });
             if (connected() == 2) return net::stop(nullptr), 0;
             return c.why.find("Wrong join code") != std::string::npos ? 1 : 2;
         }));
@@ -149,10 +150,9 @@ void long_load(int port, bool host_stalls) {
             if (is_host == host_stalls) usleep(8000000);
             run(c, is_host == host_stalls ? 2000 : 10000, [] { return false; });
             const bool ok = connected() == 2 && !c.leaves && net::role() == (is_host ? net::Role::kHost : net::Role::kGuest);
-            if (!is_host) return net::stop(nullptr), ok ? 0 : 3;
-            if (!ok) return 3;
-            run(c, 1500, [] { return false; });
-            return 0;
+            // both look at about the same time: each stays on (and says no goodbye) until the other has looked
+            run(c, 3000, [] { return false; });
+            return ok ? 0 : 3;
         });
     };
     const pid_t h = side(true), g = side(false);

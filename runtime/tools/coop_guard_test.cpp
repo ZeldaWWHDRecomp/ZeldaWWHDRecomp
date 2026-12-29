@@ -132,6 +132,11 @@ int main() {
     CHECK(g.locked(1, 1000) && !g.locked(2, 1000) && !g.locked(1, 1000 + access::Guesses::kLockMs));
     for (uint32_t a = 2; a < 40; a++) g.wrong(a, 2000);
     CHECK(g.locked(999, 2000) && !g.locked(999, 1000 + access::Guesses::kLockMs));
+    access::Guesses again;  // (a hello sent again until it is answered: one guess, another code another one)
+    for (int i = 0; i < 50; i++) again.wrong(1, 1000, 7);
+    CHECK(!again.locked(1, 1000));
+    for (int i = 0; i < access::Guesses::kTries - 1; i++) again.wrong(1, 1000, 100 + i);
+    CHECK(again.locked(1, 1000));
 
     // voice frames
     CHECK(voice::packet_ok(voice::kFrameBytes) && voice::packet_ok(6 * voice::kFrameBytes));
