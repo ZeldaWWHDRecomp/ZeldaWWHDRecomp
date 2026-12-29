@@ -63,7 +63,8 @@ uint64_t game_frame();                // swaps so far                      // as
 // roots; the render thread, which knows the target, narrows the projection for TV-shaped targets
 // and reports where each root went
 bool tagged_projection();                          // gx2: the vertex uniform upload in progress is one
-void layout_root_target(uint32_t root, bool tv);   // render thread (OP_LAYOUT_ROOT)
+void layout_root_target(uint32_t root, uint32_t drawInfo, bool tv, bool drc);  // render thread (OP_LAYOUT_ROOT)
+inline void layout_root_target(uint32_t root, bool tv) { layout_root_target(root, 0u, tv, !tv); }
 void set_content_clip(bool clip);
 bool content_clip();
 void ss_save_particles(ss::Writer&);

@@ -1,6 +1,7 @@
 #include "gfx/depth_peek.h"
 #include "gfx/capture_schedule.h"
 #include "../fixed_seed.h"
+#include "gfx/ayn_thor.h"
 #include "platform/present_observer.h"
 #include "platform/r5_slow_render.h"
 #include "gfx/display_modes.h"
@@ -1128,6 +1129,7 @@ static bool lazy_draw_done() {
     return on;
 }
 
+static bool g_drc_saw_layout = false;
 static void execute_op(Op op, const uint32* p, uint32 n);
 // every op is counted and (sampled) timed for the render-thread profiler (render_prof.h); display-list
 // calls are not timed themselves: their ops are
@@ -1381,6 +1383,8 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
             latency_test::render_swap(++swaps, render::frame_count());
         }
         gfx::capture_schedule::g_pass_dump = n >= 7 ? p[6] : 0u;  // (WWHD_DUMP_PASS)
+        ayn_thor::set_drc_has_layout(g_drc_saw_layout);
+        g_drc_saw_layout = false;
         render::swap();
 #ifdef WWHD_DECOMP_FAST
         if (drawoff::flip_time()) ::note_frames_done();
@@ -1408,6 +1412,15 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
                 v[i] = fbits(bitsf(v[i]) / kx);
                 v[4 + i] = fbits(bitsf(v[4 + i]) / ky);
             }
+        // AYN Thor: DRC target on a non-16:9 window → expand the layout canvas vertically
+        // so the render target can be stretched to fill the window without distortion.
+        else if (n == 17 && ayn_thor::active() &&
+                 ayn_thor::is_drc_target(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG])) {
+            g_drc_saw_layout = true;
+            const float drc_ky = ayn_thor::drc_ky();
+            for (int i = 0; i < 4; i++)
+                v[4 + i] = fbits(bitsf(v[4 + i]) / drc_ky);
+        }
         apply_regs(p[0], v, std::min<uint32>(n - 1, 16));
         if (n == 17) stereo::tag_layout(p[0], v);
         break;
@@ -1442,8 +1455,15 @@ static void execute_op(Op op, const uint32* p, uint32 n) {
             render::g_backend->gamepad_backdrop_scope(g_regs, n && p[0]);
         break;
     case OP_LAYOUT_ROOT: {
+        uint32_t w = g_regs[mmCB_COLOR0_TILE] & 0xFFFF, h = g_regs[mmCB_COLOR0_FRAG];
         float kx, ky;
-        aspect::layout_root_target(p[0], render::target_aspect_factors(g_regs[mmCB_COLOR0_TILE] & 0xFFFF, g_regs[mmCB_COLOR0_FRAG], kx, ky));
+        // AYN Thor: classify TV and GamePad targets explicitly, so a root drawn to both screens keeps
+        // its TV matrices for its TV draw even while the TV aspect is 16:9 (target_aspect_factors is
+        // false for every target then).
+        bool tv = ayn_thor::active() ? ayn_thor::is_tv_target(w, h)
+                                     : render::target_aspect_factors(w, h, kx, ky);
+        bool drc = ayn_thor::active() && ayn_thor::is_drc_target(w, h);
+        aspect::layout_root_target(p[0], n >= 2 ? p[1] : 0u, tv, drc);
         break;
     }
     // 60 fps (generated, framegen.h): only emitted while it is on

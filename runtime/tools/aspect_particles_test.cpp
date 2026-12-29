@@ -13,6 +13,7 @@
 #endif
 
 void log_msg(const char*, ...) {}
+namespace mem { uint32_t host_alloc(uint32_t, uint32_t) { return 0; } }
 namespace framegen { bool requested() { return false; } }  // 60 fps (generated): off in this test
 namespace hud_layout { bool marked() { return false; } }  // (no layout marker in this test)
 namespace gx2 {
@@ -61,6 +62,10 @@ void f_028766CC_orig(Cpu* c) {
 }
 void f_02877100_orig(Cpu*) { ++hud_draws; }
 void f_028F8250_orig(Cpu*) {}
+void f_02001924_orig(Cpu*) {}
+void f_0265C790_orig(Cpu*) {}
+void f_0267FFDC_orig(Cpu*) {}
+void f_026BC634_orig(Cpu*) {}
 void f_025A847C_orig(Cpu* c) { c->r[3]=emitter; }
 void f_02704D2C_orig(Cpu* c) {
     stf32(c->r[3],ldf32(c->r[4]+0x54));

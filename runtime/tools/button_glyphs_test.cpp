@@ -69,6 +69,10 @@ extern "C" void f_02874038_orig(Cpu*) {}
 extern "C" void f_02877100_orig(Cpu*) {}
 extern "C" void f_028F8250_orig(Cpu*) {}
 extern "C" void f_026F8CD0_orig(Cpu*) {}
+extern "C" void f_02001924_orig(Cpu*) {}
+extern "C" void f_0265C790_orig(Cpu*) {}
+extern "C" void f_0267FFDC_orig(Cpu*) {}
+extern "C" void f_026BC634_orig(Cpu*) {}
 
 namespace {
 constexpr uint32_t base = 0x15000000, writer = base, list = base + 0x100, picture = base + 0x1000, text_box = base + 0x2000;

@@ -112,7 +112,8 @@ public:
  PresentImageDraw prepare(VkImageView source,VkExtent2D sourceExtent,bool sourceLinear,
      VkImage target,VkImageView targetView,VkFormat targetFormat,VkExtent2D targetExtent,
      VkImageLayout oldLayout,int filter,bool fxaa,
-     VkImageLayout finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+     VkImageLayout finalLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+     bool fillViewport=false);
  void record(const PresentImageDraw&,VkCommandBuffer,VkDescriptorPool) const;
  // Caller has drained all draws referencing these target views.
  void forget_views(const VkImageView*,size_t);

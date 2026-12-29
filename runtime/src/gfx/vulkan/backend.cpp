@@ -105,6 +105,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "platform/host.h"
 #include "platform/perf_hint.h"
 #include "platform/gamepad_touch.h"
+#include "gfx/ayn_thor.h"
 #include "platform/dual_display.h"
 #include "platform/touch_options.h"
 #include "runtime.h"
@@ -2448,6 +2449,10 @@ Java_org_wwhdrecomp_wwhd_GamePadDisplay_publishSurface(
   primaryTouchBox = {};
   ++touchLayoutGeneration;
   input::set_touch(false, 0, 0);
+  if (window && width > 0 && height > 0)
+    ayn_thor::set_runtime_drc_size(uint32_t(width), uint32_t(height));
+  else
+    ayn_thor::set_runtime_drc_size(0, 0);
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_wwhdrecomp_wwhd_GamePadDisplay_touch(
@@ -2465,6 +2470,7 @@ Java_org_wwhdrecomp_wwhd_GamePadDisplay_touch(
 }
 static void secondary_surface_lost() {
   R.drc.visible=false;gfx::g_has_drc_window=false;
+  ayn_thor::set_runtime_drc_size(0, 0);
   int64_t generation;
   {
     std::lock_guard<std::mutex> guard(secondaryMutex);
@@ -4257,6 +4263,7 @@ void swap() {
     std::lock_guard<std::mutex> guard(secondaryMutex);
     // GamePad screen off: the TV stays on the main screen and the second one is released (issue #222)
     bool wanted = gfx::g_has_drc_window && dual_display::requested_swap && !gfx::drc_screen_off();
+    ayn_thor::set_drc_swapped(wanted);
     if (dual_display::active_swap.exchange(wanted) != wanted) {
       secondaryTouchBox = primaryTouchBox = {};
       ++touchLayoutGeneration;
@@ -4301,7 +4308,9 @@ void swap() {
         bool swapped = dual_display::active_swap;
         float w = swapped ? layerW : float(R.drc.width.load());
         float h = swapped ? layerH : float(R.drc.height.load());
-        gfx::Box box = gfx::display_layout(w, h, nominal_width(drcScan), nominal_height(drcScan));
+        gfx::Box box = (!swapped && ayn_thor::fill_drc_viewport())
+            ? gfx::Box{0.0f, 0.0f, w, h}
+            : gfx::display_layout(w, h, nominal_width(drcScan), nominal_height(drcScan));
         std::lock_guard<std::mutex> guard(secondaryMutex);
         if (!secondaryChanged) {
           auto& touchBox = swapped ? primaryTouchBox : secondaryTouchBox;
@@ -5782,6 +5791,15 @@ bool gamepad_window_available() {
   return !getenv("WWHD_NO_GAMEPAD");
 #endif
 }
+static void gamepad_startup_size(int& w, int& h) {
+  w = 854; h = 480;
+  if (const char* s = getenv("WWHD_DRC_SIZE")) {
+    int sw = 0, sh = 0;
+    if (sscanf(s, "%dx%d", &sw, &sh) == 2 && sw > 100 && sh > 100) {
+      w = sw; h = sh;
+    }
+  }
+}
 SDL_Window* ensure_gamepad_window(bool create) {
 #if !defined(__ANDROID__)
   // Main thread creates the native window and surface; the render thread attaches Vulkan
@@ -5790,7 +5808,9 @@ SDL_Window* ensure_gamepad_window(bool create) {
   if (R.drc.window) return R.drc.window;
   if (requested) return requested;
   if (!create || !gamepad_window_available()) return nullptr;
-  requested = SDL_CreateWindow("GamePad — Vulkan", 854, 480,
+  int drcW = 854, drcH = 480;
+  gamepad_startup_size(drcW, drcH);
+  requested = SDL_CreateWindow("GamePad — Vulkan", drcW, drcH,
       SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN
 #ifdef __linux__
       | SDL_WINDOW_HIGH_PIXEL_DENSITY
@@ -5799,7 +5819,7 @@ SDL_Window* ensure_gamepad_window(bool create) {
   if (!requested) exception_report::raise(SDL_GetError());
   if (!WWHD_CREATE_WINDOW_SURFACE(requested, R.instance, nullptr, &pendingGamepadSurface))
     exception_report::raise(SDL_GetError());
-  int width = 854, height = 480;
+  int width = drcW, height = drcH;
   SDL_GetWindowSizeInPixels(requested, &width, &height);
   R.drc.width = width; R.drc.height = height;
   input::set_gamepad_window(requested);
@@ -5887,7 +5907,9 @@ void init() {
       ::hostui::startup_drc_mode() == gfx::kDrcWindow)) {
     // made hidden: the GamePad screen mode (load_saved_options below) shows it in window mode only;
     // the other modes draw the GamePad picture into the TV window (gfx/display_modes.h)
-    R.drc.window = SDL_CreateWindow("GamePad — Vulkan", 854, 480, windowFlags | SDL_WINDOW_HIDDEN);
+    int drcW = 854, drcH = 480;
+    gamepad_startup_size(drcW, drcH);
+    R.drc.window = SDL_CreateWindow("GamePad — Vulkan", drcW, drcH, windowFlags | SDL_WINDOW_HIDDEN);
     if (!R.drc.window)
       exception_report::raise(SDL_GetError());
     R.drc.visible = false;
@@ -5993,6 +6015,15 @@ static bool drc_window_point(float x, float y, float &tx, float &ty) {
   // the picture's size as the layout sees it (full internal resolution: dynamic resolution, dynres.h)
   const float sw = R.drc.scan ? nominal_width(R.drc.scan.get()) : 854.0f;
   const float sh = R.drc.scan ? nominal_height(R.drc.scan.get()) : 480.0f;
+  if (ayn_thor::fill_drc_viewport()) {
+    // AYN Thor: the DRC image fills the whole window (present.cpp), so touch maps
+    // directly to window coords with no dead zones.
+    const float wpx = float(pw), hpx = float(ph);
+    if (wpx <= 0 || hpx <= 0) return false;
+    tx = (x * density) / wpx;
+    ty = (y * density) / hpx;
+    return tx >= 0.0f && tx <= 1.0f && ty >= 0.0f && ty <= 1.0f;
+  }
   const gfx::Box b = gfx::display_layout(float(pw), float(ph), sw, sh);
   if (b.w <= 0 || b.h <= 0) return false;
   tx = (x * density - b.x) / b.w;
