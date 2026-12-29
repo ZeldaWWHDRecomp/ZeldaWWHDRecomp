@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "../../runtime/src/mods/coop_bounds.h"
 #include "server.h"
 
 namespace online::server {
@@ -29,7 +30,8 @@ std::vector<TeamField> TeamStore::merge(const std::vector<TeamField>& in, int& r
     std::vector<TeamField> changed;
     for (const TeamField& f : in) {
         if (f.value.empty() || f.value.size() > kMaxTeamFieldBytes || size_t(f.offset) + f.value.size() > 0x10000 ||
-            f.mode > kFieldFill) {
+            f.mode > kFieldFill ||
+            (f.mode != kFieldBits && !mods::coop::bounds::value_ok(f.offset, (uint8_t)f.value.size(), (const uint8_t*)f.value.data()))) {
             ++refused;
             continue;
         }

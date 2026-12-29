@@ -3,6 +3,7 @@
 // co-op parts: coop_world, the boat's cannon, friendly fire, the hooks); adapted to this port.
 //
 // Online co-op, the game thread's entry (coop_world.h).
+#include "coop_guard.h"
 #include "coop_world.h"
 #include "coop_deck.h"
 #include "coop_emotes.h"
@@ -154,6 +155,8 @@ void coop_world(Cpu* c, uint32_t link, bool settled, bool riding) {
     static std::vector<sync::WorldMsg> held;  // (until this game is settled in its stage)
     for (auto& m : sync::take_world()) held.push_back(std::move(m));
     if (!sync::arrived()) held.clear();
+    static guard::Bucket actors[net::kMaxPlayers];
+    if (held.size() > guard::kHeldMost) held.erase(held.begin(), held.end() - guard::kHeldMost);
     boat_shot_out();
     mods::coop::items::step(c);
     for (size_t i = 0; settled && i < held.size(); i++) {
@@ -163,10 +166,18 @@ void coop_world(Cpu* c, uint32_t link, bool settled, bool riding) {
         if (m.type == net::kPlayerHit) {  // another player's sword or arrow on this game's Link (friendly fire)
             const uint8_t who = r.get<uint8_t>(), quarters = r.get<uint8_t>();
             const int16_t way = r.get<int16_t>();
-            if (who == net::my_id() && quarters >= 1 && quarters <= 4)
+            // only from a player shown here, within a weapon's reach of this Link, and not faster than blows come
+            static guard::Bucket blows[net::kMaxPlayers];
+            float from[3];
+            if (who == net::my_id() && quarters >= 1 && quarters <= 4 && m.from >= 0 && m.from < net::kMaxPlayers &&
+                sync::place(m.from, from) && std::hypot(from[0] - ldf32(link + kPos), from[2] - ldf32(link + kPos + 8)) <= guard::kBlowReach &&
+                blows[m.from].take(net::now_ms(), guard::kBlowRate, guard::kBlowBurst))
                 g_hurt = {quarters, way}, mods::trace("coop: player %d's blow on this game's Link: %u quarter hearts", m.from, quarters);
         } else if (m.type == net::kMonHit || m.type == net::kMonGone) {
             mods::coop::monsters::message(c, m.type, m.body);
+        } else if ((m.type == net::kBoatShot || m.type == net::kBombed) &&
+                   (m.from < 0 || m.from >= net::kMaxPlayers || !actors[m.from].take(net::now_ms(), guard::kActorRate, guard::kActorBurst))) {
+            // (each makes a real actor here: one player's are limited)
         } else if (m.type == net::kBoatShot) {
             boat_shot_from(c, link, r);
         } else if (m.type == net::kBombed) {

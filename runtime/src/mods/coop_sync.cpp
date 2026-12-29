@@ -10,6 +10,9 @@
 // (host_state). A guest takes the host's world at its join: the host's portable state (its save data, stage and
 // place; savestate.cpp), sent in pieces and loaded into the Quest Log the guest plays; the guest's saves are blocked at
 // the file system from then (hle/fs.cpp) and it goes back to the title screen when the host is gone (or it leaves).
+#include "coop_guard.h"
+#include "coop_join_check.h"
+#include "mod_stages.h"
 #include "coop_sync.h"
 
 #include <algorithm>
@@ -424,8 +427,14 @@ struct Handler : net::Handler {
     void message(int from, net::Msg type, const uint8_t* d, size_t n) override {
         // (C14) nothing heard from a blocked or muted player
         if ((type == net::kEffect || type == net::kSound || type == net::kEmote) && block::silent_id(from)) return;
-        if ((type == net::kEffect || type == net::kSound) && g_effects_in.size() + g_sounds_in.size() >= 256) return;  // (bounded)
-        if (type == net::kEffect) return g_effects_in.push_back({from, net::now_ms(), std::string((const char*)d, n)});
+        if (type == net::kEffect || type == net::kSound) {  // (bounded: in all, of one player, in one message)
+            auto& q = type == net::kEffect ? g_effects_in : g_sounds_in;
+            if (g_effects_in.size() + g_sounds_in.size() >= 256 ||
+                (size_t)std::count_if(q.begin(), q.end(), [&](const auto& e) { return e.from == from; }) >= guard::kFxPerPlayer)
+                return;
+        }
+        if (type == net::kEffect)
+            return g_effects_in.push_back({from, net::now_ms(), std::string((const char*)d, guard::records_kept(n, sizeof(Effect)))});
         if (type == net::kProgress) return net::party_flag(net::kShareProgress, true) ? progress::received(d, n) : void();
         if (type == net::kDoorMove) return progress::door_moved(d, n);
         if (type == net::kRupees) return progress::rupees_received(d, n);
@@ -436,7 +445,8 @@ struct Handler : net::Handler {
             g_looks[from] = link_appearance::decode(d, n, l) ? std::vector<uint8_t>(d, d + n) : std::vector<uint8_t>();
             return mods::trace("coop: player %d's look: %s", from, link_appearance::to_text(l).c_str());
         }
-        if (type == net::kSound) return g_sounds_in.push_back({from, net::now_ms(), std::string((const char*)d, n)});
+        if (type == net::kSound)
+            return g_sounds_in.push_back({from, net::now_ms(), std::string((const char*)d, guard::records_kept(n, sizeof(Sound)))});
         if (type == net::kOwner && net::via_server()) return;  // (through a server: its runners, X2)
         if (type == net::kOwner) {  // (a guest) the host's table of who runs each place
             g_owners.clear();
@@ -475,7 +485,9 @@ struct Handler : net::Handler {
             return;
         }
         if (type != net::kJoinState) {
-            g_world.push_back({from, type, std::string((const char*)d, n)});
+            if ((size_t)std::count_if(g_world.begin(), g_world.end(), [&](const WorldMsg& m) { return m.from == from; }) <
+                guard::kWorldPerPlayer)
+                g_world.push_back({from, type, std::string((const char*)d, n)});
             return;
         }
         uint32_t total, at;
@@ -487,7 +499,8 @@ struct Handler : net::Handler {
         if (g_join.size() < g_join_total) return;
         auto s = std::make_shared<pstate::State>();
         std::string why;
-        if (!pstate::read(g_join, *s, why)) {
+        const auto known = [](const std::string& stage) { return mod_stages::exists(stage); };
+        if (!pstate::read(g_join, *s, why) || !guard::join_ok(*s, known, why)) {
             mods::trace("coop: the host's world does not load: %s", why.c_str());
             ss::notice("Can't load the host's world (" + why + ")");
             return;
@@ -540,12 +553,12 @@ struct Handler : net::Handler {
             if (!(p.flags & kSailing)) r.sail_models.clear();
             else if (!p.models.empty()) r.sail_models = p.models;
             r.poses.emplace_back(ms, std::move(p));
-            while (r.poses.size() > 2 && (int32_t)(ms - r.poses.front().first) > 1000) r.poses.pop_front();
+            while (r.poses.size() > 2 && ((int32_t)(ms - r.poses.front().first) > 1000 || r.poses.size() > 64)) r.poses.pop_front();
         } else if (kind < kKinds) {
             auto& q = g_state[from][kind];
             if (!q.empty() && (int32_t)(ms - q.back().first) <= 0) return;
             q.emplace_back(ms, std::string((const char*)d, n));
-            while (q.size() > 2 && (int32_t)(ms - q.front().first) > 1000) q.pop_front();
+            while (q.size() > 2 && ((int32_t)(ms - q.front().first) > 1000 || q.size() > 64)) q.pop_front();
         }
     }
     // (C13) a player at mid range: a cheap puppet (Link's body in a wait, walk or dash clip by its speed) at its place,
@@ -604,7 +617,7 @@ struct Handler : net::Handler {
         r.heard = now;  // (heard: shown while its poses come, kStale)
         r.mid_last = true;
         r.poses.emplace_back(ms, std::move(p));
-        while (r.poses.size() > 2 && (int32_t)(ms - r.poses.front().first) > 1000) r.poses.pop_front();
+        while (r.poses.size() > 2 && ((int32_t)(ms - r.poses.front().first) > 1000 || r.poses.size() > 64)) r.poses.pop_front();
     }
     void joined(int id) override {
         if (id >= 0 && id < net::kMaxPlayers) g_looks[id].clear();
@@ -1552,6 +1565,8 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
             for (size_t o = 0; o + sizeof(Sound) <= e.body.size(); o += sizeof(Sound)) {
                 Sound sd;
                 memcpy(&sd, e.body.data() + o, sizeof sd);
+                if (!guard::sound_ok(sd.id, sd.f, sd.off)) continue;  // (another game's numbers, into the sound call)
+                guard::sound_args(sd.r6, sd.r7, sd.r8);
                 const uint32_t pos = sound_at + 16 * e.from;
                 for (int k = 0; k < 3; k++) st32(pos + 4 * k, std::bit_cast<uint32_t>(g_remote[e.from].at[k] + sd.off[k]));
                 double keep[4];
@@ -1571,6 +1586,9 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
             for (size_t o = 0; o + sizeof(Effect) <= e.body.size(); o += sizeof(Effect)) {
                 Effect fx;
                 memcpy(&fx, e.body.data() + o, sizeof fx);
+                // a scene particle (id bit 15, pa_getRM_ID) only where this game's stage has its own loaded: the
+                // emitter manager halts the game on a resource set it doesn't have
+                if (fx.id & 0x8000 && !ld32(ld32(GD(0x1047B2D4)) + 0x34)) continue;  // (JPAEmitterManager pResMgrArray[1])
                 effect_at(c, fx, g_remote[e.from].at, g_remote[e.from].yaw);
             }
         g_effects_in.erase(g_effects_in.begin() + i);

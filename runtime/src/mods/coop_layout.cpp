@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Online co-op: the save data's layout, shared and local (coop_layout.h).
 #include "coop_layout.h"
+#include "coop_bounds.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -181,6 +182,8 @@ bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace) {
         const uint16_t off = r.off;
         const uint8_t size = r.size, *v = r.v;
         uint8_t* p = save + off;
+        // (a count out of the game's range or an item number that slot can't hold: that record refused, the rest taken)
+        if (r.f->mode != kBits && r.f->mode != kBottle && !bounds::value_ok(off, size, v)) continue;
         switch (r.f->mode) {
         case kBits:
             for (int b = 0; b < size; b++) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -914,6 +915,18 @@ bool missing(const std::string& stage) {
     }
     std::error_code ec;
     return g_game_dir.empty() || !fs::is_regular_file(fs::path(g_game_dir) / "content" / "Common" / "Stage" / (stage + "_Stage.szs"), ec);
+}
+
+bool exists(const std::string& stage) {
+    if (stage.empty() || stage.size() > 7) return false;
+    for (const char ch : stage)
+        if (!std::isalnum((unsigned char)ch) && ch != '_') return false;  // (never a path)
+    {
+        std::lock_guard lock(g_mutex);
+        if (by_name(stage)) return true;
+    }
+    std::error_code ec;
+    return !g_game_dir.empty() && fs::is_regular_file(fs::path(g_game_dir) / "content" / "Common" / "Stage" / (stage + "_Stage.szs"), ec);
 }
 
 void hide_map_for_rebuild();

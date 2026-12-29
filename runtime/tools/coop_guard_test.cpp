@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MPL-2.0
+// Adapted from AsadSi's Co-op 1.0 (MPL-2.0): coop_guard_test.cpp.
+//
+// Online co-op: what another player's data may not do (coop_guard.h, coop_bounds.h, coop_join_check.h, the pose's
+// decoder and the save merge).
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <vector>
+
+#include "coop_decoder_stubs.h"
+#include "mods/coop_bounds.h"
+#include "mods/coop_guard.h"
+#include "mods/coop_join_check.h"
+#include "mods/coop_layout.h"
+
+using namespace mods::coop;
+
+static int fails = 0;
+#define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); fails++; } } while (0)
+
+static Pose sample_pose() {
+    Pose p;
+    memcpy(p.stage, "sea", 4);
+    p.models.resize(3);
+    for (Model& m : p.models) m.j.resize(10, Joint{{32767, 0, 0, 0}, {0, 0, 0}, 64});
+    p.models[1].k = 1;
+    p.models[2].k = kHeld, p.models[2].file = 7;
+    return p;
+}
+static bool round_trip(const Pose& p) {
+    std::string b;
+    pack(p, b);
+    Pose back;
+    return unpack((const uint8_t*)b.data(), b.size(), back);
+}
+
+int main() {
+    // poses
+    CHECK(round_trip(sample_pose()));
+    Pose p = sample_pose();
+    p.models[1].k = 0;
+    CHECK(!round_trip(p));  // one of Link's models twice
+    p = sample_pose();
+    p.models.push_back(p.models[2]);
+    CHECK(!round_trip(p));  // one held file twice
+    p.models.back().file = 8;
+    CHECK(round_trip(p));   // two held files
+    p = sample_pose();
+    p.pos[1] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!round_trip(p));
+
+    // sounds
+    const float f[4] = {1, 1, 0.5f, 0}, off[3] = {1, 2, 3};
+    CHECK(guard::sound_ok(0x1803, f, off));
+    CHECK(!guard::sound_ok(0x80000001u, f, off));  // a sequence
+    CHECK(!guard::sound_ok(0xC0000001u, f, off));  // a stream
+    CHECK(!guard::sound_ok(0x12345, f, off));
+    float bad[4] = {1, std::numeric_limits<float>::infinity(), 0, 0};
+    CHECK(!guard::sound_ok(0x1803, bad, off));
+    const float far_off[3] = {1e9f, 0, 0};
+    CHECK(!guard::sound_ok(0x1803, f, far_off));
+    uint32_t info = 0xFFFFFFFF, reverb = 0x10000, flag = 7;
+    guard::sound_args(info, reverb, flag);
+    CHECK(info == 0x7FFF && reverb == 127 && flag == 0);
+    CHECK(guard::model_diff(0x13000222) == 0x13000222 && guard::model_diff(0xFFFFFFFF) == 0x37221222);
+    CHECK(guard::records_kept(5000 * 14, 14) == guard::kFxRecords * 14);
+
+    // save values
+    const uint8_t big[2] = {0xFF, 0x00}, hearts[2] = {0x00, 0x50};
+    CHECK(!bounds::count_ok(0x000, 2, big) && bounds::count_ok(0x000, 2, hearts));
+    const uint8_t three = 3, two = 2, seventeen = 17, sixteen = 16, hundred = 100;
+    CHECK(!bounds::count_ok(0x012, 1, &three) && bounds::count_ok(0x012, 1, &two));
+    CHECK(!bounds::count_ok(0x013, 1, &seventeen) && bounds::count_ok(0x013, 1, &sixteen));
+    CHECK(!bounds::count_ok(0x06F, 1, &hundred));
+    CHECK(!bounds::count_ok(layout::memory(3, layout::sv::kKeyNum), 1, &seventeen));
+    CHECK(bounds::item_ok(layout::sv::kItem + 0, 0x20) && !bounds::item_ok(layout::sv::kItem + 0, 0x99));
+
+    // the merge: a value out of range is refused, the rest of the message taken
+    std::vector<uint8_t> save(layout::kSaveSize, 0);
+    for (int i = 0; i < layout::sv::kItemSlots; i++) save[layout::sv::kItem + i] = 0xFF;
+    const std::string m = {0x00, 0x00, 2, (char)0xFF, (char)0xFF,          // max life 65535
+                           0x3C, 0x00, 1, (char)0x99,                      // an item the telescope's slot can't hold
+                           0x12, 0x00, 1, 2};                              // wallet 2
+    CHECK(layout::merge(save.data(), (const uint8_t*)m.data(), m.size()));
+    CHECK(save[0] == 0 && save[1] == 0 && save[layout::sv::kItem] == 0xFF && save[0x12] == 2);
+
+    // the host's world at a join
+    pstate::State s;
+    s.stage = "sea", s.room = 44;
+    s.savedata.assign(0xA94, 0);
+    for (int i = 0; i < bounds::kInventorySlots; i++) s.savedata[bounds::kInventory + i] = 0xFF;
+    for (int i = 0; i < 3; i++) s.savedata[bounds::kSelectEquip + i] = 0xFF;
+    pstate::seal_savedata(s.savedata);
+    const auto known = [](const std::string& st) { return st == "sea"; };
+    std::string why;
+    pstate::State t = s;
+    CHECK(guard::join_ok(t, known, why));
+    t = s, t.stage = "nowhere";
+    CHECK(!guard::join_ok(t, known, why));
+    t = s, t.room = 64;
+    CHECK(!guard::join_ok(t, known, why));
+    t = s, t.layer = 16;
+    CHECK(!guard::join_ok(t, known, why));
+    t = s, t.pos[0] = 1e9f;
+    CHECK(!guard::join_ok(t, known, why));
+    t = s, t.savedata[1] = 0xFF;
+    CHECK(!guard::join_ok(t, known, why));
+    t = s, t.savedata[bounds::kInventory] = 0x99;
+    CHECK(guard::join_ok(t, known, why) && t.savedata[bounds::kInventory] == 0xFF && pstate::savedata_checksum_ok(t.savedata));
+
+    // rates
+    guard::Bucket b;
+    int taken = 0;
+    for (int i = 0; i < 100; i++) taken += b.take(1000, guard::kBlowRate, guard::kBlowBurst);
+    CHECK(taken == (int)guard::kBlowBurst);
+    CHECK(b.take(2000, guard::kBlowRate, guard::kBlowBurst));
+
+    printf(fails ? "coop_guard: %d FAILED\n" : "coop_guard: all checks passed\n", fails);
+    return fails != 0;
+}
