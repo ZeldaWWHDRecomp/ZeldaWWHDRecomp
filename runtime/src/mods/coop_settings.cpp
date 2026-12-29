@@ -7,13 +7,16 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <random>
 #include <string>
 
+#include "coop_access.h"
 #include "coop_block.h"
 #include "coop_chat.h"
 #include "coop_emotes.h"
 #include "coop_modset.h"
 #include "coop_net.h"
+#include "coop_server_options.h"
 #include "coop_servers.h"
 #include "coop_sync.h"
 #include "game_settings.h"
@@ -59,6 +62,16 @@ void ask_text(const std::string& now, size_t most, void (*apply)(const std::stri
 }
 void set_addr(const std::string& a) { change([&](sync::Settings& s) { s.addr = a; }); }
 void set_name(const std::string& n) { change([&](sync::Settings& s) { s.name = n; }); }
+void set_join_code(const std::string& c) { change([&](sync::Settings& s) { s.join_code = access::clean_code(c); }); }
+void new_code() {
+    std::random_device random;
+    change([&](sync::Settings& s) { s.code = access::new_code(random); });
+}
+// direct play or with the server's options (coop_server_options.h)
+const char* intro() {
+    return server_options() ? "Play together with friends: up to three directly (one of you hosts, the others join), more through a server."
+                            : "Play together with up to three friends: one of you hosts, the others join.";
+}
 
 // ---- the Settings window's tab ----
 bool party_leader = false;
@@ -160,10 +173,10 @@ void draw_chat(const sync::Settings& s) {
 
 void draw_tab() {
     sync::Settings s = sync::settings();
-    ImGui::TextWrapped("Play together with friends: up to three directly (one of you hosts, the others join), more through a server.");
+    ImGui::TextWrapped("%s", intro());
     ImGui::Spacing();
     ImGui::TextUnformatted("Privacy");
-    ImGui::TextWrapped("%s", sync::kNotice);
+    ImGui::TextWrapped("%s", server_options() ? sync::kNotice : sync::kDirectNotice);
     bool accepted = s.notice_ok;
     if (ImGui::Checkbox("I understand: accept", &accepted)) {
         hostui::post([accepted] { change([&](sync::Settings& x) { x.notice_ok = accepted, x.on = accepted && x.on; }); });
@@ -175,16 +188,17 @@ void draw_tab() {
     ImGui::EndDisabled();
     if (!s.notice_ok) ImGui::TextDisabled("Accept the privacy notice first.");
     ImGui::Spacing();
-    static char addr[128], name[32];
+    static char addr[128], name[32], code[32];
     static int port = 0;
     static bool filled = false;
-    if (!filled) snprintf(addr, sizeof addr, "%s", s.addr.c_str()), snprintf(name, sizeof name, "%s", s.name.c_str()), port = s.port, filled = true;
-    if (net::server_built()) {
+    if (!filled) snprintf(addr, sizeof addr, "%s", s.addr.c_str()), snprintf(name, sizeof name, "%s", s.name.c_str()), snprintf(code, sizeof code, "%s", s.join_code.c_str()), port = s.port, filled = true;
+    const bool servers_shown = net::server_built() && server_options();
+    if (servers_shown) {
         if (ImGui::RadioButton("Directly", !s.server)) hostui::post([] { change([](sync::Settings& x) { x.server = false; }); });
         ImGui::SameLine();
         if (ImGui::RadioButton("Through a server", s.server)) hostui::post([] { change([](sync::Settings& x) { x.server = true; }); });
     }
-    if (s.server && net::server_built()) {
+    if (s.server && servers_shown) {
         static char srv[128];
         static int sport = 0;
         static bool sfilled = false;
@@ -283,10 +297,27 @@ void draw_tab() {
         ImGui::InputText("Host's address", addr, sizeof addr);
         if (ImGui::IsItemDeactivatedAfterEdit()) hostui::post([a = std::string(addr)] { set_addr(a); });
         ImGui::TextDisabled("An IP address or a name, e.g. the host's VPN name.");
+        ImGui::InputText("Host's join code", code, sizeof code);
+        if (ImGui::IsItemDeactivatedAfterEdit()) hostui::post([c = std::string(code)] { set_join_code(c); });
+        ImGui::TextDisabled("Six letters and digits, shown on the host's screen.");
+    } else {
+        ImGui::Text("Join code: %s", s.code.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy##code")) hostui::post([c = s.code] { hostui::set_clipboard(c); ss::notice("Join code copied"); });
+        ImGui::SameLine();
+        if (ImGui::SmallButton("New code")) hostui::post([] { new_code(); });
+        ImGui::TextDisabled("Tell it to the friends who join: nobody gets in without it.");
     }
     ImGui::InputInt("Port (UDP)", &port, 0);
     if (ImGui::IsItemDeactivatedAfterEdit()) hostui::post([p = std::clamp(port, 1, 65535)] { change([&](sync::Settings& x) { x.port = p; }); });
-    if (s.role == 0) ImGui::TextDisabled("Your friends need to reach this port (on a VPN nothing else is needed).");
+    if (s.role == 0) {
+        ImGui::TextDisabled("Your friends need to reach this port (on a VPN nothing else is needed).");
+        bool internet = s.internet;
+        if (ImGui::Checkbox("Let players from the internet in", &internet))
+            hostui::post([internet] { change([&](sync::Settings& x) { x.internet = internet; }); });
+        ImGui::TextDisabled("Off: only players on your local network or a VPN (Tailscale too). The traffic is not encrypted:");
+        ImGui::TextDisabled("to play over the internet, a VPN is the better way.");
+    }
     }
     ImGui::InputText("Your name", name, sizeof name);
     if (ImGui::IsItemDeactivatedAfterEdit()) hostui::post([n = std::string(name)] { if (!n.empty()) set_name(n); });
@@ -299,23 +330,19 @@ void draw_tab() {
     if (ImGui::Checkbox("Stay together (play in the host's world)", &together))
         hostui::post([together] { change([&](sync::Settings& x) { x.stay_together = together; }); });
     ImGui::TextDisabled("Off: everyone plays their own Quest Log; progress is shared and saved by each player.");
+    if (servers_shown) {  // what only a server gives
     ImGui::TextUnformatted("Other players outside your party");
     for (int i = 0; i < 2; i++) {
         ImGui::SameLine();
         if (ImGui::RadioButton(i ? "See-through" : "Like any Link", s.strangers == i)) hostui::post([i] { change([&](sync::Settings& x) { x.strangers = i; }); });
     }
     ImGui::TextDisabled("Party members always look solid. (Players outside your party come with online servers.)");
-    {
-        bool radar = s.radar;
-        if (ImGui::Checkbox("Far players on a sea radar", &radar)) hostui::post([radar] { change([&](sync::Settings& x) { x.radar = radar; }); });
-        ImGui::TextDisabled("At sea, through a server: players too far to be drawn show as dots, party members in green.");
-        bool party = s.chart_party;
-        if (ImGui::Checkbox("Party members on the Sea Chart", &party)) hostui::post([party] { change([&](sync::Settings& x) { x.chart_party = party; }); });
-        bool others = s.chart_others;
-        if (ImGui::Checkbox("Other players on the Sea Chart", &others)) hostui::post([others] { change([&](sync::Settings& x) { x.chart_others = others; }); });
-        ImGui::TextDisabled("On the Sea Chart (the menu's map grid): party members at sea as Link in their tunic colour,\n"
-                            "other players at sea as small grey marks, each with their name.");
-    }
+    bool radar = s.radar;
+    if (ImGui::Checkbox("Far players on a sea radar", &radar)) hostui::post([radar] { change([&](sync::Settings& x) { x.radar = radar; }); });
+    ImGui::TextDisabled("At sea, through a server: players too far to be drawn show as dots, party members in green.");
+    bool others = s.chart_others;
+    if (ImGui::Checkbox("Other players on the Sea Chart", &others)) hostui::post([others] { change([&](sync::Settings& x) { x.chart_others = others; }); });
+    ImGui::TextDisabled("On the Sea Chart: other players at sea as small grey marks, each with their name.");
     {  // (C28) PvP at sea: the toggle (hidden when the server has everyone fight), the server's rule, this player's state
         const net::PvpRules r = net::pvp_rules();
         uint32_t left = 0;
@@ -334,6 +361,12 @@ void draw_tab() {
             ImGui::Text("Now: %s", (st & 4) ? "in a safe zone" : (st & 2) ? ("protected, " + std::to_string((left + 999) / 1000) + " s").c_str()
                                     : (st & 1) ? "PvP zone: you can fight" : "not fighting");
         }
+    }
+    }
+    {
+        bool party = s.chart_party;
+        if (ImGui::Checkbox("Party members on the Sea Chart", &party)) hostui::post([party] { change([&](sync::Settings& x) { x.chart_party = party; }); });
+        ImGui::TextDisabled("On the Sea Chart (the menu's map grid): friends at sea as Link in their tunic colour, with their name.");
     }
     ImGui::Separator();
     ImGui::TextWrapped("Status: %s", sync::status());
@@ -365,8 +398,10 @@ void draw_tab() {
             if (ImGui::Button(label.c_str())) emotes::mine(emotes::kEmotes[e].id, true);  // (played once Settings is closed)
         }
     }
-    draw_chat(s);
-    draw_blocks();
+    if (servers_shown) {
+        draw_chat(s);
+        draw_blocks();
+    }
     ImGui::Spacing();
     ImGui::TextDisabled("Before your first session your save is backed up. A new Quest Log just for co-op is recommended.");
 }
@@ -376,10 +411,12 @@ int g_emote_choice = 0;  // (the pause page's emote row: the last one played)
 void register_items() {
     using game_settings::Item;
     using game_settings::Kind;
+    const bool servers = net::server_built() && server_options();
     {
         Item it;
         it.id = "online.notice", it.tab = "online", it.label = "Accept the privacy notice", it.kind = Kind::Toggle;
-        it.help = "Other players or the server see your IP address, which can show roughly where you are. A server keeps your party's player keys and progress for up to 72 hours; whoever runs it controls that data. Only play with people you trust.";
+        it.help = server_options() ? "Other players or the server see your IP address, which can show roughly where you are. A server keeps your party's player keys and progress for up to 72 hours; whoever runs it controls that data. Only play with people you trust."
+                                   : "The other players see your IP address, which can show roughly where you are. The traffic is not encrypted. Only play with people you trust.";
         it.get = [] { return sync::settings().notice_ok ? 1.0f : 0.0f; };
         it.set = [](float v) { change([&](sync::Settings& x) { x.notice_ok = v >= 0.5f, x.on = x.on && x.notice_ok; }); };
         game_settings::add(std::move(it));
@@ -387,13 +424,14 @@ void register_items() {
     {
         Item it;
         it.id = "online.enabled", it.tab = "online", it.label = "Online co-op", it.kind = Kind::Toggle;
-        it.help = "Play together with friends: up to three directly, more through a server. Nothing is sent while this is off.";
+        it.help = server_options() ? "Play together with friends: up to three directly, more through a server. Nothing is sent while this is off."
+                                   : "Play together with up to three friends: one of you hosts. Nothing is sent while this is off.";
         it.get = [] { const sync::Settings s = sync::settings(); return s.on && s.notice_ok ? 1.0f : 0.0f; };
         it.set = [](float v) { change([&](sync::Settings& x) { x.on = v >= 0.5f && x.notice_ok; }); };
         it.enabled = [] { return sync::settings().notice_ok; };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.connection", it.tab = "online", it.label = "Connection", it.kind = Kind::Choice;
         it.choices = {"Directly", "Through a server"};
@@ -402,7 +440,7 @@ void register_items() {
         it.set = [](float v) { change([&](sync::Settings& x) { x.server = v >= 0.5f; }); };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.server", it.tab = "online", it.label = "Server address", it.kind = Kind::Action;
         it.help = "The server's address, e.g. its IP address or name.";
@@ -411,7 +449,7 @@ void register_items() {
         it.enabled = [] { return sync::settings().server; };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.invite", it.tab = "online", it.label = "Invite a friend", it.kind = Kind::Action;
         it.help = "Enter your friend's code. Your own code is shown here; tell it to friends so they can invite you.";
@@ -420,7 +458,7 @@ void register_items() {
         it.enabled = [] { return net::via_server(); };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.invitation", it.tab = "online", it.label = "Join an invitation", it.kind = Kind::Action;
         it.help = "A friend invited you: A joins their party.";
@@ -429,7 +467,7 @@ void register_items() {
         it.enabled = [] { return !net::invites().empty(); };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.decline", it.tab = "online", it.label = "Decline the invitation", it.kind = Kind::Action;
         it.help = "A says no to the first invitation waiting.";
@@ -438,7 +476,7 @@ void register_items() {
         it.enabled = [] { return !net::invites().empty(); };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.leave", it.tab = "online", it.label = "Leave the party", it.kind = Kind::Action;
         it.help = "You stay online on the server; the others play on.";
@@ -447,7 +485,7 @@ void register_items() {
         it.enabled = [] { return net::via_server(); };
         game_settings::add(std::move(it));
     }
-    if (net::server_built()) {
+    if (servers) {
         Item it;
         it.id = "online.saved", it.tab = "online", it.label = "Saved servers", it.kind = Kind::Action;
         it.help = "A goes to the next server you have been on. Forget a server in Settings > Online.";
@@ -472,7 +510,7 @@ void register_items() {
         Item it;
         it.id = "online.role", it.tab = "online", it.label = "Play as", it.kind = Kind::Choice;
         it.choices = {"Host on this computer", "Join a friend"};
-        it.help = "The host's friends join it. Joining needs the host's address.";
+        it.help = "The host's friends join it. Joining needs the host's address and join code.";
         it.get = [] { return (float)sync::settings().role; };
         it.set = [](float v) { change([&](sync::Settings& x) { x.role = v >= 0.5f; }); };
         it.enabled = [] { return !sync::settings().server; };
@@ -485,6 +523,28 @@ void register_items() {
         it.text = [] { return sync::settings().addr; };
         it.set = [](float) { ask_text(sync::settings().addr, 120, set_addr); };
         it.enabled = [] { return sync::settings().role == 1 && !sync::settings().server; };
+        game_settings::add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "online.code", it.tab = "online", it.label = "Join code", it.kind = Kind::Action;
+        it.help = "Hosting: the code your friends type to get in (A makes a new one). Joining: A types the host's code.";
+        it.text = [] { const sync::Settings s = sync::settings(); const std::string c = s.role ? s.join_code : s.code; return c.empty() ? std::string("-") : c; };
+        it.set = [](float) {
+            const sync::Settings s = sync::settings();
+            if (s.role) ask_text(s.join_code, 16, set_join_code);
+            else new_code();
+        };
+        it.enabled = [] { return !sync::settings().server; };
+        game_settings::add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "online.internet", it.tab = "online", it.label = "Let players from the internet in", it.kind = Kind::Toggle;
+        it.help = "Hosting. Off: only players on your local network or a VPN. The traffic is not encrypted: over the internet, a VPN is the better way.";
+        it.get = [] { return sync::settings().internet ? 1.0f : 0.0f; };
+        it.set = [](float v) { change([&](sync::Settings& x) { x.internet = v >= 0.5f; }); };
+        it.enabled = [] { return sync::settings().role == 0 && !sync::settings().server; };
         game_settings::add(std::move(it));
     }
     {
@@ -504,6 +564,7 @@ void register_items() {
         it.set = [](float v) { change([&](sync::Settings& x) { x.tunic = std::clamp((int)(v + 0.5f), 0, 3); }); };
         game_settings::add(std::move(it));
     }
+    if (servers) {
     {
         Item it;
         it.id = "online.strangers", it.tab = "online", it.label = "Players outside your party", it.kind = Kind::Choice;
@@ -522,6 +583,7 @@ void register_items() {
         it.enabled = [] { return net::pvp_rules().mode != 2; };
         game_settings::add(std::move(it));
     }
+    }
     {
         Item it;
         it.id = "online.emote", it.tab = "online", it.label = "Emote", it.kind = Kind::Choice;
@@ -535,6 +597,7 @@ void register_items() {
         it.enabled = [] { return net::role() != net::Role::kOff; };
         game_settings::add(std::move(it));
     }
+    if (servers) {
     {
         Item it;
         it.id = "online.chat", it.tab = "online", it.label = "Chat", it.kind = Kind::Action;
@@ -553,6 +616,7 @@ void register_items() {
         it.get = [c] { const sync::Settings s = sync::settings(); return (c ? s.chat_global : s.chat_party) ? 1.0f : 0.0f; };
         it.set = [c](float v) { change([&](sync::Settings& x) { (c ? x.chat_global : x.chat_party) = v >= 0.5f; }); };
         game_settings::add(std::move(it));
+    }
     }
     {
         Item it;
@@ -577,6 +641,7 @@ void register_items() {
         it.enabled = [] { return !net::refused_mods().empty(); };
         game_settings::add(std::move(it));
     }
+    if (servers) {
     for (int k = 0; k < 2; k++) {  // (C14) the nearest player outside the party: block or mute, one press
         Item it;
         it.id = k ? "online.mute" : "online.block", it.tab = "online", it.label = k ? "Mute the nearest player" : "Block the nearest player";
@@ -592,6 +657,7 @@ void register_items() {
         };
         it.enabled = [] { return sync::nearest_stranger() >= 0; };
         game_settings::add(std::move(it));
+    }
     }
     {
         Item it;

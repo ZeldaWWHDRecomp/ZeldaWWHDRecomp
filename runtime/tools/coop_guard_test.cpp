@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "coop_decoder_stubs.h"
+#include "mods/coop_access.h"
 #include "mods/coop_bounds.h"
 #include "mods/coop_guard.h"
 #include "mods/coop_join_check.h"
@@ -110,6 +111,26 @@ int main() {
     CHECK(!guard::join_ok(t, known, why));
     t = s, t.savedata[bounds::kInventory] = 0x99;
     CHECK(guard::join_ok(t, known, why) && t.savedata[bounds::kInventory] == 0xFF && pstate::savedata_checksum_ok(t.savedata));
+
+    // who may join
+    auto ip = [](int a, int b, int c, int d) { return (uint32_t)a << 24 | (uint32_t)b << 16 | (uint32_t)c << 8 | (uint32_t)d; };
+    for (uint32_t a : {ip(127, 0, 0, 1), ip(10, 1, 2, 3), ip(172, 16, 0, 1), ip(172, 31, 255, 255), ip(192, 168, 1, 2),
+                       ip(169, 254, 3, 4), ip(100, 64, 0, 1), ip(100, 127, 255, 255)})
+        CHECK(access::local_address(a));
+    for (uint32_t a : {ip(8, 8, 8, 8), ip(172, 15, 0, 1), ip(172, 32, 0, 1), ip(192, 169, 0, 1), ip(100, 63, 0, 1),
+                       ip(100, 128, 0, 1), ip(11, 0, 0, 1), ip(0, 0, 0, 0), ip(255, 255, 255, 255)})
+        CHECK(!access::local_address(a));
+    CHECK(access::same_code("ABC234", "ABC234") && !access::same_code("ABC234", "ABC235") && !access::same_code("ABC234", "") &&
+          !access::same_code("", "A") && access::same_code("", ""));
+    CHECK(access::clean_code("abc-2 34") == "ABC234");
+    access::Guesses g;
+    for (int i = 0; i < access::Guesses::kTries; i++) {
+        CHECK(!g.locked(1, 1000));
+        g.wrong(1, 1000);
+    }
+    CHECK(g.locked(1, 1000) && !g.locked(2, 1000) && !g.locked(1, 1000 + access::Guesses::kLockMs));
+    for (uint32_t a = 2; a < 40; a++) g.wrong(a, 2000);
+    CHECK(g.locked(999, 2000) && !g.locked(999, 1000 + access::Guesses::kLockMs));
 
     // rates
     guard::Bucket b;

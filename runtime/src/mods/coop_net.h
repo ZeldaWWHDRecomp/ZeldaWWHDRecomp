@@ -18,19 +18,19 @@ struct Cpu;
 namespace mods::coop::net {
 
 // kProto: this port's co-op protocol (the fork's 3, plus the game-data check in the hello (4), plus the players'
-// addresses for host migration (5), plus the poses' rest mask (6), plus the gameplay mods in the hello (7)); a game of
-// another protocol
-// is refused. Players meet by protocol and game data (ss::game_data_id), not by executable: a recompiled and a decomp
+// addresses for host migration (5), plus the poses' rest mask (6), plus the gameplay mods in the hello (7), plus the
+// join code in the hello (8)); a game of another protocol is refused. Players meet by protocol and game data (ss::game_data_id), not by executable: a recompiled and a decomp
 // build of the same game play together
 // kMaxPlayers: the players' numbers any transport gives (through a server: a party of up to kMaxParty and the strangers
 // shown nearby, GAPS C11: an instance's 32); kMaxDirect: the direct transport's (a host and three guests: its host relays
 // every message to every guest, GAPS C29); kMaxParty: the largest party any server may allow (its party.max_size)
-constexpr int kProto = 7, kPort = 7777, kMaxPlayers = 32, kMaxDirect = 4, kMaxParty = 16;
+constexpr int kProto = 8, kPort = 7777, kMaxPlayers = 32, kMaxDirect = 4, kMaxParty = 16;
 inline constexpr const char* kStrangerGone = "a stranger out of sight";  // (Handler::left: a stranger's puppet, no notice)
 
 // the reliable messages (the game's side reads them through on_message)
 enum Msg : uint8_t {
-    kHello = 1,   // guest -> host: {u16 proto, u64 game data, u8 tunic, u8 name length, name, gameplay mods (coop_modset.h)}
+    kHello = 1,   // guest -> host: {u16 proto, u64 game data, u8 tunic, u8 name length, name, u8 code length, join code,
+                  // gameplay mods (coop_modset.h)}
     kWelcome,     // host -> guest: {u8 id, u8 tunic: the one asked for, or the next no one wears}
     kReject,      // host -> guest: text
     kJoinState,   // host -> guest: {u32 total, u32 at, bytes}: the host's portable state, in pieces
@@ -77,6 +77,10 @@ uint64_t game_hash();            // the game data this game plays (ss::game_data
 bool start(Role r, const std::string& addr, int port, const std::string& my_name, int my_tunic, std::string& why);
 void stop(const char* why);
 
+// who may join this game on the direct transport (coop_access.h), set before start: the join code (a host asks it of
+// every new player, a guest sends it), and whether players from internet addresses are let in (off: this computer, the
+// local network and VPNs only). A guest who takes over as host keeps the code it joined with
+void set_access(const std::string& join_code, bool internet);
 // the party's gameplay mods (GAPS C5, coop_modset.h) on the direct transport: this game's set, sent in its hello (a
 // guest) or given back with a refusal (the host, whose set is the party's); the host's check of a guest's set (its
 // refusal in words, "" to let it in); after a refusal for its mods, the host's set ("" otherwise)

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Online co-op's direct UDP transport (mods/coop_net.cpp) without the game, several processes on 127.0.0.1:
 //   - a guest of another game data is refused with a reason;
+//   - the join code: a wrong or missing one is refused, the host's is let in (typed in lower case too), and after five
+//     wrong ones an address is not heard;
 //   - host migration: a host and two guests; the host goes; one guest hosts, the other joins it;
 //   - malformed packets: random and cut datagrams at the host do not crash it or make a player of them.
 #include "mods/coop_net.h"
@@ -98,8 +100,41 @@ void refused_game(int port) {
     check(wait_ok(host) == 0, "the host made no player of it");
 }
 
+void join_code(int port) {
+    const pid_t host = child([&] {
+        net::set_access("ABC234", false);
+        Counter c;
+        std::string why;
+        if (!net::start(net::Role::kHost, "", port, "Host", 0, why)) return 1;
+        run(c, 9000, [] { return false; });
+        net::stop(nullptr);
+        return c.joins == 1 ? 0 : 2;  // (the right code's guest alone)
+    });
+    usleep(200000);
+    // a guest with `code`: 0 let in, 1 refused for the code, 2 no answer
+    auto guest = [&](const char* code) {
+        return wait_ok(child([=] {
+            net::set_access(code, false);
+            Counter c;
+            std::string why;
+            if (!net::start(net::Role::kGuest, "127.0.0.1", port, "Guest", 1, why)) return 9;
+            run(c, 700, [] { return net::role() == net::Role::kOff || connected() == 2; });
+            if (connected() == 2) return net::stop(nullptr), 0;
+            return c.why.find("Wrong join code") != std::string::npos ? 1 : 2;
+        }));
+    };
+    check(guest("") == 1, "join code: a guest without one is refused");
+    check(guest("abc-234") == 0, "join code: the host's, typed in lower case with a dash, is let in");
+    bool all = true;
+    for (int k = 0; k < 4; k++) all &= guest("ZZZZZZ") == 1;
+    check(all, "join code: wrong codes are refused");
+    check(guest("ABC234") == 2, "join code: after five wrong ones the address is not heard");
+    check(wait_ok(host) == 0, "join code: the host let in one guest only");
+}
+
 void migration(int port) {
     const pid_t host = child([&] {
+        net::set_access("MNP456", false);
         Counter c;
         std::string why;
         if (!net::start(net::Role::kHost, "", port, "Host", 0, why)) return 1;
@@ -110,6 +145,7 @@ void migration(int port) {
     auto guest = [&](const char* name, int delay_ms) {
         return child([=] {
             usleep(delay_ms * 1000);
+            net::set_access("MNP456", false);  // (the new host asks it of the other)
             Counter c;
             std::string why;
             if (!net::start(net::Role::kGuest, "127.0.0.1", port, name, 1, why)) return 1;
@@ -164,6 +200,7 @@ int main() {
     refused_game(base);
     migration(base + 1);
     malformed(base + 2);
+    join_code(base + 3);
     printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }

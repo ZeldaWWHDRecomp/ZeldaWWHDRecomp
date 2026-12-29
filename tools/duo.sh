@@ -42,7 +42,7 @@ run() {  # run ROLE COOP-VALUE ENV...
   mkdir -p "$out/$role/user" "$runs/duo-shader-prebuild-$role" && ln -s "$runs/duo-shader-prebuild-$role" "$out/$role/user/shader-prebuild"
   (cd "$out/$role" && exec env WWHD_HIDDEN_WINDOWS=1 WWHD_NO_HOST_INPUT=1 WWHD_NO_AUDIO=1 WWHD_NO_GAMEPAD=1 \
     WWHD_USER_DIR="$out/$role/user" WWHD_STATE_DIR="$out/$role/states" WWHD_SHADER_CACHE="$runs/duo-cache-$role.bin" \
-    WWHD_VK_SHADER_CACHE="$runs/duo-vkshaders-$role.bin" WWHD_PRESS="$press" WWHD_COOP="$coop" WWHD_COOP_NAME=${(C)role} \
+    WWHD_VK_SHADER_CACHE="$runs/duo-vkshaders-$role.bin" WWHD_PRESS="$press" WWHD_COOP="$coop" WWHD_COOP_CODE=${DUO_CODE:-DUC234} WWHD_COOP_NAME=${(C)role} \
     WWHD_MODS_TRACE="$out/$role.trace" ${DUO_FRAMES:+WWHD_DUMP_FRAMES=$DUO_FRAMES} "$@" \
     "$bin" --game "$root/game" --save "$out/$role/save" 2>&1 | head -c 20000000 > "$out/$role.log") &
   pids+=($!)

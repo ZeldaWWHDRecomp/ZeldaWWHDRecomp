@@ -1,15 +1,16 @@
 # Online co-op (experimental)
 
-Play *The Wind Waker HD* together with friends: up to three when you play directly, and more through a server
-(each server sets its party size, 8 by default and at most 16). Each player runs their own copy of this
-port with their own copy of the game. One player hosts, the others join.
+Play *The Wind Waker HD* together with up to three friends. Each player runs their own copy of this port with their
+own copy of the game. One player hosts, the others join: the games talk to each other directly, without a server.
+(The code for playing through a server is in the source but not offered in this release, see
+[below](#through-a-server-not-offered-in-this-release).)
 
 The online co-op code comes from [Galvakron's ZeldaWWHDRecompMP](https://github.com/Galvakron/ZeldaWWHDRecompMP)
 (MPL-2.0), co-op work by Galvakron and AsadSi.
 
 ## Building it
 
-Online co-op (played directly or through a server) is only in builds made for it; a normal build has none of it.
+Online co-op is only in builds made for it; a normal build has none of it.
 Translate the game code with the online hooks, into its own folder, and configure with `WWHD_ONLINE=ON`:
 
 ```sh
@@ -18,21 +19,29 @@ cmake -S . -B build-online -DCMAKE_BUILD_TYPE=Release -DGEN_DIR=$PWD/build-onlin
 cmake --build build-online -j 4
 ```
 
-The server is built along with it (`build-online/server/wwhd-online-server`).
+## Before you start: privacy and safety
 
-## Before you start: privacy
+Online co-op connects your game to the other players' games. **They see your IP address, and you see theirs.** An
+IP address can reveal your approximate location. Only play with people you trust.
 
-Online co-op connects your game to the other players' games, directly or through a server. **Played
-directly, they see your IP address, and you see theirs; through a server, its operator sees it.** An IP
-address can reveal your approximate location. Only play with people you trust, on servers you trust.
+**The traffic is not encrypted.** Someone on the network between you could read it or forge it.
+Play on a local network or a VPN such as [Tailscale](https://tailscale.com); over the open internet a VPN is what
+we recommend.
 
-**What a server keeps.** A server keeps your party's player keys (the keys behind your friend codes) and your
-party's shared progress for up to 72 hours after your party last played, so your party survives a server restart.
-The server's operator can set a different length. The server program does not write IP addresses to disk; if you
-are banned, it may keep a scrambled form of yours. Whoever runs a server controls its data.
+Who can join your game:
 
-Nothing is sent over the network until you switch online co-op on and accept this notice. It stops
-when you switch it off. When this notice changes, you are asked to accept it again.
+- **The join code.** The host's screen shows a code of six letters and digits; friends type it in to join. A new
+  code can be made at any time (players already in stay). After five wrong codes an address is ignored for a
+  minute, and after thirty wrong ones in total nobody new gets in for a minute.
+- **Where they come from.** By default only players on the same computer, the local network or a VPN are let in
+  (the address ranges 10.x, 172.16 to 172.31, 192.168.x, 169.254.x, 127.x and 100.64 to 100.127, which includes
+  Tailscale). **Let players from the internet in** (off by default) allows any address; the join code is still
+  asked. A VPN that uses other addresses needs this switch too.
+
+The code keeps strangers from joining. It is not encryption: it is sent as it is.
+
+Nothing is sent over the network until you switch online co-op on and accept the notice in the game. It stops
+when you switch it off. When the notice changes, you are asked to accept it again.
 
 ## Your save
 
@@ -57,49 +66,30 @@ pause menu.
 
 1. Read the privacy notice and accept it.
 2. Switch **Online co-op** on.
-3. **Host on this computer**, or **Join a friend** and enter the host's address (an IP address or a name, e.g.
-   a VPN name such as a Tailscale name).
+3. **Host on this computer**: tell your friends your address and the **join code** shown there.
+   Or **Join a friend**: enter the host's address (an IP address or a name, e.g. a Tailscale name) and the host's
+   join code.
 4. Pick your name and tunic colour.
 
 The host's UDP port (7777 unless you change it) must be reachable from the other players. On a VPN such as
-Tailscale nothing else is needed. The status line shows who is connected; **Go to** takes you to a friend.
-
-**Through a server**: choose **Through a server** and enter the address
-of a `wwhd-online-server` you or a friend runs. Everyone on the server sees the others nearby; to play
-together, form a party:
-
-- **Your friend code** (e.g. `KQ7F-9MZ2-XD`) is shown on the Online page, with a **Copy** button. It belongs to
-  this installation (a key file, `online-identity.key`, in your user folder) and stays the same on every server.
-- Enter a friend's code under **Friend's code** and choose **Invite**. They see the invitation in the game and
-  under **Invitations** on their Online page, and choose **Join** or **No** (in the pause menu: **Join an
-  invitation** or **Decline the invitation**). How many players a party may have is the server's setting: 8
-  unless its operator changed it (at most 16). The Online page shows it, and lists your party with a **Go to**
-  button for each member. **Leave the party** keeps you online.
-- If the party's leader leaves, another member takes over.
-- **Saved servers:** every server you connect to is saved (the 10 most recent), with its name. **Use** picks one
-  again (in the pause menu, **Saved servers** steps through them); **Forget** removes it.
-- The game remembers each server's key from your first visit. If a server at the same address later shows
-  another key, the game does not connect and says so: it may be another server using that address. If the
-  server's operator says the key changed, **Forget** the server and connect again.
-- When the server refuses you or removes you, the status line and a message say why (another game version, a
-  full server, invite-only, banned, removed by the operator, or sending too much) and what to do. The game
-  does not try again by itself after such a stop; choose **Connect again** (or switch online off and on).
+Tailscale nothing else is needed. The status line shows who is connected; **Go to** takes you to a friend. A game
+that is refused says why (wrong join code, another game or version, the game full, mods that differ).
 
 **Stay together** (off by default) plays the fork's way: you play in the host's world, your own saves are off,
 going somewhere the host isn't asks the host first, and you go back to the title screen when the host leaves.
 
 For scripted tests the environment variables `WWHD_COOP=host[:port]` or `WWHD_COOP=join:<address>[:port]`,
-`WWHD_COOP_NOTICE_OK=1`, `WWHD_COOP_NAME` and `WWHD_COOP_TUNIC=0..3` do the same.
+`WWHD_COOP_NOTICE_OK=1`, `WWHD_COOP_CODE` (the join code, on every side), `WWHD_COOP_NAME` and
+`WWHD_COOP_TUNIC=0..3` do the same.
 
 ## What is shared
 
 - **The other players** are shown as Link in their own tunic, with their animations, sword and items,
-  in the same room as you. You hear their sword, steps and voice where they are. Players push each
+  in the same room as you. You hear their sword, steps and grunts where they are. Players push each
   other.
 - **Their look:** a player who chose Link's colours (hair, skin, eyes, tunic and details: the dyer on Windfall,
   the `link-appearance` mod) is shown in them, also while they try colours on her page. Where their look leaves
-  the tunic as it is, their co-op tunic colour shows. Through a server everyone you can see shows their look, in your
-  party or not, also players who arrive later.
+  the tunic as it is, their co-op tunic colour shows.
 - **Their items:** you see what they hold, throw and fire. Their bombs, and the Bomb Flowers they throw, go off in
   your game too. The flower plants themselves are your own: one they pick still grows in your game.
 - **The story and items:** story events, chests, switches, pickups, small keys and dungeon items,
@@ -129,7 +119,103 @@ leave. If you stop sailing, go out of sight or leave the party, the boat is gone
 drop into the sea. Riding needs the rider's own boat somewhere in the sea (the game uses it to hold the
 deck), so it works once you have the King of Red Lions.
 
-## Players further away
+## Emotes
+
+While you're online, press **Alt+1** to **Alt+5** on the keyboard, or pick an emote under **Emotes** in
+Settings > Online or on the Online page of the pause menu: Wave, Cheer, Yes, Surprised or Look around. Your own Link
+does it, and the other players see him do it at the same time: players near you who aren't in your party see it too.
+A small bubble over his head names the emote while it plays. An emote you pick in a menu plays when you close the
+menu. You can change the keys in Settings > Controls, under Online. You can play one emote a second. The animations
+come from your own game files.
+
+Link only emotes while he stands still on the ground with nothing in his hands. When he can't, nothing plays (for
+the others either) and a short notice says why:
+
+| Notice "Can't emote now: ..." | When |
+|---|---|
+| a menu is open | Settings or a game menu is open (a key pressed there; the menu's own Emote button waits until you close it) |
+| a cutscene or a talk is on, a text box is open | during cutscenes, talks, item scenes and text boxes |
+| on the way to another place | while the next area loads |
+| on the boat | riding or steering the boat |
+| swimming, climbing, in the air | in the water; on a ladder, a wall, a ledge or a rope; jumping or falling |
+| hurt | right after he was hit |
+| something is in his hands | sword drawn, an item or something he carries in his hands |
+| aiming, crouching | first person, aiming an item; crouching or crawling |
+| Link isn't standing still | walking, rolling, attacking or anything else |
+| only as Link | while you play as another character |
+
+Moving the stick or pressing any button (attack, item, target, A) ends the emote at once and you have full control
+right away; the others see it end too. It also ends if anything from the table above happens. The emote is only the
+picture: where Link is, what he does and what he hits stay the game's own, and nothing of it goes into your save.
+
+## Mods
+
+Only mods that change how the game plays count online. Those are built-in mods like Jump anywhere, Climb any wall
+or the traversal speeds; packages whose author marked them as gameplay mods; and a randomized game.
+Graphics packs, the camera mods, texts and other mods that only change what you see are never sent or checked.
+
+Everyone plays with the host's gameplay mods: the same mods, in the same version, with the same settings. If yours
+differ, you can't join, and Settings > Online lists each mod that differs. If you have every mod the host uses
+installed, **Use the party's mods** turns them on and your other gameplay mods off. Some mods need a restart for
+that; the page says so. Then connect again.
+
+## What stays yours
+
+Your health, magic, rupees, ammunition and bottle contents, and where you are: joining does not move
+you. Each player goes where they like.
+
+## When a player leaves
+
+The others play on. If the host leaves, one of the other players becomes the host and the rest join them (the join
+code stays the same); with only two players, the one left keeps playing in their own Quest Log.
+
+## Limits
+
+- Up to 4 players. The other players are shown about 60 ms behind, plus the network's delay.
+- Each other player shown takes about 0.5 MB of the port's own memory the first time; the game's memory is not
+  used for them.
+- Friendly fire is on: a sword hit or an arrow on another player costs them half a heart (a heart for spin and
+  jump attacks), a bomb's or a cannon shot's blast a heart, but never their last quarter heart. A Deku Leaf's gust
+  pushes them, as it pushes things in its way, without damage.
+- A game checks what the others send it (values in the game's ranges, message sizes and rates) and drops what
+  does not fit. Play with people you trust all the same.
+- UDP is needed.
+- Only tested with copies on one Mac so far.
+
+## Through a server (not offered in this release)
+
+The source also has a server (`wwhd-online-server`, built along with an online build) with parties of up to 16,
+players further away, PvP at sea, blocking, muting and text chat. This release does not show any of it: there is no
+server setting in the game. For development, `WWHD_COOP_SERVER_OPTIONS=1` shows the options, and
+`WWHD_ONLINE_SERVER=<address>[:port]` connects through a server. See [online-server.md](online-server.md).
+
+**What a server keeps.** A server keeps your party's player keys (the keys behind your friend codes) and your
+party's shared progress for up to 72 hours after your party last played. The server's operator can set a different
+length. The server program does not write IP addresses to disk; if you are banned, it may keep a scrambled form of
+yours. Whoever runs a server controls its data.
+
+**Through a server**: choose **Through a server** and enter the address
+of a `wwhd-online-server` you or a friend runs. Everyone on the server sees the others nearby; to play
+together, form a party:
+
+- **Your friend code** (e.g. `KQ7F-9MZ2-XD`) is shown on the Online page, with a **Copy** button. It belongs to
+  this installation (a key file, `online-identity.key`, in your user folder) and stays the same on every server.
+- Enter a friend's code under **Friend's code** and choose **Invite**. They see the invitation in the game and
+  under **Invitations** on their Online page, and choose **Join** or **No** (in the pause menu: **Join an
+  invitation** or **Decline the invitation**). How many players a party may have is the server's setting: 8
+  unless its operator changed it (at most 16). The Online page shows it, and lists your party with a **Go to**
+  button for each member. **Leave the party** keeps you online.
+- If the party's leader leaves, another member takes over.
+- **Saved servers:** every server you connect to is saved (the 10 most recent), with its name. **Use** picks one
+  again (in the pause menu, **Saved servers** steps through them); **Forget** removes it.
+- The game remembers each server's key from your first visit. If a server at the same address later shows
+  another key, the game does not connect and says so: it may be another server using that address. If the
+  server's operator says the key changed, **Forget** the server and connect again.
+- When the server refuses you or removes you, the status line and a message say why (another game version, a
+  full server, invite-only, banned, removed by the operator, or sending too much) and what to do. The game
+  does not try again by itself after such a stop; choose **Connect again** (or switch online off and on).
+
+### Players further away
 
 Through a server, players close to you are drawn in full detail. Players further off in the same area are drawn as a
 simpler Link, standing, walking or running. At sea, party members are drawn in full detail, with their boat, about as
@@ -143,7 +229,7 @@ not shown to players outside their party, and blocked players never are. The mar
 the game view. Settings > Online has a switch for the radar and one each for party members and other players on the
 Sea Chart.
 
-## PvP at sea
+### PvP at sea
 
 Through a server that allows it, you can fight other players on the open sea. Your switch is **PvP at sea**, in
 Settings > Online and on the Online page of the pause menu. It is on by default. Two players can only hurt each
@@ -174,7 +260,7 @@ other when both have it on. A server can also turn PvP off, or turn it on for ev
   PvP.
 - **Blocking** a player ends PvP between you.
 
-## Blocking and muting
+### Blocking and muting
 
 Through a server you can block or mute players outside your party. Use the list of nearby players in
 Settings > Online, or **Block the nearest player** / **Mute the nearest player** on the Online page of the pause
@@ -187,37 +273,7 @@ menu.
 The list is kept between sessions and on every server. Undo an entry in Settings > Online. Party members can't be
 blocked; leave the party instead.
 
-## Emotes
-
-While you're online, press **Alt+1** to **Alt+5** on the keyboard, or pick an emote under **Emotes** in
-Settings > Online or on the Online page of the pause menu: Wave, Cheer, Yes, Surprised or Look around. Your own Link
-does it, and the other players see him do it at the same time: players near you who aren't in your party see it too.
-A small bubble over his head names the emote while it plays. An emote you pick in a menu plays when you close the
-menu. You can change the keys in Settings > Controls, under Online. You can play one emote a second. The animations
-come from your own game files.
-
-Link only emotes while he stands still on the ground with nothing in his hands. When he can't, nothing plays (for
-the others either) and a short notice says why:
-
-| Notice "Can't emote now: ..." | When |
-|---|---|
-| a menu is open | Settings or a game menu is open (a key pressed there; the menu's own Emote button waits until you close it) |
-| a cutscene or a talk is on, a text box is open | during cutscenes, talks, item scenes and text boxes |
-| on the way to another place | while the next area loads |
-| on the boat | riding or steering the boat |
-| swimming, climbing, in the air | in the water; on a ladder, a wall, a ledge or a rope; jumping or falling |
-| hurt | right after he was hit |
-| something is in his hands | sword drawn, an item or something he carries in his hands |
-| aiming, crouching | first person, aiming an item; crouching or crawling |
-| Link isn't standing still | walking, rolling, attacking or anything else |
-| only as Link | while you play as another character |
-
-Moving the stick or pressing any button (attack, item, target, A) ends the emote at once and you have full control
-right away; the others see it end too. It also ends if anything from the table above happens. The emote is only the
-picture: where Link is, what he does and what he hits stay the game's own, and nothing of it goes into your save.
-Players you muted or blocked don't show their emotes on your screen.
-
-## Chat
+### Chat
 
 Through a server that has chat, you can write to the other players. The chat box sits on the left of the picture,
 between your hearts and the sea radar. It has a tab for each channel:
@@ -254,55 +310,3 @@ used to open the chat because it is the game's pause button.
   a player's chat.
 - Played directly (without a server) there is no chat.
 
-## Mods
-
-Only mods that change how the game plays count online. Those are built-in mods like Jump anywhere, Climb any wall
-or the traversal speeds; packages whose author marked them as gameplay mods; and a randomized game.
-Graphics packs, the camera mods, texts and other mods that only change what you see are never sent or checked.
-
-- **In a party** everyone plays with the leader's gameplay mods: the same mods, in the same version, with the same
-  settings. If yours differ, you can't join, and Settings > Online lists each mod that differs. If you have every
-  mod the party uses installed, **Use the party's mods** turns them on and your other gameplay mods off. Some mods
-  need a restart for that; the page says so. Then connect again.
-- **Players outside your party** are never checked.
-- **A server** can also set rules: no gameplay mods, only some, some required or some banned. **Mod rules** next to
-  a server in Settings > Online shows its rules before you join. If it turns you away, the Online page names each
-  mod it doesn't accept. Nothing is ever downloaded from a server.
-
-## What stays yours
-
-Your health, magic, rupees, ammunition and bottle contents, and where you are: joining does not move
-you. Each player goes where they like.
-
-## When a player leaves
-
-The others play on. If the host leaves, one of the other players becomes the host and the rest join them;
-with only two players, the one left keeps playing in their own Quest Log.
-
-Through a server you can join and leave a party as often as you like while you play, with no loading and no
-trip to the title screen. Whoever leaves keeps playing where they are, in their own Quest Log, and can save.
-Through a server, the party's shared progress is also kept by the server (for as long as the privacy notice
-says), so a friend who comes back while nobody else is online still gets what the others did. When you join
-(again), what you did while apart is merged both ways: the story, chests, items and maps that
-either of you got are then in both games. Small keys follow the party's leader. With **Stay together** on,
-leaving the party takes you back to the title screen, because you were playing in the host's world.
-
-## Limits
-
-- Played directly, up to 4 players. Through a server, a party has as many as the server allows (8 by default, at
-  most 16); everyone in it is drawn in full on a computer. Tunic colours repeat after the fourth member. Through a server, up to 31 other players nearby are shown on a computer (fewer on
-  a phone). The other players are shown about 60 ms behind, plus the network's delay.
-- **Players outside your party** (Settings > Online): **Like any Link**, or **See-through**: drawn half
-  transparent, so you tell them from your party, who always look solid.
-- Each other player shown takes about 0.5 MB of the port's own memory the first time; the game's memory is not
-  used for them. Up to 8 different looks are drawn at once; more show the game's colours (with the tunic).
-- Friendly fire: a sword hit or an arrow on another player costs them half a heart (a heart for spin and
-  jump attacks), a bomb's or a cannon shot's blast a heart, but never their last quarter heart. A Deku Leaf's gust
-  pushes them, as it pushes things in its way, without damage. Played directly it is on; through a server it is a party
-  switch, off unless the leader turns it on.
-- **Party switches** (through a server; the party's leader sets them on the Online page, every member sees
-  them): shared progress (on), shared rupees (off), friendly fire (off), stay together (off).
-- **Networks that block UDP:** if the server doesn't answer over UDP within about 3 seconds, the game connects to
-  the same address over TCP instead. The status line then says "(TCP)". It works the same, but others may move
-  less smoothly on a slow connection. Playing directly (without a server) needs UDP.
-- Only tested with two copies on one Mac so far.

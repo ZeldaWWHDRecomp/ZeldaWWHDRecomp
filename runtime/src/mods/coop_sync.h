@@ -23,6 +23,8 @@ struct Settings {
     int role = 0;  // 0 host, 1 join (the catalogue's choice)
     std::string addr = "127.0.0.1", name = "Link";
     int port = net::kPort, tunic = 0;  // tunic: 0 green, 1 red, 2 blue, 3 purple (the Four Swords set)
+    std::string code, join_code;       // direct play's join code: the one this game asks as host; the host's, to join it
+    bool internet = false;             // direct play as host: players from internet addresses let in (coop_access.h)
     int character = 0;                 // who this game plays as (coop_pose.h's own_character)
     bool voice = false;                // proximity voice chat (coop_voice.h); off until chosen, as it asks for the microphone
     bool on = false;                   // online switched on by the player (mod.coop.enabled; WWHD_COOP in tests)
@@ -50,6 +52,12 @@ constexpr const char* kNotice =
     "your party survives a server restart. The server program does not write IP addresses to disk; if you are "
     "banned, it may keep a scrambled form of yours. Whoever runs a server controls its data. Only play with people "
     "you trust, on servers you trust. Nothing is sent until you switch online co-op on, and it stops when you switch "
+    "it off.";
+// the notice while only direct play is offered (coop_server_options.h)
+constexpr const char* kDirectNotice =
+    "Online co-op connects your game directly to your friends' games. The other players see your IP address (and you "
+    "theirs), which can reveal your approximate location. The traffic is not encrypted: over the internet, use a VPN. "
+    "Only play with people you trust. Nothing is sent until you switch online co-op on, and it stops when you switch "
     "it off.";
 Settings settings();
 void set_settings(const Settings& s);

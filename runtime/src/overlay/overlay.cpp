@@ -67,6 +67,7 @@
 #include "hostui.h"
 #if WWHD_ONLINE
 #include "../mods/coop_chat.h"
+#include "../mods/coop_server_options.h"
 #include "../mods/coop_emotes.h"
 #endif
 #include "../mods/link_poses.h"
@@ -2963,6 +2964,9 @@ void tab_shortcuts() {
         ImGui::TableHeadersRow();
         std::string group;
         for (int a = 0; a < kShortcutCount; ++a) {
+#if WWHD_ONLINE
+            if (a == kChat && !mods::coop::server_options()) continue;  // (chat goes through a server)
+#endif
             if (group != shortcut_info(a).group) {
                 group = shortcut_info(a).group;
                 ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(group.c_str());

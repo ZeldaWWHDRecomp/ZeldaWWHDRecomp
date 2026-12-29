@@ -1,5 +1,8 @@
 # Online server (`wwhd-online-server`)
 
+The game's first release offers direct play only and shows no server options. To connect through a server with such
+a build, set `WWHD_ONLINE_SERVER=<address>[:port]` (or `WWHD_COOP_SERVER_OPTIONS=1` to see the options).
+
 The online server lets players see each other at sea and in the same places, and lets parties of
 2–4 friends play together. It is open source and self-hostable. There is no official server: you
 run your own, on your computer ("Host on this computer" in the game) or on a box you control.

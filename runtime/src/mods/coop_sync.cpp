@@ -10,12 +10,15 @@
 // (host_state). A guest takes the host's world at its join: the host's portable state (its save data, stage and
 // place; savestate.cpp), sent in pieces and loaded into the Quest Log the guest plays; the guest's saves are blocked at
 // the file system from then (hle/fs.cpp) and it goes back to the title screen when the host is gone (or it leaves).
+#include "coop_access.h"
 #include "coop_guard.h"
+#include "coop_server_options.h"
 #include "coop_join_check.h"
 #include "mod_stages.h"
 #include "coop_sync.h"
 
 #include <algorithm>
+#include <random>
 #include <bit>
 #include <atomic>
 #include <cmath>
@@ -655,6 +658,16 @@ Settings settings() {
         std::string v;
         if (hostui::get("mod.coop.choice", v)) g_set.role = atoi(v.c_str()) == 1;
         if (hostui::get("mod.coop.addr", v) && !v.empty()) g_set.addr = v;
+        if (hostui::get("mod.coop.code", v)) g_set.code = access::clean_code(v);
+        if (hostui::get("mod.coop.join_code", v)) g_set.join_code = access::clean_code(v);
+        if (hostui::get("mod.coop.internet", v)) g_set.internet = atoi(v.c_str()) != 0;
+        if (g_set.code.empty()) {  // (made once, kept: friends type it in)
+            std::random_device random;
+            g_set.code = access::new_code(random);
+            hostui::set("mod.coop.code", g_set.code);
+        }
+        if (const char* e = getenv("WWHD_COOP_CODE")) g_set.code = g_set.join_code = access::clean_code(e);  // (tests)
+        if (const char* e = getenv("WWHD_COOP_INTERNET")) g_set.internet = atoi(e) != 0;
         if (hostui::get("mod.coop.port", v) && atoi(v.c_str()) > 0) g_set.port = atoi(v.c_str());
         if (hostui::get("mod.coop.name", v) && !v.empty()) g_set.name = v;
         if (hostui::get("mod.coop.tunic", v)) g_set.tunic = atoi(v.c_str()) & 3;
@@ -702,6 +715,7 @@ Settings settings() {
         if (const char* e = getenv("WWHD_COOP_TUNIC")) g_set.tunic = atoi(e) & 3;
         if (const char* e = getenv("WWHD_COOP_VOICE")) g_set.voice = atoi(e) != 0;
         if (const char* e = getenv("WWHD_CHARACTER")) g_set.character = atoi(e) & 3;
+        if (!server_options()) g_set.server = false;  // (direct play only)
         if (!getenv("WWHD_COOP_TUNIC") && !hostui::get("mod.coop.tunic", v)) g_set.tunic = g_set.role;  // host green, a guest red
     }
     return g_set;
@@ -716,7 +730,7 @@ void set_settings(const Settings& s) {
     // (a session restarts only for what it was started with: not the character or voice chat)
     if (s.role != g_set.role || s.addr != g_set.addr || s.port != g_set.port || s.name != g_set.name || s.tunic != g_set.tunic ||
         s.server != g_set.server || s.server_addr != g_set.server_addr || s.server_port != g_set.server_port ||
-        s.on != g_set.on)  // (switched on again: a session given up on is tried again)
+        s.on != g_set.on || (s.role == 1 && s.join_code != g_set.join_code))  // (switched on again: a session given up on is tried again)
         g_set_gen++;
     g_set = s;
 }
@@ -735,6 +749,8 @@ void save_settings(const Settings& s) {
     hostui::set("mod.coop.addr", s.addr), hostui::set("mod.coop.port", std::to_string(s.port));
     hostui::set("mod.coop.name", s.name), hostui::set("mod.coop.tunic", std::to_string(s.tunic));
     hostui::set("mod.coop.stay_together", s.stay_together ? "1" : "0");
+    hostui::set("mod.coop.code", s.code), hostui::set("mod.coop.join_code", s.join_code);
+    hostui::set("mod.coop.internet", s.internet ? "1" : "0");
     hostui::set("online.strangers", std::to_string(s.strangers));
     hostui::set("online.radar", s.radar ? "1" : "0");
     hostui::set("online.chart_party", s.chart_party ? "1" : "0");
@@ -895,6 +911,12 @@ void poll(Cpu* c, bool on) {
         if (static bool told = false; !told) told = true, mods::trace("coop: not started: the privacy notice is not accepted");
         g_status = "Not started: accept the privacy notice first (other players see your IP address)";
         on = false;
+    }
+    {  // who may join: as set, also while the session runs (a new code or the internet switch keeps the players in)
+        static std::string code;
+        static int internet = -1;
+        const std::string& want = s.role ? s.join_code : s.code;
+        if (want != code || internet != (int)s.internet) code = want, internet = s.internet, net::set_access(code, s.internet);
     }
     if (on && net::role() == net::Role::kOff && failed != want_gen) {
         gen = want_gen;

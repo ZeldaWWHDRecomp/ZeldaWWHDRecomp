@@ -39,6 +39,7 @@
 #include <deque>
 #include <map>
 
+#include "coop_access.h"
 #include "mods.h"
 #include "../savestate.h"
 
@@ -150,6 +151,9 @@ std::string g_status = "Off";
 std::string g_my_name;
 int g_my_tunic = 0;
 std::string g_left_why;  // guest: why the host is gone (reported at the next poll)
+std::string g_code;      // the join code: asked of new players (host), sent (guest)
+bool g_internet = false;  // host: players from internet addresses let in
+access::Guesses g_guesses;
 
 void raw(const sockaddr_in& to, const std::string& p) { sendto(g_sock, p.data(), (int)p.size(), 0, (const sockaddr*)&to, sizeof to); }
 
@@ -218,8 +222,25 @@ void hello(const sockaddr_in& from, const uint8_t* d, size_t n, Handler& h) {
     uint16_t proto;
     uint64_t game = 0;
     memcpy(&proto, b, 2);  // (first, as every protocol's hello has it: another protocol is refused by it)
-    if (proto == kProto && (len < 12 || 12u + b[11] > len)) return;
+    if (proto == kProto && (len < 13 || 13u + b[11] > len || 13u + b[11] + b[12u + b[11]] > len)) return;
     if (proto == kProto) memcpy(&game, b + 2, 8);
+    const uint32_t ip = ntohl(from.sin_addr.s_addr), now = now_ms();
+    if (g_guesses.locked(ip, now)) return;  // (too many wrong codes: not answered)
+    const auto refuse = [&](const std::string& why, const std::string& more = std::string()) {
+        Link tmp;
+        raw(from, head(tmp, kRefuse, 0, 0) + why + more);
+        mods::trace("coop: refused %s:%d: %s", inet_ntoa(from.sin_addr), ntohs(from.sin_port), why.c_str());
+    };
+    // the address first, then the code: nothing else about this game is told to a game without them
+    if (!g_internet && !access::local_address(ip))
+        return refuse("The host only lets in players on its local network or VPN.");
+    if (proto == kProto) {
+        const size_t at = 12u + b[11];
+        if (!access::same_code(g_code, std::string((const char*)b + at + 1, b[at]))) {
+            g_guesses.wrong(ip, now);
+            return refuse("Wrong join code: type the one the host's screen shows.");
+        }
+    }
     int id = 0;
     for (int i = 1; i < kMaxDirect && !id; i++) if (!g_link[i].on) id = i;
     char t[160];
@@ -230,15 +251,11 @@ void hello(const sockaddr_in& from, const uint8_t* d, size_t n, Handler& h) {
     else if (!id) no = "The host's game is full (4 players).";
     bool for_mods = false;
     if (no.empty() && g_hello_check) {  // (the party's gameplay mods: the host's)
-        no = g_hello_check(b + 12 + b[11], len - 12 - b[11]);
+        const size_t mods_at = 13u + b[11] + b[12u + b[11]];
+        no = g_hello_check(b + mods_at, len - mods_at);
         for_mods = !no.empty();
     }
-    if (!no.empty()) {
-        Link tmp;
-        raw(from, head(tmp, kRefuse, 0, 0) + no + (for_mods ? std::string(1, '\0') + g_hello_mods : std::string()));
-        mods::trace("coop: refused %s:%d: %s", inet_ntoa(from.sin_addr), ntohs(from.sin_port), no.c_str());
-        return;
-    }
+    if (!no.empty()) return refuse(no, for_mods ? std::string(1, '\0') + g_hello_mods : std::string());
     Link& l = g_link[id];
     l = Link{}, l.on = true, l.addr = from, l.heard = now_ms();
     // the tunic asked for, or the next one no one wears (green, red, blue, purple)
@@ -311,7 +328,8 @@ std::string hello_body() {
     const uint64_t game = game_hash();
     memcpy(&b[0], &proto, 2), memcpy(&b[2], &game, 8);
     const std::string name = g_my_name.substr(0, 31);
-    b += (char)g_my_tunic, b += (char)name.size(), b += name, b += g_hello_mods;
+    const std::string code = g_code.substr(0, 16);
+    b += (char)g_my_tunic, b += (char)name.size(), b += name, b += (char)code.size(), b += code, b += g_hello_mods;
     return b;
 }
 
@@ -344,6 +362,10 @@ int tunic(int id) { VIA_SERVER(tunic(id)); return direct_id(id) ? g_player[id].t
 bool connected(int id) { VIA_SERVER(connected(id)); return direct_id(id) && g_player[id].on; }
 bool member(int id) { VIA_SERVER(member(id)); return id >= 0 && id < kMaxDirect && g_player[id].on; }
 
+void set_access(const std::string& join_code, bool internet) {
+    g_code = access::clean_code(join_code), g_internet = internet;
+    g_guesses = {};
+}
 void set_hello_mods(const std::string& encoded) { g_hello_mods = encoded.empty() ? std::string(1, '\0') : encoded; }
 void set_hello_check(HelloCheck check) { g_hello_check = check; }
 std::string refused_mods() {
@@ -491,6 +513,7 @@ void poll(Handler& h) {
         const size_t dn = n - sizeof hd;
         if (hd.magic != kMagic) continue;
         if (hd.kind == kRefuse) {
+            if (g_role != Role::kGuest || link_of(from) != 0) continue;  // (only the host this game joins may refuse it)
             const size_t text = strnlen((const char*)d, dn);  // (a refusal for the mods: the host's set after a 0)
             g_left_why = std::string((const char*)d, text), g_refused = true;
             g_refused_mods = text < dn ? std::string((const char*)d + text + 1, dn - text - 1) : std::string();
