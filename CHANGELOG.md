@@ -8,6 +8,9 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### Fixed
+- **Android guides show where the settings are now** (#1158, thanks @Filip722). The first-run touch hint and the
+  Android, GamePad and gyro guides point to the current Settings pages, and explain the touch buttons with a
+  controller and the two screens of the AYN Thor.
 - **GameCube save conversion no longer leaves saves that can't be finished** (#1151). HD moved some rewards (Triforce
   Chart chests, some Treasure Chart chests, the Hero's Charm, Mrs. Marie). The converter and setup now ask whether you
   get HD's reward now or collect it again, and `wwsave.py repair-gc` fixes saves converted earlier. Picto Box pictures
