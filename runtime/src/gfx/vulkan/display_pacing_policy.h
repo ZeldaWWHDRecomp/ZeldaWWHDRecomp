@@ -100,7 +100,9 @@ struct Policy {
     int64_t desired(int64_t now, int64_t interval) {
         const double ratio = period > 0 ? double(interval) / double(period) : 0;
         const int64_t k = std::llround(ratio);
-        if (!period || !grid || (!target && count < 16) || interval <= 0 || k < 1 || std::fabs(ratio - double(k)) > 0.1) {
+        // At one frame per refresh every refresh is a valid slot. Asking for a later one can
+        // keep the swapchain full and make interpolation skip frames while waiting for an image.
+        if (!period || !grid || (!target && count < 16) || interval <= 0 || k < 2 || std::fabs(ratio - double(k)) > 0.1) {
             last = 0; ++unpaced;
             return 0;
         }

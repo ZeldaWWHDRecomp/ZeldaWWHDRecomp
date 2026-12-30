@@ -1,10 +1,10 @@
 // VK_GOOGLE_display_timing for the TV swapchain (Android; every build with cmake WWHD_VK_SMOOTH):
 // - observation for the frame breakdown (frame_breakdown.h: fb_display rows) and the counter line
 //   "[vulkan display timing]" (WWHD_VK_STATS): on-screen intervals in refreshes;
-// - WWHD_VK_DISPLAY_PACING=bits (off by default): 1 each TV present asks for an on-screen time on the refresh grid,
-//   one frame interval after the previous frame's (display_pacing_policy.h); with 1: 2 one more swapchain image,
-//   4 adaptive latency target (half a refresh lower after 120 frames without a missed slot, half higher on a miss;
-//   without 4 only higher). WWHD_VK_DISPLAY_PACING_Q=0..1: the quantile of the unpaced latency it starts from
+// - WWHD_VK_DISPLAY_PACING bit 1 requests a time on the refresh grid when the TV frame interval spans multiple
+//   refreshes (display_pacing_policy.h). With bit 1 enabled, bit 2 adds one more swapchain image and bit 4
+//   lowers the latency target half a refresh after 120 frames without a miss. A miss raises it half a refresh.
+//   WWHD_VK_DISPLAY_PACING_Q=0..1 selects the starting quantile of the unpaced latency
 //   (default 0.5).
 // Without the extension (or off) nothing changes: the present chain is left as it is.
 // Off Android the source is checked first (display_timing_source.h; in Steam's Gaming Mode the extension comes from
