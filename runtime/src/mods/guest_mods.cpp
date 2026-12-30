@@ -2238,7 +2238,7 @@ void init() {
     // The effects a placed enemy needs that the room's own set lacks (enemy_effects.h, #1166). Allocated after
     // everything above, so those addresses in full save states stay as they were.
     if(world_actors)enemy_effects::install(config::game_dir+"/content/Common/Particle/Particle.szs",
-        mem::runtime_alloc(enemy_effects::kBufferBytes,16),enemy_effects::kBufferBytes,call_original,scenes_replaced_by,scenes_replace);
+        call_original,scenes_replaced_by,scenes_replace);
     // Native scene playback (story_native_wait_runtime.h): only with declared world scenes or the private
     // native-wait test; otherwise no declaration catalogue, session or log line.
     g_native_scenes=g_world_scenes||std::getenv("WWHD_TEST_NATIVE_WAIT");

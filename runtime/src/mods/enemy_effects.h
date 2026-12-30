@@ -22,9 +22,9 @@ using Bytes = std::vector<uint8_t>;
 Bytes merge(std::span<const uint8_t> room, const std::vector<std::span<const uint8_t>>& donors,
             const std::vector<uint16_t>& ids);
 
-// Hooks the game's room set creation. Reads the sets from `particle_szs` once; `buffer`/`size` is guest
-// memory for the merged set (one room set exists at a time).
-bool install(const std::string& particle_szs, uint32_t buffer, uint32_t size, void (*original)(Cpu*, uint32_t),
+// Hooks the game's room set creation. Reads the sets from `particle_szs` once and allocates guest memory for
+// the merged set (kBufferBytes; one room set exists at a time).
+bool install(const std::string& particle_szs, void (*original)(Cpu*, uint32_t),
              const std::function<std::string(uint32_t)>& owner,
              const std::function<void(uint32_t, void (*)(Cpu*))>& replace);
 inline constexpr uint32_t kBufferBytes = 0x40000;

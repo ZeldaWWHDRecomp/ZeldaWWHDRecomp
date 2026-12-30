@@ -87,14 +87,16 @@ void create_room_scene(Cpu* c) {
 
 }
 
-bool install(const std::string& particle_szs, uint32_t buffer, uint32_t size, void (*original)(Cpu*, uint32_t),
+bool install(const std::string& particle_szs, void (*original)(Cpu*, uint32_t),
              const std::function<std::string(uint32_t)>& owner,
              const std::function<void(uint32_t, void (*)(Cpu*))>& replace) {
     const char* off = std::getenv("WWHD_ENEMY_EFFECTS");  // =0: the room's own effects only (comparisons)
-    if ((off && *off == '0') || !buffer || !original || !owner(CreateRoomScene).empty()) return false;
+    if ((off && *off == '0') || !original || !owner(CreateRoomScene).empty()) return false;
+    const uint32_t buffer = mem::runtime_alloc(kBufferBytes, 16);
+    if (!buffer) return false;
     g_path = particle_szs;
     g_buffer = buffer;
-    g_size = size;
+    g_size = kBufferBytes;
     g_original = original;
     replace(CreateRoomScene, create_room_scene);
     return true;
