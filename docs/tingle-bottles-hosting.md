@@ -68,7 +68,7 @@ Run these in the server's folder, also while the server runs:
     $B ban ID             # bans the sender's key and address, deletes their bottles
     $B bans
     $B unban KEY_OR_ADDRESS
-    $B add Tetra "Ahoy" picture.jpg Windfall    # a bottle of your own (picture: JPEG up to 854x480)
+    $B add Tetra "Ahoy" picture.jpg Windfall    # a bottle of your own (picture: baseline, not progressive, JPEG up to 800x450)
 
 Look at `list pending` and `list reported` often: nothing notifies you. A ban holds a player's key and IP address.
 Someone determined can get new ones, so a public server still needs watching.

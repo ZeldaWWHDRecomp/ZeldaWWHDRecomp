@@ -136,11 +136,18 @@ bool Store::open(const Config& c, std::string& why) {
 
 std::string Store::path(const std::string& id) const { return dir + "/posts/" + id; }
 
-bool Store::load(const std::string& id, Stored& s) {
+bool Store::load(const std::string& id, Stored& s, bool picture) {
     if (!valid_id(id)) return false;
     std::ifstream f(path(id), std::ios::binary);
     if (!f) return false;
-    Bytes b((std::istreambuf_iterator<char>(f)), {});
+    f.seekg(0, std::ios::end);
+    const std::streamoff size = f.tellg();
+    f.seekg(0);
+    if (size < 0) return false;
+    // without the picture only the start is read: all before it (yeahs, 50 reports, the text) fits
+    constexpr std::streamoff kHeadMax = 0x10000;
+    Bytes b((size_t)(picture ? size : std::min(size, kHeadMax)));
+    if (!f.read((char*)b.data(), (std::streamsize)b.size())) return false;
     Reader r(b);
     if (r.u8() != 1) return false;
     s.approved = r.u8() != 0;
@@ -153,10 +160,17 @@ bool Store::load(const std::string& id, Stored& s) {
         const uint32_t by = r.u32();
         s.reports.push_back({by, read_str16(r, kReasonChars * 3)});
     }
-    return decode_post(r, s.post) && r.done() && s.post.id == id;
+    if (picture) {
+        if (!decode_post(r, s.post) || !r.done()) return false;
+        s.image_size = (uint32_t)s.post.image.size();
+    } else if (!decode_post_head(r, s.post, s.image_size) || (std::streamoff)(r.pos() + s.image_size) != size) {
+        return false;
+    }
+    return s.post.id == id;
 }
 
 bool Store::save(const Stored& s) {
+    if (s.image_size && s.post.image.empty()) return false;  // loaded without its picture
     Bytes b;
     Writer w(b);
     w.u8(1);
@@ -184,7 +198,10 @@ bool Store::remove(const std::string& id) {
     return valid_id(id) && fs::remove(path(id), e);
 }
 
-std::vector<Stored> Store::all() {
+std::vector<Stored> Store::all() { return scan(true); }
+std::vector<Stored> Store::heads() { return scan(false); }
+
+std::vector<Stored> Store::scan(bool pictures) {
     std::vector<Stored> out;
     std::error_code e;
     const uint64_t now = (uint64_t)std::time(nullptr);
@@ -192,7 +209,7 @@ std::vector<Stored> Store::all() {
     for (const auto& d : fs::directory_iterator(dir + "/posts", e)) ids.push_back(d.path().filename().string());
     for (const std::string& id : ids) {
         Stored s;
-        if (!load(id, s)) continue;
+        if (!load(id, s, pictures)) continue;
         if (now > s.post.date + (uint64_t)expire_days_ * 86400) {
             remove(id);
             continue;
@@ -358,6 +375,28 @@ bool Server::allow(const std::string& what, int per, int seconds) {
     return true;
 }
 
+// 10 wrong join secrets from an address within cfg_.wrong_secret_seconds; then right and wrong get one answer
+Server::Guess Server::guess(const std::string& ip, bool right) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    const auto expired = [&](int64_t t) { return now - t >= cfg_.wrong_secret_seconds; };
+    if (wrong_.size() > 20000) {  // a flood of addresses: forget expired ones, then those not locked out
+        for (auto it = wrong_.begin(); it != wrong_.end();) {
+            auto& t = it->second;
+            t.erase(std::remove_if(t.begin(), t.end(), expired), t.end());
+            it = t.empty() || (wrong_.size() > 15000 && t.size() < 10) ? wrong_.erase(it) : std::next(it);
+        }
+    }
+    if (const auto it = wrong_.find(ip); it != wrong_.end()) {
+        it->second.erase(std::remove_if(it->second.begin(), it->second.end(), expired), it->second.end());
+        if (it->second.size() >= 10) return Guess::kLocked;
+    }
+    if (right) return Guess::kRight;
+    wrong_[ip].push_back(now);
+    return Guess::kWrong;
+}
+
 void Server::serve(intptr_t fd, std::string ip) {
     Link link;
     link.adopt(fd);
@@ -398,14 +437,9 @@ bool Server::handle(Link& link, const Bytes& in, Bytes& out, Peer& peer) {
         const Bytes m = link.auth_bytes();
         if (!r.done() || !crypto::verify(key, m.data(), m.size(), sig)) return fail(out, "bad sign-in"), false;
         if (!cfg_.open) {
-            // wrong guesses are counted per address
-            if (!same_secret(secret, cfg_.secret)) {
-                allow("bad " + peer.ip, 10, 600);
-                return fail(out, "wrong join secret"), false;
-            }
-            std::lock_guard<std::mutex> lk(mu_);
-            auto it = rate_.find("bad " + peer.ip);
-            if (it != rate_.end() && it->second.size() >= 10) return fail(out, "too many wrong secrets; try later"), false;
+            const Guess g = guess(peer.ip, same_secret(secret, cfg_.secret));
+            if (g == Guess::kLocked) return fail(out, "too many wrong secrets; try later"), false;
+            if (g == Guess::kWrong) return fail(out, "wrong join secret"), false;
         }
         Store::Lock lock(store_);
         if (store_.banned(key, peer.ip)) return fail(out, "you are banned from this server"), false;
@@ -423,12 +457,22 @@ bool Server::handle(Link& link, const Bytes& in, Bytes& out, Peer& peer) {
     }
     if (!peer.authed) return fail(out, "sign in first"), false;
     const std::string who = to_hex(peer.key, 32);
+    Post sent;  // kPut: prepared before the lock, the rate limit before the costly picture work
+    if (type == Msg::kPut) {
+        if (!decode_submission(r, sent) || !r.done()) return fail(out, "the bottle can't be read");
+        if (!allow("post " + who, cfg_.posts_per_hour, 3600) || !allow("postip " + peer.ip, cfg_.posts_per_hour * 3, 3600))
+            return fail(out, "too many bottles this hour");
+        Bytes clean;
+        if (!sent.image.empty() && !sanitize_jpeg(sent.image.data(), sent.image.size(), clean))
+            return fail(out, "the picture can't be read or is too large");
+        sent.image.swap(clean);
+    }
     Store::Lock lock(store_);
     if (store_.banned(peer.key, peer.ip)) return fail(out, "you are banned from this server"), false;
     switch (type) {
         case Msg::kList: {
             std::vector<ListEntry> list;
-            for (const Stored& s : store_.all()) {
+            for (const Stored& s : store_.heads()) {
                 if (!s.approved || std::memcmp(s.key, peer.key, 32) == 0) continue;
                 list.push_back({s.post.id, s.post.author, s.post.yeahs});
                 if (list.size() == kListMax) break;
@@ -444,16 +488,7 @@ bool Server::handle(Link& link, const Bytes& in, Bytes& out, Peer& peer) {
             return true;
         }
         case Msg::kPut: {
-            Post p;
-            if (!decode_submission(r, p) || !r.done()) return fail(out, "the bottle can't be read");
-            Bytes clean;
-            if (!p.image.empty() && !sanitize_jpeg(p.image.data(), p.image.size(), clean))
-                return fail(out, "the picture can't be read or is too large");
-            p.image.swap(clean);
-            if (!allow("post " + who, cfg_.posts_per_hour, 3600) ||
-                !allow("postip " + peer.ip, cfg_.posts_per_hour * 3, 3600))
-                return fail(out, "too many bottles this hour");
-            auto all = store_.all();
+            auto all = store_.heads();
             const bool approved = !cfg_.needs_approval();
             const int pending = (int)std::count_if(all.begin(), all.end(), [](const Stored& s) { return !s.approved; });
             if (!approved && pending >= cfg_.max_pending) return fail(out, "the host has too many bottles to check");
@@ -464,7 +499,7 @@ bool Server::handle(Link& link, const Bytes& in, Bytes& out, Peer& peer) {
             uint8_t rnd[8];
             crypto::random_bytes(rnd, sizeof rnd);
             Stored s;
-            s.post = std::move(p);
+            s.post = std::move(sent);
             s.post.id = to_hex(rnd, sizeof rnd);
             s.post.date = (uint64_t)std::time(nullptr);
             s.post.author = peer.author;

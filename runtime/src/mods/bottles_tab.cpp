@@ -54,7 +54,10 @@ void draw() {
     }
     ImGui::InputText("Your name (10 letters)", g_name, sizeof g_name);
     if (ImGui::IsItemDeactivatedAfterEdit()) set_name(g_name);
-    if (ImGui::InputText("Server address", g_address, sizeof g_address)) g_asking = false, cancel_query();
+    if (ImGui::InputText("Server address", g_address, sizeof g_address)) {
+        g_secret[0] = 0;  // a secret belongs to one server: never send it to another one
+        g_asking = false, cancel_query();
+    }
     ImGui::InputText("Join secret (private servers)", g_secret, sizeof g_secret, ImGuiInputTextFlags_Password);
     if (ImGui::Button("Join this server...")) {
         trim(g_address);

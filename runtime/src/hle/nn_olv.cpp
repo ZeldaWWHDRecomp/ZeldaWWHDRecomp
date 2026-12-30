@@ -3,9 +3,11 @@
 // unavailable as before: nn::ac does not connect and nn::olv does not initialize.
 // The layout of nn::olv::DownloadedPostData (0xC208 bytes) follows Cemu (MPL-2.0),
 // src/Cafe/OS/libs/nn_olv/nn_olv_PostTypes.h; only the fields the game reads are filled.
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
+#include "../bottles/answer.h"
 #include "../hle/os_time.h"
 #include "../input.h"
 #include "../mods/bottles.h"
@@ -37,6 +39,7 @@ struct Upload {
     uint32_t callback = 0, callback_param = 0;  // ProcUI "acquired foreground", which the game registered
 } U;
 bool g_initialized;
+std::atomic<bool> g_unanswered{false};  // the letter prompt went away without an answer
 
 std::u16string read_u16(uint32_t a, int max) {
     std::u16string s;
@@ -105,13 +108,17 @@ void written(bool ok, const std::u16string& text) {
 
 void compose() {
     const auto st = client::status();
+#if WWHD_BOTTLES_TEST_ENV  // never in a player's build: it sends without the player typing
     if (const char* t = getenv("WWHD_BOTTLES_TEXT")) {  // tests
         std::u16string s;
         for (const char* p = t; *p; p++) s.push_back((unsigned char)*p);
         return written(true, s);
     }
+#endif
     std::u16string hint = b::to_u16("To " + st.server + ", run independently: it sees your text, picture and IP");
-    auto done = [](bool ok, std::u16string text) { written(ok, text); };
+    // a prompt replaced or closed without an answer must end the letter too (ProcUIProcessMessages)
+    g_unanswered = false;
+    auto done = b::answer_or_abandon([](bool ok, std::u16string text) { written(ok, text); }, g_unanswered);
     text_entry::Request r;
     r.hint = hint;
     r.max_len = b::kTextChars;
@@ -222,6 +229,7 @@ HLE(proc_ui, ProcUIRegisterCallback) {
 HLE(proc_ui, ProcUIProcessMessages) {
     bool sent = false;
     if (client::take_sent(sent)) finish(sent);
+    if (g_unanswered.exchange(false)) written(false, {});
     uint32_t callback = 0, param = 0;
     {
         std::lock_guard<std::mutex> lk(U.mu);

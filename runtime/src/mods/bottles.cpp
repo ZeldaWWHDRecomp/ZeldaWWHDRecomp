@@ -66,15 +66,19 @@ void load_locked() {
         for (std::string e; std::getline(in, e, ';');)
             if (const unsigned long n = std::strtoul(e.c_str(), nullptr, 10)) S.hidden.insert((uint32_t)n);
     }
+#if WWHD_BOTTLES_TEST_ENV  // never in a player's build: it contacts a server with no warning and no pinned key
     if (const char* e = getenv("WWHD_BOTTLES_SERVER")) {  // tests: joined, the server's key taken as it comes
         S.server = e, S.on = true, S.known[S.server] = "";
         if (const char* s = getenv("WWHD_BOTTLES_SECRET")) S.secret = s;
         if (const char* s = getenv("WWHD_BOTTLES_NAME")) S.name = clean_text(s, kNameChars);
     }
+#endif
 }
 // (locked)
 void save_locked() {
+#if WWHD_BOTTLES_TEST_ENV
     if (getenv("WWHD_BOTTLES_SERVER")) return;
+#endif
     std::string known, hidden;
     for (const auto& [a, k] : S.known) known += a + "|" + k + ";";
     for (uint32_t h : S.hidden) hidden += std::to_string(h) + ";";
@@ -91,7 +95,9 @@ void save_locked() {
 bool active_locked() { return S.on && !S.server.empty() && S.known.count(S.server); }
 
 std::string key_path() {
+#if WWHD_BOTTLES_TEST_ENV
     if (const char* e = getenv("WWHD_BOTTLES_IDENTITY")) return e;
+#endif
     return host::config_dir() + "/bottles-identity.key";
 }
 
@@ -297,13 +303,14 @@ Query query() {
     std::lock_guard<std::mutex> lk(S.mu);
     return S.query;
 }
-void join(const std::string& secret) {
-    std::string address, fingerprint;
+void join(const std::string& typed) {
+    std::string address, fingerprint, secret;
     {
         std::lock_guard<std::mutex> lk(S.mu);
         load_locked();
         if (!S.query.ok || S.query.joining) return;
         address = S.query.address, fingerprint = S.query.fingerprint;
+        if (!S.query.info.open) secret = typed;  // a public server gets no secret
         S.query.joining = true;
         S.query.join_why.clear();
     }
@@ -367,9 +374,8 @@ void report(const std::string& id, const std::string& reason) {
         if (ok) {
             std::lock_guard<std::mutex> lk(S.mu);
             S.reported.insert(id);
-        } else {
-            drop_if_refused(s);
         }
+        // (a refused report, e.g. "no such bottle", leaves the list; sign_in drops it if the player is refused)
         say(ok ? "reported to the server's host" : "the report was not sent: " + why);
     });
 }

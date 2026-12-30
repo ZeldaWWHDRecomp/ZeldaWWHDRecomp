@@ -45,6 +45,43 @@ bool shown(uint32_t c) {
     if ((c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)) return false;  // direction overrides
     return true;
 }
+// One baseline scan and nothing else: a progressive or multi-scan JPEG of a few hundred KB can take many seconds
+// to decode. The game's pictographs and our own re-encoding are baseline with a single scan.
+bool single_scan_baseline(const uint8_t* d, size_t n) {
+    size_t i = 2;
+    int frame = 0;  // components of the baseline frame header
+    for (;;) {
+        if (i + 1 >= n || d[i] != 0xFF) return false;
+        while (i + 1 < n && d[i + 1] == 0xFF) i++;  // fill bytes
+        if (i + 4 > n) return false;
+        const uint8_t m = d[i + 1];
+        const size_t len = (size_t)d[i + 2] << 8 | d[i + 3];
+        if (len < 2 || i + 2 + len > n) return false;
+        // headers only: tables, application data, comments, a restart interval, one SOF0, then the scan
+        if (m == 0xC0) {
+            if (frame || len < 8) return false;
+            frame = d[i + 9];
+        } else if (m == 0xDA) {
+            if (!frame || len < 3 || d[i + 4] != frame) return false;  // all components in this one scan
+            i += 2 + len;
+            break;
+        } else if (!(m == 0xC4 || m == 0xDB || m == 0xDD || m == 0xFE || (m >= 0xE0 && m <= 0xEF))) {
+            return false;
+        }
+        i += 2 + len;
+    }
+    // the scan's data: the next marker (other than restarts) must end the picture
+    while (i + 1 < n) {
+        if (d[i] != 0xFF || d[i + 1] == 0xFF) {
+            i++;
+            continue;
+        }
+        const uint8_t m = d[i + 1];
+        if (m == 0 || (m >= 0xD0 && m <= 0xD7)) i += 2;
+        else return m == 0xD9;
+    }
+    return false;
+}
 }  // namespace
 
 bool valid_text(const std::string& s, int max_chars) {
@@ -90,7 +127,7 @@ std::string clean_text(const std::string& s, int max_chars) {
 
 bool sanitize_jpeg(const uint8_t* d, size_t n, Bytes& out) {
     out.clear();
-    if (!d || n < 4 || n > kImageInMax || d[0] != 0xFF || d[1] != 0xD8) return false;
+    if (!d || n < 4 || n > kImageInMax || d[0] != 0xFF || d[1] != 0xD8 || !single_scan_baseline(d, n)) return false;
     int w = 0, h = 0, comp = 0;
     if (!stbi_info_from_memory(d, (int)n, &w, &h, &comp)) return false;
     if (w < 1 || h < 1 || w > kImageWidthMax || h > kImageHeightMax || (comp != 1 && comp != 3)) return false;
@@ -135,16 +172,24 @@ void encode_submission(const Post& p, Bytes& out) {
     w.u32((uint32_t)p.image.size());
     w.bytes(p.image.data(), p.image.size());
 }
-bool decode_submission(Reader& r, Post& p) {
+namespace {
+// everything up to the picture's bytes
+bool submission_head(Reader& r, Post& p, uint32_t& n) {
     p.name = read_str16(r, kNameChars * 3);
     p.text = read_str16(r, kTextChars * 3);
     p.topic = read_str16(r, kTopicChars * 3);
-    const uint32_t n = r.u32();
-    if (!r.ok() || n > kImageInMax || n > r.left()) return false;
+    n = r.u32();
+    return r.ok() && n <= kImageInMax && !p.name.empty() && valid_text(p.name, kNameChars) &&
+           valid_text(p.text, kTextChars) && valid_text(p.topic, kTopicChars) && !(p.text.empty() && !n);
+}
+}  // namespace
+
+bool decode_submission(Reader& r, Post& p) {
+    uint32_t n = 0;
+    if (!submission_head(r, p, n) || n > r.left()) return false;
     p.image.assign(r.here(), r.here() + n);
     r.skip(n);
-    return r.ok() && !p.name.empty() && valid_text(p.name, kNameChars) && valid_text(p.text, kTextChars) &&
-           valid_text(p.topic, kTopicChars) && !(p.text.empty() && p.image.empty());
+    return r.ok();
 }
 void encode_post(const Post& p, Bytes& out) {
     Writer w(out);
@@ -160,6 +205,14 @@ bool decode_post(Reader& r, Post& p) {
     p.author = r.u32();
     p.yeahs = r.u32();
     return decode_submission(r, p) && valid_id(p.id) && p.author != 0 && p.date < (1ull << 36);
+}
+bool decode_post_head(Reader& r, Post& p, uint32_t& image_size) {
+    p.id = read_str16(r, kIdChars);
+    p.date = r.u64();
+    p.author = r.u32();
+    p.yeahs = r.u32();
+    p.image.clear();
+    return submission_head(r, p, image_size) && valid_id(p.id) && p.author != 0 && p.date < (1ull << 36);
 }
 void encode_list(const std::vector<ListEntry>& l, Bytes& out) {
     Writer w(out);

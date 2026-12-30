@@ -36,7 +36,7 @@ void print(const Stored& s) {
     std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&t));
     std::printf("%s  %s  %s  reports:%zu yeah:%u  %s (%s)%s  %s\n", s.post.id.c_str(), when,
                 s.approved ? "shown  " : "waiting", s.reports.size(), s.post.yeahs, s.post.name.c_str(), s.ip.c_str(),
-                s.post.image.empty() ? "" : " [picture]", s.post.text.c_str());
+                s.image_size ? " [picture]" : "", s.post.text.c_str());
 }
 }  // namespace
 
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
     Store::Lock lock(store);
     Stored s;
     if (cmd == "list") {
-        for (const Stored& p : store.all()) {
+        for (const Stored& p : store.heads()) {
             if ((arg == "pending" && p.approved) || (arg == "reported" && p.reports.empty())) continue;
             print(p);
         }
@@ -91,7 +91,7 @@ int main(int argc, char** argv) {
             std::ifstream in(a[3], std::ios::binary);
             const Bytes raw((std::istreambuf_iterator<char>(in)), {});
             if (!sanitize_jpeg(raw.data(), raw.size(), s.post.image))
-                return std::fprintf(stderr, "the picture must be a JPEG of at most %dx%d\n", kImageWidthMax, kImageHeightMax), 1;
+                return std::fprintf(stderr, "the picture must be a baseline (not progressive) JPEG of at most %dx%d\n", kImageWidthMax, kImageHeightMax), 1;
         }
         Bytes wire;
         encode_submission(s.post, wire);
@@ -116,8 +116,10 @@ int main(int argc, char** argv) {
     }
     if (cmd == "unban") return store.unban(arg) ? 0 : (std::fprintf(stderr, "not banned\n"), 1);
     if (cmd == "approve" && arg == "all") {
-        for (Stored p : store.all())
-            if (!p.approved) p.approved = true, store.save(p), print(p);
+        for (const Stored& h : store.heads()) {
+            Stored p;
+            if (!h.approved && store.load(h.post.id, p)) p.approved = true, store.save(p), print(p);
+        }
         return 0;
     }
     if (cmd == "show" || cmd == "approve" || cmd == "delete" || cmd == "ban") {
@@ -140,7 +142,7 @@ int main(int argc, char** argv) {
             store.ban("key", to_hex(s.key, 32));
             store.ban("ip", s.ip);
             int n = 0;
-            for (const Stored& p : store.all())
+            for (const Stored& p : store.heads())
                 if (to_hex(p.key, 32) == to_hex(s.key, 32)) n += store.remove(p.post.id);
             std::printf("banned %s and %s; deleted %d bottle(s)\n", to_hex(s.key, 32).c_str(), s.ip.c_str(), n);
         }

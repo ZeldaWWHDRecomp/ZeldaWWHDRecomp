@@ -19,7 +19,7 @@ constexpr int kReasonChars = 200;
 constexpr size_t kIdChars = 22;
 constexpr size_t kImageInMax = 0x50000;   // the game's pictograph slot
 constexpr size_t kImageMax = 0x40000;     // a re-encoded picture on the wire and on disk
-constexpr int kImageWidthMax = 854, kImageHeightMax = 480;
+constexpr int kImageWidthMax = 800, kImageHeightMax = 450;  // HD's pictograph: a larger one may not fit the game
 constexpr size_t kListMax = 50;           // the game asks for up to 50 posts
 constexpr size_t kMessageMax = kImageMax + 4096;  // the largest message of a joined connection
 
@@ -46,7 +46,7 @@ std::string to_utf8(const std::u16string& s);
 // at most `max_chars` characters of text that valid_text accepts
 std::string clean_text(const std::string& s, int max_chars);
 
-// Decodes a JPEG (at most kImageInMax bytes and kImageWidthMax x kImageHeightMax) and encodes it again, so only
+// Decodes a single-scan baseline JPEG (at most kImageInMax bytes and kImageWidthMax x kImageHeightMax) and encodes it again, so only
 // pixels pass: no metadata, no unusual coding. False for anything else.
 bool sanitize_jpeg(const uint8_t* d, size_t n, Bytes& out);
 
@@ -56,6 +56,8 @@ bool decode_submission(online::proto::Reader& r, Post& p);
 // a submission plus id, date, author, yeahs: what a player receives
 void encode_post(const Post& p, Bytes& out);
 bool decode_post(online::proto::Reader& r, Post& p);
+// the same without the picture: `r` may end right after the picture's length, which goes to `image_size`
+bool decode_post_head(online::proto::Reader& r, Post& p, uint32_t& image_size);
 void encode_list(const std::vector<ListEntry>& l, Bytes& out);
 bool decode_list(online::proto::Reader& r, std::vector<ListEntry>& l);
 

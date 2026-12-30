@@ -43,6 +43,12 @@ Settings > Bottles says so).
 Settings > Bottles lists what you received, each with "Report to the operator" and "Hide this sender". Hiding is
 kept on your computer. Only the operator can delete a bottle or ban a player.
 
+## Decomp version
+
+Bottles hooks the game's JPEG decode request (02036474) so that a received pictograph can't hang the game. The hook
+is chosen when the game is built, so in the decomp version that one function runs as recompiled code instead of the
+decompiled one also while Bottles is off (the hook then only passes the call on).
+
 ## Limits
 
 No handwritten notes, comments or profile pages. The game asks for new bottles rarely (about every five minutes).
