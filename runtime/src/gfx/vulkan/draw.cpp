@@ -7561,6 +7561,9 @@ void packet_draw(const uint32_t* r, const native_draw::Packet& pk, uint32_t kind
     if (persisted && L.persist) L.persist->setsFor = R.submissionGeneration;
 #endif
     if (same && (mdiCandidate || rangeCandidate)) {  // a new batch, drawn with this instance's descriptor sets and offsets
+#if defined(WWHD_DECOMP_FAST)  // (a kept state's dynamic state: the batch flush sets none, another draw may have set its own)
+      if (persisted) pkpersist::dynamic_state(command_buffer(), *L.cap, r);
+#endif
       auto& B = mdiBatch;
       B.active = true;
       B.range = rangeCandidate;
