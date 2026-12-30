@@ -411,6 +411,11 @@ namespace story_props {
 void set_texture_apply(TextureApply){}
 bool texture_heap(uint32_t,uint32_t&,uint32_t&){return false;}
 }
+// placed enemies' effects (enemy_effects.h) read the game's files: none in the loader tests
+namespace enemy_effects {
+bool install(const std::string&,void(*)(Cpu*,uint32_t),const std::function<std::string(uint32_t)>&,
+             const std::function<void(uint32_t,void(*)(Cpu*))>&){return false;}
+}
 namespace story_particles {
 static unsigned configured=0;
 bool configure(Invoke,uint32_t,uint32_t,uint32_t){++configured;return true;}

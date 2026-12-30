@@ -2508,6 +2508,8 @@ add_executable(guest_actor_textures_test runtime/tools/guest_actor_textures_test
 target_include_directories(guest_actor_textures_test PRIVATE runtime/include runtime/src runtime/src/mods)
 target_compile_options(guest_actor_textures_test PRIVATE -UNDEBUG)
 add_test(NAME guest_actor_textures_native_contract COMMAND guest_actor_textures_test)
+add_executable(enemy_effects_test runtime/tools/enemy_effects_test.cpp runtime/src/mods/enemy_effects.cpp)
+add_test(NAME enemy_effects COMMAND enemy_effects_test)
 add_executable(story_particles_test runtime/tools/story_particles_test.cpp runtime/src/mods/story_particles.cpp runtime/src/guest_addr_identity.c)
 target_include_directories(story_particles_test PRIVATE runtime/include runtime/src)
 target_compile_options(story_particles_test PRIVATE -UNDEBUG)

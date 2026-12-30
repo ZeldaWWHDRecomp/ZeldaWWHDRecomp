@@ -100,6 +100,7 @@
 #include "native_texture_refresh.h"
 #include "story_props.h"
 #include "story_particles.h"
+#include "enemy_effects.h"
 #include "mod_hash.h"
 #include "story_item_buttons.h"
 #include "story_bag.h"
@@ -2234,6 +2235,10 @@ void init() {
         story_scenes::install(call_original,scenes_replaced_by,scenes_replace);
         LOG("[editor] scene previews: ready (new scenes play without a restart)");
     }
+    // The effects a placed enemy needs that the room's own set lacks (enemy_effects.h, #1166). Allocated after
+    // everything above, so those addresses in full save states stay as they were.
+    if(world_actors)enemy_effects::install(config::game_dir+"/content/Common/Particle/Particle.szs",
+        call_original,scenes_replaced_by,scenes_replace);
     // Native scene playback (story_native_wait_runtime.h): only with declared world scenes or the private
     // native-wait test; otherwise no declaration catalogue, session or log line.
     g_native_scenes=g_world_scenes||std::getenv("WWHD_TEST_NATIVE_WAIT");
