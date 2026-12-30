@@ -7,6 +7,19 @@ what is on `devel` and not released yet (also in the
 
 ## Next update
 
+### New
+- **Tingle Bottles through a server you choose (experimental, #1154).** **Settings › Bottles**: send and pick up
+  Tingle Bottles through a server that someone runs. It is off until you join one, no server is built in and there is
+  no public list; servers are run independently of this project. See [Tingle Bottles](docs/tingle-bottles.md), with
+  what has not been tested, and [hosting a server](docs/tingle-bottles-hosting.md). Desktop only.
+
+### Faster
+- **Android: interpolated 60 fps no longer settles at 46–48 fps on 60 Hz screens** (#1168, thanks @Filip722). This
+  pacing change also applies to the Steam Deck.
+- **Fewer stutters when new textures load** (#1172, thanks @Filip722) and **less HUD drawing work** (#1175, thanks
+  @Filip722) in the Vulkan decomp version.
+- **Less Vulkan recording work outside profiling** (#1176, thanks @Filip722).
+
 ### Fixed
 - **Short taps on the Android GamePad screen register** (#1159, thanks @Filip722). A quick tap on a second screen
   could be over before the game looked, so it did nothing.
