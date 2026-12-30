@@ -5,7 +5,8 @@ until you join one**. No server address is built in and there is no list of serv
 gave you.
 
 **Status: experimental.** Tried on macOS with two runs of the game and a server on the same computer: a text
-bottle sent from one was received, picked up and read in the other. Not tried: sending with a pictograph, typing
+bottle sent from one was received, picked up and read in the other. In the decomp version, receiving
+(with a pictograph) and sending a text bottle were tried the same way; a randomized game has not been run. Not tried: sending with a pictograph, typing
 the message by hand (the test supplied it), joining through Settings, Windows and Linux.
 
 > This server is run independently, not by the Wind Waker HD port project. Its operator is responsible for what is
@@ -21,8 +22,10 @@ keeps its key. If the key ever differs, the game refuses to connect.
 Restart the game after joining: received names and messages are drawn with a stand-in for the console's font that
 is chosen at launch.
 
-Desktop only (macOS, Windows, Linux). The Android build does not have it, nor do randomized games or the decomp
-version.
+Desktop only (macOS, Windows, Linux). The Android build does not have it. The decomp version has it. A randomized
+game has it if the randomizer left the 24 functions Bottles hooks exactly as in your original game; this is checked
+when the game is built (USA and EU; for JP there is no reference yet, so a randomized JP game does not have it, and
+Settings > Bottles says so).
 
 ## Privacy
 
