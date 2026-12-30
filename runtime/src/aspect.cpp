@@ -32,7 +32,7 @@
 #include "aspect_picto.h"
 #include "pane_name_filter.h"
 #include "shared_patch.h"
-#include "gfx/ayn_thor.h"
+#include "gfx/tall_gamepad.h"
 #include "mods/cemu_pack.h"
 #include "mods/cutscene_skip_host.h"
 #include "mods/play_context.h"
@@ -515,7 +515,7 @@ bool root_on_tv(uint32_t root) {
         if (e.root == root) return e.tv && (e.tv >= e.drc || game_frame() + 1 <= e.tv + 3);
     return true;  // not reported (yet): layouts are TV layouts unless seen on the GamePad
 }
-// True when the root is a GamePad (DRC) layout. Only the AYN Thor mode asks, and it does so after
+// True when the root is a GamePad (DRC) layout. Only tall-GamePad mode asks, and it does so after
 // the render thread has reported the root's target; before that a root is "not known to be DRC".
 bool root_on_drc(uint32_t root) {
     std::lock_guard<std::mutex> lk(g_root_mu);
@@ -607,7 +607,18 @@ uint32_t load_calc_ctx_for_thread(uint32_t root) {
 // Serializes concurrent TV and DRC painter passes (and CalculateMtx) on DRC/shared layout roots so
 // temporary DRC-pass recalculation never mutates mGlobalMtx/mTranslate/mScale while the TV painter
 // thread is mid-traversal on the same layout (e.g. MenuMap_00 during DemoFishMan).
+// Try-locks first so the uncontended/recursive path has zero scheduler overhead; if contended,
+// releases the guest core via BlockingScope while waiting so a preempted lock owner on the same
+// emulated core can always resume and unlock without deadlocking.
 std::recursive_mutex g_shared_draw_mu;
+std::unique_lock<std::recursive_mutex> lock_shared_draw() {
+    std::unique_lock<std::recursive_mutex> lk(g_shared_draw_mu, std::try_to_lock);
+    if (!lk.owns_lock()) {
+        BlockingScope b;
+        lk.lock();
+    }
+    return lk;
+}
 
 void set_root_tv(uint32_t root, uint32_t drawInfo, bool tv, bool drc) {
     std::lock_guard<std::mutex> lk(g_root_mu);
@@ -655,7 +666,7 @@ float g_last_pointer_ky = 0.0f;
 void sync_drc_pointer() {
     const uint32_t ptr = g_drc_pointer.load(std::memory_order_relaxed);
     if (!ptr) return;
-    const float ky = ayn_thor::drc_ky();
+    const float ky = tall_gamepad::drc_ky();
     std::lock_guard<std::mutex> lk(g_root_mu);
     if (std::fabs(ky - g_last_pointer_ky) > 0.0005f) {
         stf32(ptr + 0x1B0, -ky);
@@ -786,14 +797,14 @@ bool tree_has_rule(uint32_t pane, bool drc, int depth = 0) {
     if (depth > 24) return false;
     if (ld32(pane + kPaneParent) && rule_of(pane, drc) != nullptr) return true;
     uint32_t sentinel = pane + kPaneChildren;
-    for (uint32_t child = ld32(sentinel); child != sentinel; child = ld32(child))
+    for (uint32_t child = ld32(sentinel); child && child != sentinel; child = ld32(child))
         if (tree_has_rule(child, drc, depth + 1)) return true;
     return false;
 }
 
 thread_local uint32_t t_root = 0;   // layout root whose matrices are being computed
 thread_local bool t_anchor = false; // ... and it is a TV or DRC layout at another aspect ratio
-thread_local bool t_drc = false;    // ... specifically a GamePad DRC pass in AYN Thor mode
+thread_local bool t_drc = false;    // ... specifically a GamePad DRC pass in tall-GamePad mode
 thread_local float t_kx = 1.0f, t_ky = 1.0f;  // ... with these factors (TV or DRC), for its children
 // +1 while temporarily recomputing/drawing a shared TV+DRC root for its DRC-only DrawInfo pass;
 // -1 while restoring its TV matrices right after the DRC draw finishes.
@@ -842,8 +853,8 @@ static void calculate_aspect_pane(Cpu* c) {
         std::unique_lock<std::recursive_mutex> calc_lk;
         if (t_shared_drc_pass == 0) {
             save_calc_ctx(pane, c->r[4]);
-            if (ayn_thor::active() && (root_on_drc(pane) || root_last_drc(pane)))
-                calc_lk = std::unique_lock<std::recursive_mutex>(g_shared_draw_mu);
+            if (tall_gamepad::active() && (root_on_drc(pane) || root_last_drc(pane)))
+                calc_lk = lock_shared_draw();
         }
         uint32_t saveRoot = t_root;
         bool saveAnchor = t_anchor;
@@ -852,18 +863,18 @@ static void calculate_aspect_pane(Cpu* c) {
         t_root = pane;
         // Keep the GamePad pointer's Y scale synced with dynamic DRC aspect changes / save states.
         sync_drc_pointer();
-        // AYN Thor: DRC-only roots always anchor with DRC Vert+ factors (kx=1, ky=drc_ky).
+        // Tall GamePad mode: DRC-only roots always anchor with DRC Vert+ factors (kx=1, ky=drc_ky).
         // Shared TV+DRC roots normally compute TV matrices, and temporarily recompute with
         // t_shared_drc_pass = +1 only during their DRC-only DrawInfo draw pass (restored after).
         const bool drc = (t_shared_drc_pass > 0) ||
-                         (t_shared_drc_pass == 0 && ayn_thor::active() && root_on_drc(pane) && !root_on_tv(pane));
+                         (t_shared_drc_pass == 0 && tall_gamepad::active() && root_on_drc(pane) && !root_on_tv(pane));
         if (drc) {
-            kx = 1.0f; ky = ayn_thor::drc_ky();
+            kx = 1.0f; ky = tall_gamepad::drc_ky();
             static std::mutex mu;
             static std::unordered_map<std::string, int> seen;
             std::string nm(name_of(pane));
             std::lock_guard<std::mutex> lk(mu);
-            if (seen[nm]++ == 0) LOG("[ayn-thor] anchored DRC root '%s' (ky=%.3f)", nm.c_str(), ky);
+            if (seen[nm]++ == 0) LOG("[tall-gamepad] anchored DRC root '%s' (ky=%.3f)", nm.c_str(), ky);
         }
         t_drc = drc;
         t_kx = kx; t_ky = ky;  // the children use these, not the TV's
@@ -899,7 +910,8 @@ static void calculate_aspect_pane(Cpu* c) {
         if (const int part = mods::hud_part_of(pane); part >= 0) return calculate_hud_part(c, part, t_anchor, kx, ky, hkx, hky);
     }
     if (!t_anchor) {
-        if (parent == t_root || t_shared_drc_pass < 0 || c->r[5]) set_offset(pane, 0, 0);
+        if (parent == t_root || (tall_gamepad::raw_drc_ky() != 1.0f && (t_shared_drc_pass < 0 || c->r[5])))
+            set_offset(pane, 0, 0);
         f_028766CC_orig(c);
         return;
     }
@@ -941,7 +953,7 @@ static void calculate_aspect_pane(Cpu* c) {
         if (seen[key]++ == 0) LOG("[aspect] %s '%s' %.1f,%.1f x%.3f,%.3f -> %.1f,%.1f x%.3f,%.3f", scaled ? "stretched" : "moved",
                                   key.c_str(), tx, ty, sx, sy, nx, ny, nsx, nsy);
     }
-    if (parent == t_root || rule || t_shared_drc_pass < 0 || c->r[5])
+    if (parent == t_root || rule || (tall_gamepad::raw_drc_ky() != 1.0f && (t_shared_drc_pass < 0 || c->r[5])))
         offset_changed = set_offset(pane, nx - tx, ny - ty);
     if (moved || scaled || offset_changed) st8(pane + kPaneFlags, ld8(pane + kPaneFlags) | kPaneMtxDirty);  // recompute with the offsets
     if (moved) { stf32(pane + kPaneTrans, nx); stf32(pane + kPaneTrans + 4, ny); }
@@ -1051,10 +1063,10 @@ extern "C" void hook_02877100(Cpu* c) {
     // 60 fps (generated, framegen.h), FXAA before the HUD: the first layout on the TV picture ends its
     // scene (only while one of them is on; hud_layout.h)
     if (!ld32(pane + kPaneParent) && hud_layout::marked()) gx2::emit(gx2::OP_HUD_LAYOUT, {});
-    // (at 16:9 without AYN Thor only the player's own HUD layout asks which screen a layout is on)
-    if (original() && !ayn_thor::active() && !ld32(pane + kPaneParent) && mods::hud_parts_used())
+    // (at 16:9 without tall-GamePad mode only the player's own HUD layout asks which screen a layout is on)
+    if (original() && !tall_gamepad::active() && !ld32(pane + kPaneParent) && mods::hud_parts_used())
         gx2::emit(gx2::OP_LAYOUT_ROOT, {pane});
-    if (original() && !ayn_thor::active()) { plain ? f_02877100_orig(c) : button_glyphs::draw_pane(c, f_02877100_orig); return; }
+    if (original() && !tall_gamepad::active()) { plain ? f_02877100_orig(c) : button_glyphs::draw_pane(c, f_02877100_orig); return; }
     uint32_t parent = ld32(pane + kPaneParent);
     std::unique_lock<std::recursive_mutex> shared_draw_lk;
     if (!parent) {
@@ -1070,11 +1082,11 @@ extern "C" void hook_02877100(Cpu* c) {
 #endif
         const uint32_t drawInfo = c->r[4];
         gx2::emit(gx2::OP_LAYOUT_ROOT, {pane, drawInfo});
-        if (ayn_thor::active()) {
+        if (tall_gamepad::active()) {
             const bool want_drc = drawinfo_is_drc_only(drawInfo);
             const bool want_tv = drawinfo_is_tv_only(drawInfo);
             if (want_drc || root_on_drc(pane) || root_last_drc(pane))
-                shared_draw_lk = std::unique_lock<std::recursive_mutex>(g_shared_draw_mu);
+                shared_draw_lk = lock_shared_draw();
             const bool cur_drc = root_last_drc(pane);
             const bool need_drc_override = want_drc && !cur_drc && tree_has_rule(pane, true);
             const bool need_tv_override = want_tv && cur_drc;
@@ -1131,7 +1143,7 @@ extern "C" void hook_02877100(Cpu* c) {
 // divided by kx, ky) when the target is the TV picture (gx2_core.cpp OP_SET_PROJ_REGS)
 static thread_local int t_tag = 0;
 static void with_tv_projection(Cpu* c, void (*fn)(Cpu*)) {
-    if (aspect::original() && !ayn_thor::active()) { fn(c); return; }
+    if (aspect::original() && !tall_gamepad::active()) { fn(c); return; }
     t_tag++;
     fn(c);
     t_tag--;
@@ -1141,7 +1153,7 @@ bool tagged_projection() { return t_tag > 0; }
 void layout_root_target(uint32_t root, uint32_t drawInfo, bool tv, bool drc) {
     // The renderers know the TV's targets by their widened shape, so never at 16:9: there, by the size of the
     // colour target bound now (mmCB_COLOR0_TILE, mmCB_COLOR0_FRAG: its guest width and height, gx2_resources.cpp)
-    if (!ayn_thor::active() && original() && mods::hud_parts_used())
+    if (!tall_gamepad::active() && original() && mods::hud_parts_used())
         tv = hud_layout::tv_picture(gx2::regs()[0xA030] & 0xFFFF, gx2::regs()[0xA038]);
     set_root_tv(root, drawInfo, tv, drc);
 }
@@ -1156,7 +1168,7 @@ extern "C" void hook_028F8250(Cpu* c) { with_tv_projection(c, f_028F8250_orig); 
 
 // GamePad touch -> layout space. hdWidget_pointer_c::setScreen maps the raw touch surface onto
 // the layout the game was authored for (1280x720): mCenter = (width/2, height/2) and
-// mScale = (targetW/width, -targetH/height). The AYN Thor DRC layout is Vert+ (720*ky tall: the
+// mScale = (targetW/width, -targetH/height). On tall GamePad screens the DRC layout is Vert+ (720*ky tall: the
 // projection widens the visible canvas, the panes keep their coordinates), so the pointer's Y
 // must use that same height or touches drift towards the centre in proportion to |y|.
 extern "C" void hook_02001924(Cpu* c) {
@@ -1165,7 +1177,7 @@ extern "C" void hook_02001924(Cpu* c) {
     const bool is_drc_surface = (w == 1280.0f && h == 720.0f && tw == 1280.0f && th == 720.0f);
     if (is_drc_surface) {
         aspect::g_drc_pointer.store(c->r[3], std::memory_order_relaxed);
-        const float ky = ayn_thor::drc_ky();
+        const float ky = tall_gamepad::drc_ky();
         {
             std::lock_guard<std::mutex> lk(aspect::g_root_mu);
             aspect::g_last_pointer_ky = ky;
@@ -1177,7 +1189,7 @@ extern "C" void hook_02001924(Cpu* c) {
 
 // Sea-chart grid cell hit test (0x0267FFDC): tests point (r4) against cell (r3) bounds at +0x44..0x50.
 // Those bounds are in the grid pane's parent layout space (unscaled 73px cells), while the GamePad
-// pointer is in global Vert+ layout space. When L_Map_00 is scaled/offset on the AYN Thor DRC, convert
+// pointer is in global Vert+ layout space. When L_Map_00 is scaled/offset on a tall DRC screen, convert
 // the pointer into the grid pane's parent space for the duration of the hit test, then restore it.
 // Covers both hover/selection (f_0268010C) and tap-fuse picking (f_02682CA4).
 extern "C" void hook_0267FFDC(Cpu* c) {
@@ -1185,7 +1197,7 @@ extern "C" void hook_0267FFDC(Cpu* c) {
     static const bool trace = getenv("WWHD_TOUCH_TRACE") != nullptr;
     const uint32_t cell = c->r[3];
     const uint32_t point = c->r[4];
-    if (!ayn_thor::active() || !cell || !point) {
+    if (!tall_gamepad::active() || !cell || !point) {
         f_0267FFDC_orig(c);
         return;
     }
@@ -1215,7 +1227,7 @@ extern "C" void hook_0267FFDC(Cpu* c) {
 }
 
 // Recompute a sead::BoundBox2f scissor box (bottom-up framebuffer pixels) directly from an
-// N_Scissor_00 pane's live mGlobalMtx and mSize under the AYN Thor DRC Vert+ projection.
+// N_Scissor_00 pane's live mGlobalMtx and mSize under the tall-GamePad Vert+ projection.
 // The game's own scissor helpers sum local mTranslate (ignoring mGlobalMtx shift/scale) and map
 // layout Y via fb_h / 720 (ignoring drc_ky). Saves/restores the 4 box words around `orig` so the
 // hook stays stateless across save states and dynamic DRC window resizes.
@@ -1224,7 +1236,7 @@ static void with_drc_scissor_box(Cpu* c, uint32_t pane_off, uint32_t lyt_off, ui
     using namespace aspect;
     const uint32_t self = c->r[3];
     const uint32_t draw_param = c->r[4];
-    if (!ayn_thor::active() || !self || !draw_param) { orig(c); return; }
+    if (!tall_gamepad::active() || !self || !draw_param) { orig(c); return; }
     const uint32_t pane = ld32(self + pane_off);
     const uint32_t lyt_wrap = ld32(self + lyt_off);
     const uint32_t fb = ld32(draw_param + 0x08);
@@ -1258,7 +1270,7 @@ static void with_drc_scissor_box(Cpu* c, uint32_t pane_off, uint32_t lyt_off, ui
     const float hy = 0.5f * (std::fabs(m10) * pw + std::fabs(m11) * ph);
     if (hx <= 0.0f || hy <= 0.0f) { orig(c); return; }
 
-    const float ky = ayn_thor::drc_ky();
+    const float ky = tall_gamepad::drc_ky();
     const float sx = fb_w / lyt_w;
     const float sy = fb_h / (lyt_h * ky);
     const float min_x = std::clamp(fb_w * 0.5f + (tx - hx) * sx, 0.0f, fb_w);
@@ -1310,7 +1322,7 @@ extern "C" void site_0287714C(Cpu* c) {
     // Cached prompts/dialogue can be recorded in mono and replayed after 3D is
     // enabled. Keep their 2D identity in the list, independent of the mode at
     // recording time. Immediate original-aspect mono still needs no markers.
-    const bool scoped=gx2::recording_display_list()||!original()||stereo::requestedMode!=stereo::Off||ayn_thor::active();
+    const bool scoped=gx2::recording_display_list()||!original()||stereo::requestedMode!=stereo::Off||tall_gamepad::active();
     // Remember the decision until the matching return, even if the user changes
     // modes during DrawSelf.
     if(scoped||!t_layoutScopes.empty())t_layoutScopes.push_back(scoped);
@@ -1319,13 +1331,13 @@ extern "C" void site_0287714C(Cpu* c) {
     // The Pictobox and album display a captured photograph in this pane.
     // Its pixels, like the guest's saved photo, belong to one camera.
     const uint32_t photograph = name_of(pane) == "PF_Pictograph_00";
-    if (original() && !ayn_thor::active()) { gx2::emit(gx2::OP_LAYOUT_CONTENT, {0,1,photograph}); return; }
+    if (original() && !tall_gamepad::active()) { gx2::emit(gx2::OP_LAYOUT_CONTENT, {0,1,photograph}); return; }
     // content unless the pane or one of its parents has a rule (it may reach past the 16:9 region)
     // or the layout is placed at an actor
     uint32_t root = pane;
     for (int i = 0; i < 32 && ld32(root + kPaneParent); ++i) root = ld32(root + kPaneParent);
     const bool drc = (t_shared_drc_pass > 0) ||
-                     (t_shared_drc_pass == 0 && ayn_thor::active() && root_on_drc(root) && !root_on_tv(root));
+                     (t_shared_drc_pass == 0 && tall_gamepad::active() && root_on_drc(root) && !root_on_tv(root));
     bool content = true;
     for (uint32_t p = pane; p && content; p = ld32(p + kPaneParent)) {
         if (ld32(p + kPaneParent) ? rule_of(p, drc) != nullptr

@@ -105,7 +105,7 @@ extern "C" int __llvm_profile_write_file(void);
 #include "platform/host.h"
 #include "platform/perf_hint.h"
 #include "platform/gamepad_touch.h"
-#include "gfx/ayn_thor.h"
+#include "gfx/tall_gamepad.h"
 #include "platform/dual_display.h"
 #include "platform/touch_options.h"
 #include "runtime.h"
@@ -2450,9 +2450,9 @@ Java_org_wwhdrecomp_wwhd_GamePadDisplay_publishSurface(
   ++touchLayoutGeneration;
   input::set_touch(false, 0, 0);
   if (window && width > 0 && height > 0)
-    ayn_thor::set_runtime_drc_size(uint32_t(width), uint32_t(height));
+    tall_gamepad::set_runtime_drc_size(uint32_t(width), uint32_t(height));
   else
-    ayn_thor::set_runtime_drc_size(0, 0);
+    tall_gamepad::set_runtime_drc_size(0, 0);
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_wwhdrecomp_wwhd_GamePadDisplay_touch(
@@ -2470,7 +2470,7 @@ Java_org_wwhdrecomp_wwhd_GamePadDisplay_touch(
 }
 static void secondary_surface_lost() {
   R.drc.visible=false;gfx::g_has_drc_window=false;
-  ayn_thor::set_runtime_drc_size(0, 0);
+  tall_gamepad::set_runtime_drc_size(0, 0);
   int64_t generation;
   {
     std::lock_guard<std::mutex> guard(secondaryMutex);
@@ -4263,7 +4263,7 @@ void swap() {
     std::lock_guard<std::mutex> guard(secondaryMutex);
     // GamePad screen off: the TV stays on the main screen and the second one is released (issue #222)
     bool wanted = gfx::g_has_drc_window && dual_display::requested_swap && !gfx::drc_screen_off();
-    ayn_thor::set_drc_swapped(wanted);
+    tall_gamepad::set_drc_swapped(wanted);
     if (dual_display::active_swap.exchange(wanted) != wanted) {
       secondaryTouchBox = primaryTouchBox = {};
       ++touchLayoutGeneration;
@@ -4308,7 +4308,7 @@ void swap() {
         bool swapped = dual_display::active_swap;
         float w = swapped ? layerW : float(R.drc.width.load());
         float h = swapped ? layerH : float(R.drc.height.load());
-        gfx::Box box = (!swapped && ayn_thor::fill_drc_viewport())
+        gfx::Box box = (!swapped && tall_gamepad::fill_drc_viewport())
             ? gfx::Box{0.0f, 0.0f, w, h}
             : gfx::display_layout(w, h, nominal_width(drcScan), nominal_height(drcScan));
         std::lock_guard<std::mutex> guard(secondaryMutex);
@@ -6015,8 +6015,8 @@ static bool drc_window_point(float x, float y, float &tx, float &ty) {
   // the picture's size as the layout sees it (full internal resolution: dynamic resolution, dynres.h)
   const float sw = R.drc.scan ? nominal_width(R.drc.scan.get()) : 854.0f;
   const float sh = R.drc.scan ? nominal_height(R.drc.scan.get()) : 480.0f;
-  if (ayn_thor::fill_drc_viewport()) {
-    // AYN Thor: the DRC image fills the whole window (present.cpp), so touch maps
+  if (tall_gamepad::fill_drc_viewport()) {
+    // Tall GamePad mode: the DRC image fills the whole window (present.cpp), so touch maps
     // directly to window coords with no dead zones.
     const float wpx = float(pw), hpx = float(ph);
     if (wpx <= 0 || hpx <= 0) return false;

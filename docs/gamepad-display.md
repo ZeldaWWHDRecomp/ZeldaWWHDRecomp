@@ -91,7 +91,7 @@ black bars. A 16:9 output needs no extra background.
 
 ## Native tall GamePad layout (31:27)
 
-**Settings → Display → Native tall GamePad layout (31:27)** (also on the in-game
+**Settings → Picture → Native tall GamePad layout (31:27)** (also on the in-game
 Screen settings page; `WWHD_GAMEPAD_NATIVE_LAYOUT=0|1` overrides it for one launch)
 adapts the GamePad menus, maps, file select and touch input at runtime to fill
 tall ~31:27 secondary screens (such as the AYN Thor's `1240×1080` bottom display)

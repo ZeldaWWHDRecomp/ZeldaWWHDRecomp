@@ -3,7 +3,7 @@
 #include "controls_options.h"
 #include "gfx/display_modes.h"
 #include "gfx/gamepad_backdrop_options.h"
-#include "gfx/ayn_thor_options.h"
+#include "gfx/tall_gamepad_options.h"
 #include "gfx/auto_pip_options.h"
 #include "platform/touch_options.h"
 #include <mutex>
@@ -2182,8 +2182,8 @@ void r_picture_gamepad_bars() {
 }
 void r_picture_gamepad_native_layout() {
     bool v;
-    if (check("Native tall GamePad layout (31:27)", ayn_thor::enabled(), &v))
-        hostui::post([v] { ayn_thor::set_option(v); });
+    if (check("Native tall GamePad layout (31:27)", tall_gamepad::enabled(), &v))
+        hostui::post([v] { tall_gamepad::set_option(v); });
     help(s2::help_of("picture.gamepad_native_layout"));
 }
 void r_picture_one_screen() {
@@ -4820,7 +4820,7 @@ const RowValue kRowValues[] = {
 #endif
     // Picture
     WWHD_S2_BOOL("picture.gamepad_bars", gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed), gfx::gamepad_backdrop::set_option(on)),
-    WWHD_S2_BOOL("picture.gamepad_native_layout", ayn_thor::enabled(), ayn_thor::set_option(on)),
+    WWHD_S2_BOOL("picture.gamepad_native_layout", tall_gamepad::enabled(), tall_gamepad::set_option(on)),
     WWHD_S2_BOOL("picture.song_list", gfx::g_auto_song_list, gfx::auto_pip_options::set_option(on)),
     WWHD_S2_INT("picture.gamepad_view", hostui::drc_mode(), hostui::set_drc_mode(n)),
     WWHD_S2_BOOL("picture.show_gamepad", hostui::drc_shown(), hostui::show_drc(on)),

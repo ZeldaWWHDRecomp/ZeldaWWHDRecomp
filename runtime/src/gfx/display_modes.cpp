@@ -23,7 +23,7 @@
 //   WWHD_FULLSCREEN=0|1                  the TV window starts in full screen (1) or windowed (0), instead of as it
 //                                        was left (that session's full screen is not saved; 1 takes over the screen!)
 #include "display_modes.h"
-#include "ayn_thor.h"
+#include "tall_gamepad.h"
 #include "../platform/touch_buttons.h"
 
 #include <algorithm>
@@ -232,10 +232,10 @@ bool display_gamepad_state_needed() {
     // The mouse hosts: the pointer in the game's menus (issue #733)
     // Native tall DRC layout (31:27): needs Off-TV Play transitions so Off-TV stays 16:9 letterboxed
     return g_mode == kDrcAuto || (g_pause_view && (g_plus_at >= 0 || g_pause_restore >= 0)) || g_one_screen_off_tv.load(std::memory_order_relaxed) ||
-           g_watch_menus.load(std::memory_order_relaxed) || ayn_thor::wants_gamepad_ui_state();
+           g_watch_menus.load(std::memory_order_relaxed) || tall_gamepad::wants_gamepad_ui_state();
 }
 void display_gamepad_ui(GamePadUiState state) {
-    ayn_thor::set_drc_off_tv(state.off_tv || g_one_screen_off_tv.load(std::memory_order_relaxed));
+    tall_gamepad::set_drc_off_tv(state.off_tv || g_one_screen_off_tv.load(std::memory_order_relaxed));
     g_gamepad_ui = unsigned(state.available) | (unsigned(state.menu) << 1) |
         (unsigned(state.off_tv) << 2) | (unsigned(state.switching) << 3) | (unsigned(state.baton) << 4) |
         (unsigned(state.touch_menu) << 5);

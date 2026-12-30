@@ -1,4 +1,4 @@
-#include "gfx/ayn_thor_options.h"
+#include "gfx/tall_gamepad_options.h"
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -8,6 +8,17 @@
 namespace {
 std::map<std::string, std::string> preferences;
 unsigned writes = 0;
+
+void test_env(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value)
+        setenv(name, value, 1);
+    else
+        unsetenv(name);
+#endif
+}
 }
 namespace hostui {
 bool get(const char* key, std::string& value) {
@@ -22,12 +33,12 @@ void set(const char* key, const std::string& value) {
 }
 }
 int main() {
-    using namespace ayn_thor;
+    using namespace tall_gamepad;
 
     // Aspect-ratio gate: only 31:27-class tall displays activate Vert+ layout rules.
-    constexpr float kThorKy = 48.0f / 31.0f;
-    assert(std::fabs(compute_vert_ky(1240, 1080) - kThorKy) < 0.0005f);
-    assert(std::fabs(compute_vert_ky(620, 540) - kThorKy) < 0.0005f);
+    constexpr float kTallKy = 48.0f / 31.0f;
+    assert(std::fabs(compute_vert_ky(1240, 1080) - kTallKy) < 0.0005f);
+    assert(std::fabs(compute_vert_ky(620, 540) - kTallKy) < 0.0005f);
     assert(compute_vert_ky(1920, 1080) == 1.0f);  // 16:9
     assert(compute_vert_ky(854, 480) == 1.0f);    // 16:9 DRC
     assert(compute_vert_ky(1920, 1200) == 1.0f);  // 16:10 (ky=1.11)
@@ -38,13 +49,13 @@ int main() {
     assert(compute_vert_ky(620, 0) == 1.0f);
 
     // Preference persistence and WWHD_GAMEPAD_NATIVE_LAYOUT launch override.
-    unsetenv("WWHD_GAMEPAD_NATIVE_LAYOUT");
+    test_env("WWHD_GAMEPAD_NATIVE_LAYOUT", nullptr);
     set_enabled(false);
     load_options();
     assert(enabled() && writes == 0);
     set_runtime_drc_size(1240, 1080);
     assert(active() && wants_gamepad_ui_state() && fill_drc_viewport());
-    assert(std::fabs(drc_ky() - kThorKy) < 0.0005f);
+    assert(std::fabs(drc_ky() - kTallKy) < 0.0005f);
 
     set_option(false);
     assert(!enabled() && !active() && !wants_gamepad_ui_state() && !fill_drc_viewport());
@@ -54,16 +65,16 @@ int main() {
     load_options();
     assert(!enabled() && writes == 1);
 
-    setenv("WWHD_GAMEPAD_NATIVE_LAYOUT", "1", 1);
+    test_env("WWHD_GAMEPAD_NATIVE_LAYOUT", "1");
     load_options();
     assert(enabled() && writes == 1 && preferences.at(kSettingKey) == "0");
 
-    setenv("WWHD_GAMEPAD_NATIVE_LAYOUT", "0", 1);
+    test_env("WWHD_GAMEPAD_NATIVE_LAYOUT", "0");
     set_option(true);
     assert(enabled() && preferences.at(kSettingKey) == "1" && writes == 2);
     load_options();
     assert(!enabled() && writes == 2);
-    unsetenv("WWHD_GAMEPAD_NATIVE_LAYOUT");
+    test_env("WWHD_GAMEPAD_NATIVE_LAYOUT", nullptr);
     load_options();
     assert(enabled());
 

@@ -8,7 +8,7 @@
 namespace aspect::panes {
 struct Transform { float x, y, sx, sy; };
 
-// ---- How a TV (or AYN Thor DRC) layout's panes follow another screen shape. kx, ky: how many
+// ---- How a TV (or tall-GamePad DRC) layout's panes follow another screen shape. kx, ky: how many
 // times wider and taller the screen is than 16:9 (one of them is 1); 640*(kx-1) and 360*(ky-1) are
 // the extra half width and half height. Every rule below is written in those terms, so one table
 // holds at any aspect ratio.
@@ -79,7 +79,7 @@ struct PaneRule {
     Side side = Side::Top;
     float dx = 0.0f, dy = 0.0f;       // Rule::Offset / Rule::Scale
     float scale = 1.0f;               // Rule::Scale (uniform when scale_y == 0)
-    bool drc_only = false;            // only applied on a GamePad (DRC) layout in AYN Thor mode
+    bool drc_only = false;            // only applied on a GamePad (DRC) layout in tall-GamePad mode
     std::string_view not_parent = {}; // skipped when direct parent has this name
     float min_x = -1e9f;              // only while x >= min_x
     float max_x = 1e9f;               // only while x <= max_x
@@ -93,7 +93,7 @@ constexpr PaneRule frame(std::string_view n, Side s) { return {n, Where::Any, Ru
 constexpr PaneRule projected(std::string_view n, Where w = Where::RootChild) { return {n, w, Rule::Projected}; }
 constexpr PaneRule marker(std::string_view n) { return {n, Where::Any, Rule::Marker}; }
 
-// AYN Thor DRC-only rule helpers (never affect TV layouts at any aspect ratio).
+// Tall-GamePad (31:27) DRC-only rule helpers (never affect TV layouts at any aspect ratio).
 constexpr PaneRule drc_fill(std::string_view n) {
     return {n, Where::Any, Rule::Fill, {}, -1e9f, {}, {}, Side::Top, 0.0f, 0.0f, 1.0f, true};
 }
@@ -167,7 +167,7 @@ inline constexpr PaneRule kRules[] = {
     fill("P_OpeningPic_00"), fill("W_Wipe_00"), fill("P_BgPattern_00"), fill("W_Shutter_00"), fill("W_FadeWipe_00"),
     fill("W_FadeWipe_01"), fill("P_FadeWipe_00"),
 
-    // ---- AYN Thor GamePad (DRC-only) rules ----
+    // ---- Tall-GamePad (31:27) DRC-only rules ----
     // Full-height menu frames (MenuMap_00 1200x700 at 0,0; MenuItem_00 2480x700 at 640,0;
     // MenuMiiverse_00 1200x700 at 0,350; DungeonMap_00 1198x700 at 0,0).
     // DungeonMap_00 nests W_Base_00 and W_BaseGlowLine_00 under W_BaseEdgeShadow_00, so exclude
@@ -378,8 +378,8 @@ inline constexpr PaneRule kRules[] = {
 
 // The rule of a pane, nullptr for content (and for markers: is_marker). root_child: its parent is
 // the layout's root; leaf: no children; x, y: its translation; w, h: its scaled size;
-// has_child(name): whether it has a direct child of that name; drc: true for a DRC layout in AYN
-// Thor mode; parent_name: name of the pane's direct parent (for not_parent guards).
+// has_child(name): whether it has a direct child of that name; drc: true for a DRC layout in tall-
+// GamePad mode; parent_name: name of the pane's direct parent (for not_parent guards).
 template <class HasChild>
 const PaneRule* rule_for(std::string_view name, bool root_child, bool leaf, float x, float y, float w, float h,
                          HasChild&& has_child, bool drc = false, std::string_view parent_name = {}) {

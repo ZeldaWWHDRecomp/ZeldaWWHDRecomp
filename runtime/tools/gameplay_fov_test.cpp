@@ -18,6 +18,7 @@
 
 void log_msg(const char*, ...) {}
 namespace mem { uint32_t host_alloc(uint32_t, uint32_t) { return 0; } }
+namespace threads { void block_begin() {} void block_end() {} }
 namespace framegen { bool requested() { return false; } }  // 60 fps (generated): off in this test
 namespace hud_layout { bool marked() { return false; } }  // (no layout marker in this test)
 namespace gx2 {

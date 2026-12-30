@@ -6,7 +6,7 @@
 #include "background_shaders.h"
 #include "aspect.h"
 #include "aspect_panes.h"
-#include "ayn_thor.h"
+#include "tall_gamepad.h"
 #include "renderer.h"
 #include <chrono>
 extern "C" uint64_t g_shader_state_gen;  // gx2_core.cpp: bumped by shader-relevant register changes
@@ -3269,7 +3269,7 @@ void draw(const uint32_t* regs, uint32_t prim, uint32_t count, uint32_t indexTyp
     const bool custom_scissor = (sx > 0 || sy > 0 || ex < w || ey < h);
     if (aspect::content_clip() &&
         (target_aspect_factors(regs[mmCB_COLOR0_TILE] & 0xFFFF, regs[mmCB_COLOR0_FRAG], ax, ay) ||
-         (!custom_scissor && ayn_thor::target_factors(regs[mmCB_COLOR0_TILE] & 0xFFFF, regs[mmCB_COLOR0_FRAG], ax, ay))))
+         (!custom_scissor && tall_gamepad::target_factors(regs[mmCB_COLOR0_TILE] & 0xFFFF, regs[mmCB_COLOR0_FRAG], ax, ay))))
         aspect::panes::clip(w, h, ax, ay, sx, sy, ex, ey);
     if (ex <= sx || ey <= sy) { g_skip[SK_SCISSOR]++; return; }
     set_scissor_cached(enc, MTLScissorRect{sx, sy, ex - sx, ey - sy});

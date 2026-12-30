@@ -1,4 +1,4 @@
-// Tall secondary GamePad display mode (ayn_thor.h)
+// Tall secondary GamePad display mode (tall_gamepad.h)
 //
 // Adapts the Wii U GamePad (854x480, 16:9) to tall ~31:27 secondary displays
 // such as the AYN Thor (1240x1080 or 620x540) with no letterboxing and no
@@ -27,7 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace ayn_thor {
+namespace tall_gamepad {
 
 // Aspect-ratio gate around 31:27 (ky = 48/31 ~= 1.5484): wide enough to cover
 // 31:27 panels and nearby tall handheld screens while excluding 16:10 (1.11),
@@ -87,7 +87,7 @@ inline float env_override_ky(bool& has_override) {
                 cached = compute_vert_ky(uint32_t(sw), uint32_t(sh));
                 if (cached != 1.0f)
                     std::fprintf(stderr,
-                                 "[ayn-thor] DRC aspect %dx%d (env): ky=%.4f (Vert+; 1:1 elements preserved)\n",
+                                 "[tall-gamepad] DRC aspect %dx%d (env): ky=%.4f (Vert+; 1:1 elements preserved)\n",
                                  sw, sh, cached);
             } else {
                 cached = 1.0f;
@@ -106,10 +106,10 @@ inline void set_runtime_drc_size(uint32_t w, uint32_t h) {
     if (std::fabs(next - prev) > 0.005f) {
         if (next != 1.0f)
             std::fprintf(stderr,
-                         "[ayn-thor] DRC aspect %ux%u (runtime): ky=%.4f (Vert+; 1:1 elements preserved)\n",
+                         "[tall-gamepad] DRC aspect %ux%u (runtime): ky=%.4f (Vert+; 1:1 elements preserved)\n",
                          w, h, next);
         else
-            std::fprintf(stderr, "[ayn-thor] DRC runtime aspect reset to standard (ky=1.0000)\n");
+            std::fprintf(stderr, "[tall-gamepad] DRC runtime aspect reset to standard (ky=1.0000)\n");
     }
 }
 
@@ -186,4 +186,4 @@ inline bool target_factors(uint32_t w, uint32_t h, float& kx, float& ky) {
     return false;
 }
 
-}  // namespace ayn_thor
+}  // namespace tall_gamepad

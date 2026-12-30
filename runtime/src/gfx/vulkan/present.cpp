@@ -28,7 +28,7 @@
 #include "mods/mods.h"  // MoveHud: the run/swim boost's bar (draw_mod_overlay)
 #include "overlay/guest_hud.h"
 #include "gfx/display_modes.h"
-#include "gfx/ayn_thor.h"
+#include "gfx/tall_gamepad.h"
 #include "platform/dual_display.h"
 #include <algorithm>
 #include <array>
@@ -857,7 +857,7 @@ std::vector<ComposeQuad> screen_quads_mono(Screen& screen,VkExtent2D target,int&
  if(gfx::g_has_drc_window) {
   ComposeQuad q;q.image=source.scan.get();q.sourceLinear=source.scanSrgb;
   const auto display=scan_display_extent(source);
-  if(&source==&R.drc && !dual_display::active_swap && ayn_thor::fill_drc_viewport())
+  if(&source==&R.drc && !dual_display::active_swap && tall_gamepad::fill_drc_viewport())
    q.box={0,0,float(target.width),float(target.height)};
   else
    q.box=gfx::display_layout(float(target.width),float(target.height),float(display.width),float(display.height));
@@ -869,9 +869,9 @@ std::vector<ComposeQuad> screen_quads_mono(Screen& screen,VkExtent2D target,int&
   filter=currentPlan->filter;
   if(&screen==&R.drc) {
    ComposeQuad q;q.image=R.drc.scan.get();q.sourceLinear=R.drc.scanSrgb;
-   // AYN Thor: fill the DRC window fully (no letterbox); projection correction in gx2_core.cpp
+   // Tall GamePad mode: fill the DRC window fully (no letterbox); projection correction in gx2_core.cpp
    // keeps 1:1 element aspect ratio (circles stay circles).
-   if(ayn_thor::fill_drc_viewport())
+   if(tall_gamepad::fill_drc_viewport())
     q.box={0,0,float(target.width),float(target.height)};
    else
     q.box=gfx::display_layout(float(target.width),float(target.height),nominal_width(q.image),nominal_height(q.image));
@@ -1128,7 +1128,7 @@ std::optional<PresentImageDraw> prepare_present_image(Screen& screen,uint32_t im
  draw.sampler=linear?resources.linear:resources.nearest;draw.source=snapshot.view;
  draw.target=screen.images.at(imageIndex);draw.targetView=found->second.views.at(imageIndex);
  draw.oldLayout=screen.layouts.at(imageIndex);draw.extent=screen.swapExtent;
- bool fillDrc = (&screen == &R.drc && ayn_thor::fill_drc_viewport());
+ bool fillDrc = (&screen == &R.drc && tall_gamepad::fill_drc_viewport());
 #ifdef __ANDROID__
  fillDrc = fillDrc && !dual_display::active_swap;
 #endif
