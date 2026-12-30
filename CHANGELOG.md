@@ -23,6 +23,10 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Android: the game pauses after Home or screen sleep** (#1169, thanks @Filip722). Offline play and sound stop in
+  the background and texture memory can be freed there.
+- **Level editor: placed Wizzrobes' fire shows** (#1177, #1166), and the flight platform no longer has the minigame's
+  invisible outer walls.
 - **True 90/120 logic: doors and Link** (#1167). With Quick doors on, doors open again (#1160) and Link no longer
   passes through them afterwards (#1163). His hands no longer float off his arms (#1161, also at true 60), and walking
   out of water no longer makes him jump (#1164; the rarer jump on the way in is still open). Not tested on Windows.
