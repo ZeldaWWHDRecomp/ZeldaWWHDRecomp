@@ -23,7 +23,8 @@
 // the shield (issue #116, found and tested by GreenNaugahyde). The scenes themselves (actors,
 // events, cutscenes) keep running at normal speed, so no story event is shortened.
 //
-// Both act on full logic passes only (not on the 60 fps in-between passes) and in all 60 fps modes.
+// Both act on full logic passes only (not on the 60 fps in-between passes) and in all 60 fps modes. With true
+// 60/90/120 Hz logic (decomp build) each extra step is a whole 30 Hz step (t60::WholeStep).
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,9 @@
 #include "../interp.h"
 #include "turbo_steps.h"
 #include "runtime.h"
+#if WWHD_DECOMP
+#include "../t60/t60.h"
+#endif
 
 extern "C" {
 void f_025DE788_orig(Cpu* c);  // fpcEx_Handler
@@ -229,6 +233,9 @@ void after_execute(Cpu* c, uint32_t execute_fn) {
                 }
                 cleared = true;
             }
+#if WWHD_DECOMP
+            const t60::WholeStep whole;  // true 60: every extra step is a 30 Hz frame for every process
+#endif
             // (no fpcDt_Handler: process deletion stays once per frame, see turbo_steps.h, issue #61)
             const StepParts& kStep = kDoorStep;
             trace_due_deletes(kStep.deletion ? "extra step deletes" : "extra step leaves");
@@ -249,6 +256,9 @@ void after_execute(Cpu* c, uint32_t execute_fn) {
     // (also while Link walks into a house doorway with walk-through doors: walk_doors.cpp)
     if (fast_scenes() || walk_door_exit()) {
         for (int i = 0; i < kSceneExtra && overlap_active(); i++) {
+#if WWHD_DECOMP
+            const t60::WholeStep whole;
+#endif
             uint32_t ovl_req = ld32(kOverlap);
             uint32_t task = ovl_req ? ld32(ovl_req + kOvlpTask) : 0;
             if (task) call(c, f_025DF940, task);  // the overlap process: fade timers

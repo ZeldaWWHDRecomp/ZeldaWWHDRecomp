@@ -292,6 +292,21 @@ void request_n(int n) {
     g_requested.store(n, std::memory_order_relaxed);
 }
 uint64_t steps_run() { return g_steps_run.load(std::memory_order_relaxed); }
+WholeStep::WholeStep()
+    : dt_(wwhd_t60_dt), tick30_(wwhd_t60_tick30), first_(wwhd_t60_first), stepk_(wwhd_t60_stepk), steps_(wwhd_t60_steps) {
+    // test aid (A/B of issue #1160): WWHD_MOD_WHOLE_STEP=0 keeps the frame's step state
+    static const bool keep = [] { const char* e = getenv("WWHD_MOD_WHOLE_STEP"); return e && !strcmp(e, "0"); }();
+    if (keep) return;
+    wwhd_t60_dt = 1.0f;
+    wwhd_t60_tick30 = wwhd_t60_first = wwhd_t60_stepk = wwhd_t60_steps = 1;
+}
+WholeStep::~WholeStep() {
+    wwhd_t60_dt = dt_;
+    wwhd_t60_tick30 = tick30_;
+    wwhd_t60_first = first_;
+    wwhd_t60_stepk = stepk_;
+    wwhd_t60_steps = steps_;
+}
 int requested_n() {
     const int r = g_requested.load(std::memory_order_relaxed);
     return r ? r : g_selected;
