@@ -178,7 +178,7 @@ constexpr uint32_t kMaterialAt = 0x4C, kMaterialCount = 0x54;  // pane method ta
 constexpr uint32_t kLayoutRoot = 0x0C;                         // nw::lyt::Layout::mRoot (LYT_animframe.h)
 constexpr uint32_t kMaxPanes = 4096, kMaxMaterials = 8;
 uint32_t pmix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
-bool pobj(uint32_t a, uint32_t size) { return a >= 0x10000000u && a + size < 0x50000000u; }
+bool pobj(uint32_t a, uint32_t size) { return a >= 0x10000000u && uint64_t(a) + size < 0x50000000u; }
 struct PaneSnap {
     uint32_t pane, vtbl;
     uint8_t state[kPaneStateLen];
@@ -209,7 +209,7 @@ void rec_write(uint32_t pane, uint32_t ea, uint32_t value, uint8_t size, char ki
 void snap_pane(Cpu* c, uint32_t pane, PaneSnap& s) {
     s.pane = pane;
     s.vtbl = ld32(pane + kPaneVtbl);
-    for (uint32_t i = 0; i < kPaneStateLen; i++) s.state[i] = ld8(pane + kPaneState + i);
+    memcpy(s.state, ppc_ptr(pane + kPaneState), sizeof(s.state));
     s.nmat = 0;
     if (s.vtbl < 0x10000000u) return;
     g_replaying = true;
@@ -237,11 +237,13 @@ void snap_tree(Cpu* c, uint32_t pane, std::vector<PaneSnap>& out, uint32_t depth
 }
 void snap_frame(Cpu* c, PaneFrame& f) {
     const Cpu saved = *c;
-    f.layouts.clear();
     f.id = g_cur.id;
-    for (const LytMtx& m : g_cur.mtx) {
-        f.layouts.push_back({m.layout, {}});
-        snap_tree(c, ld32(m.layout + kLayoutRoot), f.layouts.back().panes, 0);
+    f.layouts.resize(g_cur.mtx.size());
+    for (size_t i = 0; i < g_cur.mtx.size(); i++) {
+        LayoutSnap& l = f.layouts[i];
+        l.layout = g_cur.mtx[i].layout;
+        l.panes.clear();  // keep the pane storage for the next snapshot
+        snap_tree(c, ld32(l.layout + kLayoutRoot), l.panes, 0);
     }
     *c = saved;
 }
@@ -286,7 +288,11 @@ bool show_pane(const PaneSnap& p, const PaneSnap& q, float t) {
 void restore_panes() {
     for (const LayoutSnap& l : g_pane_live.layouts)
         for (const PaneSnap& s : l.panes) {
+#ifdef WWHD_WRITE_WATCH
             for (uint32_t i = 0; i < kPaneStateLen; i++) st8(s.pane + kPaneState + i, s.state[i]);
+#else
+            memcpy(ppc_ptr(s.pane + kPaneState), s.state, sizeof(s.state));
+#endif
             for (uint32_t m = 0; m < s.nmat; m++) st32(s.mat[m], s.color[m][0]), st32(s.mat[m] + 4, s.color[m][1]);
         }
 }
