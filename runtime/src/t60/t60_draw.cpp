@@ -363,6 +363,31 @@ const bool g_hat_nc = [] {
 }();
 const uint32_t kPlayerPtr = GI(0x5B34);  // play + GI(0x5B34): the player actor (interp.cpp passlog)
 constexpr uint32_t kCLModel = 0x448;     // daPy_lk_c::mpCLModel
+// Link's hands model (#1161): mpHandsModel has one joint per hand pose (fist, sword grip, ...), and
+// daPy_lk_c::setDrawHandModel writes Link's hand matrix (his CL model's LHANDA / RHANDA joint) into the shown pose's
+// joint only. Which pose is shown is the newest step's, but he is drawn some steps behind it (and between frame ends by
+// the forms below): the hand floated off the arm, for N - 1 passes after a pose came back (its joint still held where the
+// hand was when last used) and on passes where his CL is redrawn and the hands were not. The pose joints written this
+// step are drawn as his CL's hand joints are drawn on this pass. Draw only. NC: WWHD_T60_HANDPOSE_NEGCTRL=1.
+constexpr uint32_t kHandsModel = 0xCF4;                 // daPy_lk_c::mpHandsModel
+constexpr uint32_t kHandJ[2] = {8, 12};                 // CL_JNT_CL_LHANDA_e, CL_JNT_CL_RHANDA_e
+const bool g_handpose_nc = [] {
+    const char* e = getenv("WWHD_T60_HANDPOSE_NEGCTRL");
+    return e && atoi(e) != 0;
+}();
+struct ClDrawn { uint64_t pass = ~0ull; uint32_t mtx = 0; std::vector<uint32_t> m; } g_cl_drawn;  // his CL as drawn
+void hand_pose(uint32_t model, uint32_t proc, const uint32_t* cur, uint32_t mtx, uint32_t n, uint32_t* out) {
+    if (g_handpose_nc || proc != ld32(kPlayInfo + kPlayerPtr)) return;
+    if (model == ld32(proc + kCLModel)) {
+        g_cl_drawn.pass = g_pass, g_cl_drawn.mtx = mtx, g_cl_drawn.m.assign(out, out + 12 * n);
+    } else if (model == ld32(proc + kHandsModel) && g_cl_drawn.pass == g_pass && g_cl_drawn.m.size() > 12 * kHandJ[1]) {
+        const uint32_t* cl = (const uint32_t*)ppc_ptr(g_cl_drawn.mtx);
+        for (uint32_t j = 1; j < n; j++)
+            for (const uint32_t k : kHandJ)
+                if (memcmp(cur + 12 * j, cl + 12 * k, 48) == 0)  // (a pose shown on this step)
+                    memcpy(out + 12 * j, g_cl_drawn.m.data() + 12 * k, 48);
+    }
+}
 constexpr uint32_t kHead = 15, kHatA = 26, kHatB = 27, kHatC = 28;  // CL_JNT_HEAD_JNT_e, CL_JNT_HATA..C_JNT_e
 constexpr uint32_t kHatJ[3] = {kHatA, kHatB, kHatC}, kHatP[3] = {kHead, kHatA, kHatB};  // (HATA under the head's frame)
 constexpr uint32_t kLMomi = 16, kRMomi = 17;            // CL_JNT_LMOMI_JNT_e / CL_JNT_RMOMI_JNT_e
@@ -935,6 +960,7 @@ bool model(uint32_t model, uint32_t jnt, uint32_t mtx, uint32_t n, double w, uin
             if (k.any) apply_carry(k, out, n);
         }
     }
+    hand_pose(model, proc, cur, mtx, n, out);
     log_draw(picture ? 'w' : 'm', proc, w, sa.first, sb.first, h.steps.back().first, f, interp::joints::word_f(out[3]),
              interp::joints::word_f(out[7]), interp::joints::word_f(out[11]), out, n);
     return true;
