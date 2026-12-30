@@ -11,6 +11,7 @@ template<class T> T handle(uintptr_t value) {
 }
 uintptr_t nextHandle = 100;
 uint32_t passCreates = 0, passDestroys = 0, framebufferCreates = 0, framebufferDestroys = 0;
+VkAttachmentLoadOp lastColorLoad{};
 bool failFramebuffer = false;
 VKAPI_ATTR VkResult VKAPI_CALL create_pass(VkDevice, const VkRenderPassCreateInfo* info,
         const VkAllocationCallbacks*, VkRenderPass* out) {
@@ -22,6 +23,8 @@ VKAPI_ATTR VkResult VKAPI_CALL create_pass(VkDevice, const VkRenderPassCreateInf
     assert(subpass.pColorAttachments[2].attachment == 1);
     assert(subpass.pDepthStencilAttachment->attachment == 2);
     assert(info->attachmentCount == 3);
+    lastColorLoad = info->pAttachments[0].loadOp;
+    assert(info->pAttachments[1].loadOp == lastColorLoad);
     for (uint32_t i = 0; i < 3; ++i) {
         const auto& attachment = info->pAttachments[i];
         const auto layout = i == 2 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -68,6 +71,10 @@ int main() {
         assert(cache.render_pass(formats, VK_ATTACHMENT_LOAD_OP_LOAD) == pass && passCreates == 1);
         const auto clearPass = cache.render_pass(formats, VK_ATTACHMENT_LOAD_OP_CLEAR);
         assert(clearPass != pass && passCreates == 2);
+        const auto discardPass = cache.render_pass(formats, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+        assert(discardPass != pass && discardPass != clearPass && passCreates == 3);
+        assert(lastColorLoad == VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+        assert(cache.render_pass(formats, VK_ATTACHMENT_LOAD_OP_DONT_CARE) == discardPass);
         // Pipeline workers and the recording thread share pass compatibility.
         std::thread worker([&] { for (int i = 0; i < 100; ++i)
             assert(cache.render_pass(formats, VK_ATTACHMENT_LOAD_OP_LOAD) == pass); });
@@ -112,7 +119,7 @@ int main() {
         cache.framebuffer(formats, key);
         assert(cache.framebuffers_created() == 5);
         cache.reset();
-        assert(framebufferDestroys == 5 && passDestroys == 2);
+        assert(framebufferDestroys == 5 && passDestroys == 3);
     }
-    assert(passDestroys == 2 && framebufferDestroys == 5); // Reset/destructor idempotence.
+    assert(passDestroys == 3 && framebufferDestroys == 5); // Reset/destructor idempotence.
 }

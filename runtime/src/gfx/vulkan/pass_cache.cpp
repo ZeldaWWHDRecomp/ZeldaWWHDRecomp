@@ -42,7 +42,8 @@ PassCaches::~PassCaches() { reset(); }
 VkRenderPass PassCaches::render_pass(const PassFormats& formats, VkAttachmentLoadOp colorLoad) {
   draw_locks::Guard locked(draw_locks::kSurfaces);  // (draw threads: a shared cache)
     validate_formats(formats);
-    if (colorLoad != VK_ATTACHMENT_LOAD_OP_LOAD && colorLoad != VK_ATTACHMENT_LOAD_OP_CLEAR)
+    if (colorLoad != VK_ATTACHMENT_LOAD_OP_LOAD && colorLoad != VK_ATTACHMENT_LOAD_OP_CLEAR &&
+        colorLoad != VK_ATTACHMENT_LOAD_OP_DONT_CARE)
         throw std::invalid_argument("unsupported render-pass colour load operation");
     std::lock_guard lock(renderPassMutex_);
     const RenderPassKey key{formats, colorLoad};
