@@ -429,9 +429,8 @@ extern uint64_t g_surface_epoch;
 // bumped whenever a surface cache gains, loses or swaps surfaces (texture invalidation's footprint index)
 extern uint64_t g_surface_set_gen;
 #ifdef WWHD_NATIVE_DRAW
-// surfaces.cpp: bumped with g_surface_epoch wherever a surface's image, size or place in the cache changes (made,
-// image destroyed or replaced, rescaled, restored, eye size, CPU copy, save-state reset); not by content uploads and
-// GPU writes. The J3D material cache (draw.cpp) holds its entries while it is unchanged.
+// Invalidate native draw state on changes to existing images, sizes or surface selection.
+// A first sampled texture at a new address in mono only advances g_surface_epoch and g_surface_set_gen.
 extern uint64_t g_surface_struct_gen;
 #endif
 #ifdef WWHD_DECOMP_FAST
