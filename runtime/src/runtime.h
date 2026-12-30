@@ -116,6 +116,9 @@ void park_sleep_until(std::chrono::steady_clock::time_point t,
                       bool precise = false, void (*before_resume)() = nullptr);
 
 // ---- save states (savestate.cpp) ----
+// Close the guest threads' park gate and give up the caller's core. This does not wait
+// for a consistent snapshot. Pair with thaw() even if another freeze owns the gate.
+bool request_freeze();
 // Freeze every other guest thread at a parked point; the caller (the game's main thread, between
 // frames) gives up its core meanwhile. False (and `busy` names the culprits) if they did not all
 // park within the timeout; thaw() must be called either way.

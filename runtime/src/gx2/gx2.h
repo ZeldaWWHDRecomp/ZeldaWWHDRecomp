@@ -35,6 +35,8 @@ bool next_step_time(std::chrono::steady_clock::time_point& at);
 void drop_step_slot();  // a logic pass more than a step late: the schedule starts anew
 int step_frames();      // 40 fps: frames the next logic step has before the one after it (1 or 2; 0: no slot)
 #ifdef __ANDROID__
+void set_app_backgrounded(bool backgrounded);
+void wake_for_background_trim();
 // The XR session first gates new presents, then waits for existing surface writes.
 void quiesce_quest_presentation();
 #endif

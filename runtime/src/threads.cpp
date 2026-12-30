@@ -1798,20 +1798,29 @@ static std::string thread_name(HostThread* t) {
     return (s.empty() ? std::string("?") : s) + "@" + buf;
 }
 
-bool quiesce(int timeout_ms, std::string& busy, int entry_mode, int entry_after_ms) {
+bool request_freeze() {
     HostThread* me = t_self;
     legacy_freeze_attempts.emplace_back();
     {
         std::lock_guard<std::mutex> l(g_frz_m);
         auto&claim=legacy_freeze_attempts.back();
         if(g_frozen||!g_freeze_ownership.claim(detail::FreezeKind::Legacy,freeze_owner_tag(),claim)){
-            busy="another freeze already owns the requester";return false;
+            return false;
         }
         g_frozen = true;g_freeze_success=false;
         g_frz_owner = me;
     }
     if (me) me->wst.store(kRequester);
     block_begin();  // the other threads on our core can run to their waits
+    return true;
+}
+
+bool quiesce(int timeout_ms, std::string& busy, int entry_mode, int entry_after_ms) {
+    if (!request_freeze()) {
+        busy = "another freeze already owns the requester";
+        return false;
+    }
+    HostThread* me = t_self;
     auto start = std::chrono::steady_clock::now();
     auto end = start + std::chrono::milliseconds(timeout_ms);
     for (;;) {
