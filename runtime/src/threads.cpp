@@ -2627,6 +2627,25 @@ static bool audio_threads_idle() {
     }
     return true;
 }
+// The two threads that render the game's audio buffers, both "JASThread": JAudio's audio thread (priority 2) and its
+// virtual DSP renderer (priority 11). The third one (priority 3) and the DVD thread may be busy during loads.
+static bool audio_mix_idle() {
+    std::lock_guard<std::mutex> lk(g_threads_mutex);
+    for (auto& [g, t] : g_threads) {
+        if (!t->started || t->exited || t->service || (t->prio != 2 && t->prio != 11)) continue;
+        std::string name = thread_name(t);
+        if (name.compare(0, 9, "JASThread") != 0) continue;
+        if (t->wst.load() != kParked) return false;
+        if (t->wait_kind == W_MSG_RECV) {
+            HQueue* q = g_queues.get(t->wait_obj);
+            std::lock_guard<std::mutex> ql(q->m);
+            if (!q->msgs.empty()) return false;
+        } else if (t->wait_kind != W_EVENT && t->wait_kind != W_SLEEPQ && t->wait_kind != W_SLEEP) {
+            return false;
+        }
+    }
+    return true;
+}
 bool audio_idle_wait(int max_us) {
     const auto t0 = std::chrono::steady_clock::now();
     // (one short park first: a callback's message is taken by its thread only once that thread has run)
@@ -2634,6 +2653,14 @@ bool audio_idle_wait(int max_us) {
     std::this_thread::sleep_for(std::chrono::microseconds(20));
     while (!audio_threads_idle()) {
         if (std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(max_us)) return false;
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+    return true;
+}
+bool audio_mix_wait(int max_us) {
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!audio_mix_idle()) {
+        if (std::chrono::steady_clock::now() - t0 >= std::chrono::microseconds(max_us)) return false;
         std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
     return true;
