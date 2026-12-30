@@ -19,6 +19,7 @@
 
 #include "../runtime.h"
 
+#include "../gx2/gx2.h"
 #include "../interp.h"
 #include "../interp_pacing.h"
 #include "core_choice.h"
@@ -311,11 +312,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_HeatGuardDevice_nativ
 }
 
 // Low memory (MemoryPressure.java): `level` is memory_trim::Level, `source` the Android trim level (or -1: the app's
-// own check of the system's free memory); the render thread frees at its next frame.
+// own check of the system's free memory). A paused game has no next frame to handle it.
 extern "C" JNIEXPORT void JNICALL Java_org_wwhdrecomp_wwhd_MemoryPressure_nativeTrim(JNIEnv*, jclass, jint level, jint source) {
     if (level <= memory_trim::kNone) return;
     LOG("[memory] trim requested: %s (Android level %d)", level >= memory_trim::kFull ? "full" : "light", int(source));
     memory_trim::request(level >= memory_trim::kFull ? memory_trim::kFull : memory_trim::kLight, source);
+    gx2::wake_for_background_trim();
 }
 
 // Memory above the system's low-memory line and the line itself, in MB (MemoryPressure.java, every 2 s in the

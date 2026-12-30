@@ -8,6 +8,9 @@
 #include "../no_destroy.h"
 #include "vsync_pacing.h"
 #include "../mods/fast_forward.h"
+#if defined(__ANDROID__) && WWHD_ONLINE
+#include "../mods/coop_net.h"
+#endif
 #include "../mods/mod_actor_shadow_proof.h"
 #include "../platform/host.h"
 #ifdef __APPLE__
@@ -90,6 +93,14 @@ static void note_frames_done();  // (drawoff c2 flip times, update_flips)
 using namespace Latte;
 
 namespace gx2 {
+
+#ifdef __ANDROID__
+static std::atomic<bool> g_backgrounded{false}, g_paused{false};
+void set_app_backgrounded(bool backgrounded) {
+    g_backgrounded.store(backgrounded);
+    if (!backgrounded) g_backgrounded.notify_all();
+}
+#endif
 
 // ---------------------------------------------------------------- register file and context states
 static uint32 g_regs[kNumRegs];
@@ -674,6 +685,18 @@ static std::vector<uint32>& g_q_work = g_q_work_store.value;
 static bool g_q_waiting = false;
 static uint64_t g_fence_issued = 0, g_fence_done = 0;
 
+#ifdef __ANDROID__
+static bool g_trim_when_idle = false;  // g_q_mutex
+void wake_for_background_trim() {
+    if (!g_paused.load()) return;
+    std::lock_guard lk(g_q_mutex);
+    g_trim_when_idle = true;
+    g_q_cv.notify_one();
+}
+#else
+static constexpr bool g_trim_when_idle = false;
+#endif
+
 static int64_t steady_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -725,7 +748,21 @@ static void render_thread_main() {
                     lk.lock();
                     if (gfx::depth_peek::wanted()) g_q_cv.wait_for(lk, std::chrono::microseconds(200));
                 }
-                g_q_cv.wait(lk, [] { return !g_q_pending.empty() || (!render_gate::closed() && gfx::depth_peek::wanted()); });
+                g_q_cv.wait(lk, [] { return !g_q_pending.empty() ||
+                    (!render_gate::closed() && (g_trim_when_idle || gfx::depth_peek::wanted())); });
+#ifdef __ANDROID__
+                if (g_q_pending.empty() && g_trim_when_idle) {
+                    g_trim_when_idle = false;
+                    lk.unlock();
+                    std::lock_guard ex(g_exec_mutex);
+                    if (g_paused.load() && !render_gate::closed()) {
+                        gfxvk::trim_memory_step();
+                        // No next frame will retire the images queued by the trim while paused.
+                        gfxvk::flush();
+                    }
+                    continue;
+                }
+#endif
                 if (g_q_pending.empty()) { lk.unlock(); continue; }  // woken for depth-peek answers: retire them
                 if (idle) rprof::add_idle(rprof::now_ns() - idle);
             }
@@ -1928,8 +1965,7 @@ static void ready_flip_before_resume() {
 
 // Hang watchdog: when the game has not swapped a frame for 3 s, log what the render thread and every
 // guest thread are doing (again every 15 s, at most 6 times per stall); the log file is written
-// line by line, so the dump survives a force-stop. WWHD_NO_WATCHDOG=1 turns it off. A legitimate
-// pause (the app in the background, a debugger) logs it too, at most 6 times.
+// line by line, so the dump survives a force-stop. WWHD_NO_WATCHDOG=1 turns it off.
 // Idea from SwitchWakerHD (thanks @Pulpparty / @depende3000).
 static std::atomic<uint64_t> g_watch_swaps{0};
 static void watchdog_thread() {
@@ -1941,6 +1977,13 @@ static void watchdog_thread() {
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         const auto now = std::chrono::steady_clock::now();
+#ifdef __ANDROID__
+        if (g_paused.load()) {
+            lastChange = now;
+            nextReport = now + std::chrono::seconds(3);
+            continue;
+        }
+#endif
         const uint64_t swaps = g_watch_swaps.load(std::memory_order_relaxed);
         if (swaps != lastSwaps) {
             if (reports) LOG("[watchdog] frames again after %.1f s", std::chrono::duration<double>(now - lastChange).count());
@@ -2360,6 +2403,21 @@ HLE(gx2, GX2SwapScanBuffers) {
         LOG("[gx2] frame %llu, %.1f swaps/s, swap interval %u", (unsigned long long)g_swap_count, 300 / s, g_swap_interval);
         if (getenv("WWHD_SCHED_STATS")) threads::report_sched();
     }
+#ifdef __ANDROID__
+    // Let guest workers (including AX callbacks) park after submitting this frame.
+    // The SDL and render threads stay live. Co-op must keep ticking.
+    if (!g_backgrounded.load()) return;
+#if WWHD_ONLINE
+    if (mods::coop::net::role() != mods::coop::net::Role::kOff) return;
+#endif
+    if (threads::request_freeze()) {
+        g_paused = true;
+        wake_for_background_trim();  // a trim may have arrived after the last swap
+        g_backgrounded.wait(true);
+        g_paused = false;
+    }
+    threads::thaw();
+#endif
 }
 HLE(gx2, GX2GetSwapStatus) {
     std::lock_guard<std::mutex> lk(g_flip_mutex);

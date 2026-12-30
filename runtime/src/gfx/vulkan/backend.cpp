@@ -2187,8 +2187,7 @@ static void make_swapchain(Screen &s) {
 }
 #ifdef __ANDROID__
 // Android destroys an app's surface when it goes to the background (Home, another app) and gives
-// it a new one when it comes back. Meanwhile nothing is presented (the game keeps running); then
-// the Vulkan surface and swapchain are created again for the window's new native surface.
+// it a new one when it comes back. Recreate the Vulkan surface and swapchain on return.
 static std::atomic<bool> surfaceLost{false}, surfaceRecreate{false};
 static void recover_primary_surface() {
   ++R.primarySurfaceLosses;
@@ -2237,12 +2236,15 @@ static bool SDLCALL lifecycle_watch(void *, SDL_Event *event) {
   if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND || event->type == SDL_EVENT_DID_ENTER_BACKGROUND) {
     if (!surfaceLost.exchange(true))
       LOG("[vulkan] app in the background: presentation paused");
+    // Last session above needs the game to run. Hidden setup runs need to keep drawing too.
+    if (!gfx::hidden::mode().hidden) gx2::set_app_backgrounded(true);
   } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
     LOG("[vulkan] app in the foreground: new presentation surface");
     // (the window may have reported itself minimized meanwhile); a hidden run (setup's models step under its
     // progress screen) stays unpresented (gfx/hidden_presentation.h)
     R.tv.visible = gfx::hidden::mode().presents();
     surfaceRecreate = true;
+    gx2::set_app_backgrounded(false);
   }
   return true;
 }
@@ -4099,7 +4101,7 @@ static void attach_gamepad_window() {
 // finished submissions beyond their first (each slot keeps the blocks its biggest frame needed, 32 MiB each; the
 // snapshot reuse caches never outlive a submission generation, and a retired slot's fence has completed), the compiled pipelines
 // no draw has taken yet, CPU textures unused for a while (full: all but the last few frames'), then free heap pages.
-static void trim_memory_step() {
+void trim_memory_step() {
   // test switch: WWHD_TEST_MEMORY_TRIM=f[,f..] asks for a full trim at those render frames (headless checks)
   static const std::vector<uint64_t> testFrames = [] {
     std::vector<uint64_t> frames;
@@ -6445,6 +6447,9 @@ static bool android_end_task() {
 // window only hides it (WWHD_NO_GAMEPAD=1 starts without it).
 // Settings > Quit Game ends the game the same way (hostui::quit: SDL_EVENT_QUIT).
 static void quit_game() {
+#ifdef __ANDROID__
+  gx2::set_app_backgrounded(false);  // let the game service the save even on a background quit
+#endif
   ss::save_last_session(1500);  // the "Last session" state (a few KB; skipped outside gameplay)
   audio::finish_dump();  // _Exit bypasses atexit handlers
   screenshot::finish();  // the screenshots taken are written first

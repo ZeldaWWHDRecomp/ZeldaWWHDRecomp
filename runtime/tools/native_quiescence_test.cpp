@@ -75,6 +75,15 @@ int main(){
  phase("registrar while the registry is pinned");
  HostThread newcomer;newcomer.guest=0x20060000;newcomer.initialized=true;std::atomic<bool>registered=false;std::thread registrar;
  {auto cap=threads::try_native_quiescence(&owner.cpu,ticket,20,why);assert(cap);registrar=std::thread([&]{assert(!t_self);std::lock_guard lock(g_threads_mutex);g_threads[newcomer.guest]=&newcomer;registered=true;});std::this_thread::sleep_for(std::chrono::milliseconds(3));assert(!registered&&cap->current(&owner.cpu));cap.reset();}registrar.join();assert(registered);remove(newcomer);restored(owner,before);
+ // A background pause closes the gate even with a service still running.
+ // It releases the game core without granting access to a save snapshot.
+ phase("background pause with a busy service");
+ service.wst=kRunning;
+ assert(threads::request_freeze());
+ assert(g_frozen&&!threads::owns_core(&owner,1)&&!threads::current_quiescence(&owner.cpu));
+ service.wst=kParked;
+ assert(!threads::current_quiescence(&owner.cpu));
+ threads::thaw();restored(owner,before);
  // Timeout on an actually running entry restores every Cpu byte, requester
  // state and original emulated core ownership without borrowing another freeze.
  phase("timeout restore and legacy quiesce");
