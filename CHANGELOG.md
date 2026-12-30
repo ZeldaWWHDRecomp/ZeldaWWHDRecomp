@@ -8,6 +8,8 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### Fixed
+- **No more green outline around the game on Android** (#1157, thanks @Filip722). Closing the keyboard with Enter
+  could leave a border around the whole picture.
 - **Android guides show where the settings are now** (#1158, thanks @Filip722). The first-run touch hint and the
   Android, GamePad and gyro guides point to the current Settings pages, and explain the touch buttons with a
   controller and the two screens of the AYN Thor.
