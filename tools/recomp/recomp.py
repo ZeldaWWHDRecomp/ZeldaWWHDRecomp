@@ -208,6 +208,20 @@ class Recompiler:
             if not os.path.isfile(self.online_hooks_file):
                 sys.exit("recomp.py --online-hooks: %s is missing" % self.online_hooks_file)
             hook_list.append(self.online_hooks_file)
+        # Tingle Bottles (bottles_*hooks.txt, also not hooks_*.txt). A randomized game gets them only if the
+        # randomizer left the hooked functions unchanged; without them Bottles is unavailable in that game.
+        self.bottle_hooks = True
+        if getattr(self.build, "randomizer", False):
+            from randomizer_compat import bottles_unchanged
+            self.bottle_hooks = bottles_unchanged(self.p.rpx, self.build.name)
+            print("Tingle Bottles: %s in this randomized game" % (
+                "available" if self.bottle_hooks else "not available (hooked functions differ or are not checked)"))
+        if self.bottle_hooks:
+            here = os.path.dirname(os.path.abspath(__file__))
+            for name in ["bottles_hooks.txt"] + ([] if decomp_hooks else ["bottles_font_hooks.txt"]):
+                if not os.path.isfile(os.path.join(here, name)):
+                    sys.exit("recomp.py: %s is missing" % os.path.join(here, name))
+                hook_list.append(os.path.join(here, name))
         if decomp_hooks:
             hostrt = os.path.join(os.path.dirname(os.path.abspath(__file__)), "decomp_hostrt_hooks.txt")
             if not os.path.isfile(hostrt):  # (read_hooks skips missing files: a release without it linked nothing)
@@ -639,6 +653,7 @@ class Recompiler:
                 f.write('    {0x%08Xu, 0x%08Xu, "%s", "%s", %d, %s},\n' % (s, addr, lib, name, kind == "f", fn))
             f.write("};\nconst unsigned g_recomp_import_count = %d;\n" % len(self.imports))
             f.write("const uint32_t g_recomp_entry_point = 0x%08Xu;\n" % self.p.entry)
+            f.write("const unsigned g_recomp_bottle_hooks = %d;\n" % self.bottle_hooks)
             self.write_build_map(f)
             if self.decomp_hooks_file:
                 self.write_decomp(f, outdir)

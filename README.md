@@ -11,6 +11,9 @@ platforms), with no Cemu runtime and no GPU command emulation.
 
 How it works and how it differs from running the game in Cemu: [docs/how-it-works.md](docs/how-it-works.md).
 
+Tingle Bottles through a server somebody hosts (experimental, little tested):
+[docs/tingle-bottles.md](docs/tingle-bottles.md), [hosting one](docs/tingle-bottles-hosting.md).
+
 The project has three parts:
 - **The port** (this repository): the recompiled game on macOS, Linux, Windows and Android, described below.
 - **The decompilation** ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): readable C++ source
