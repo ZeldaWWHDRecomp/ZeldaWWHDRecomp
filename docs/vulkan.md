@@ -945,7 +945,10 @@ On Android and the Steam Deck the renderer starts with (the normal build and the
   uses it on every device);
 - on the Steam Deck also even frame pacing, as on Android (`WWHD_INTERP_EVEN_PACING`);
 - Settings → Graphics → Advanced → "Smooth frame pacing" (on by default; applies after a restart):
-  display pacing (`WWHD_VK_DISPLAY_PACING=11`). Each TV frame asks the screen for its refresh
+  display pacing (`WWHD_VK_DISPLAY_PACING=11`). At one frame per refresh (60 fps on a 60 Hz screen),
+  CPU-side even pacing still runs. Each frame can use the next available refresh so a long startup
+  queue cannot set a lasting delay. When a frame spans multiple refreshes (60 fps on a 120 Hz
+  screen), each TV frame asks the screen for its refresh
   (`VK_GOOGLE_display_timing`), one frame interval after the previous frame's, at least the present
   call plus the measured present-to-screen time (`WWHD_VK_DISPLAY_PACING_Q`, default 0.5, of frames that
   asked for nothing). The TV swapchain gets one more image (bit 2) so that a frame waiting for its
