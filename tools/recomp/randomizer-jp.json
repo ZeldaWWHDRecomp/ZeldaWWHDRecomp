@@ -2,7 +2,7 @@
   "format": 3,
   "id": "twwhd-randomizer-jp-v0-1",
   "base_sha256": "91183a3dffade4931490ed143620ad4fe97cef5e1d24239ab4be215d1959de8f",
-  "hooks_sha256": "0578ce3e251baeec2e7d84b9b79b83bcbf80159af6ff41d02b89fc1e4ed4e252",
+  "hooks_sha256": "4e7ded0119242697ad02b36319e5cff03a188ab56bd14d10704e1f5e15e14946",
   "entry_point": 42904576,
   "imports_sha256": "a56776e8fbb6f29271fb2b5755e80eeb30e2b96555f45dfa30dd7bbb1679011e",
   "sections": [
@@ -197,6 +197,7 @@
     }
   ],
   "points": [
+    33560868,
     33612352,
     33613548,
     33615060,
@@ -601,9 +602,12 @@
     40206104,
     40208068,
     40215624,
+    40227596,
+    40373080,
     40383536,
     40383660,
     40403568,
+    40620168,
     40718076,
     40721176,
     40805628,
@@ -873,6 +877,13 @@
     }
   ],
   "functions": [
+    {
+      "start": 33560868,
+      "end": 33560940,
+      "sha256": [
+        "7e3ce691e6096f996a3dbeb9d4fe4c4a56e6d256f902df3dac548940fffa525a"
+      ]
+    },
     {
       "start": 33612352,
       "end": 33612532,
@@ -2611,6 +2622,20 @@
       ]
     },
     {
+      "start": 40227596,
+      "end": 40228472,
+      "sha256": [
+        "10217770aa10b7d7fbebc2a4ea52bb6688ff0fa9e508501852a13f3b4e5313e1"
+      ]
+    },
+    {
+      "start": 40373080,
+      "end": 40373152,
+      "sha256": [
+        "214adc0759e650583bbbb8542a3328726c0af80560def6f01555bb6a3e5a3ab7"
+      ]
+    },
+    {
       "start": 40383536,
       "end": 40383692,
       "sha256": [
@@ -2622,6 +2647,13 @@
       "end": 40403884,
       "sha256": [
         "43ec73a264bb773ff3de1ac6ca27d274d0285545db5a78233314ca618555802a"
+      ]
+    },
+    {
+      "start": 40620168,
+      "end": 40620852,
+      "sha256": [
+        "004d959c802db8e7cab4ce9de43633e7acae2f29b628532c95b3dea815152d7b"
       ]
     },
     {
@@ -3047,7 +3079,7 @@
   ],
   "minimum_function_hash_bytes": 64,
   "guard_sha256": [
-    "0a8b4d1317c9cd52b010423cfe963e27a13a207f0504adc0e89fe5b7d0553399",
-    "1cce08a24947eda4248de3579099c013e2867ba536db053dbf87f88c78523962"
+    "43a1edb7c99553ced97ed76d0c6921d1749fed562efc07c3e8c720998aa03070",
+    "4c091a7138da6cde4441270ab6d16850c75d1ad8abccb8efe272ff8bbc93cf1b"
   ]
 }
