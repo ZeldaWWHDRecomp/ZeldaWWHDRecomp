@@ -5738,7 +5738,10 @@ static void init_device(std::vector<const char *> extensions,
   merge_pipeline_worker_cache(VK_NULL_HANDLE);
   start_record_worker();
 #ifdef WWHD_VK_SMOOTH
-  if (record_worker_active()) { (void)record_mt::bits(); record_tokens::install(R.device); }  // (record_mt.h)
+  if (record_worker_active()) {
+    (void)record_mt::bits();
+    record_tokens::install(perf_enabled() || cpu_only_stats_enabled());
+  }
 #endif
   LOG("[vulkan record worker] %s", record_worker_active()
       ? "enabled: POD recording/submission; producer-owned pipeline state"
