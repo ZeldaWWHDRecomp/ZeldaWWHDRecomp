@@ -30,7 +30,7 @@ void reset_slot(uint32_t index, uint8_t generation, VkDevice device);
 // opcode 31 DefineSet replay (payload after the sub-opcode)
 void replay_define(const std::byte* bytes, size_t size, bool execute);
 // worker start: install the bind trampoline (bit 16 on)
-void install(VkDevice device);
+void install(bool collectStats);
 void report(double frames, char* out, size_t outSize);
 }  // namespace gfxvk::record_tokens
 #endif

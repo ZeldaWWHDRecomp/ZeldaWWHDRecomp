@@ -2456,15 +2456,19 @@ Java_org_wwhdrecomp_wwhd_GamePadDisplay_publishSurface(
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_wwhdrecomp_wwhd_GamePadDisplay_touch(
-    JNIEnv*, jclass, jfloat x, jfloat y, jboolean down, jboolean dragging, jlong generation) {
+    JNIEnv*, jclass, jfloat x, jfloat y, jboolean down, jboolean continuing, jlong generation) {
   std::lock_guard<std::mutex> guard(secondaryMutex);
   if (generation != secondaryGeneration || generation != activeSecondaryGeneration)
     return JNI_FALSE;
   if (dual_display::active_swap) return JNI_FALSE; // this surface is showing TV
   if (gfx::drc_screen_off()) return JNI_FALSE;     // GamePad screen released: no touches (#222)
-  if (!down) { input::set_touch(false, 0, 0); return JNI_TRUE; }
+  if (!down) {
+    if (continuing && !overlay::blocks_input()) input::end_gamepad_touch();
+    else input::set_touch(false, 0, 0);  // cancellation, lost pointer or menu
+    return JNI_TRUE;
+  }
   float tx, ty;
-  if (!gamepad_touch::map(secondaryTouchBox, x, y, dragging, tx, ty)) return JNI_FALSE;
+  if (!gamepad_touch::map(secondaryTouchBox, x, y, continuing, tx, ty)) return JNI_FALSE;
   input::set_touch(true, tx, ty);
   return JNI_TRUE;
 }
@@ -5743,7 +5747,10 @@ static void init_device(std::vector<const char *> extensions,
   merge_pipeline_worker_cache(VK_NULL_HANDLE);
   start_record_worker();
 #ifdef WWHD_VK_SMOOTH
-  if (record_worker_active()) { (void)record_mt::bits(); record_tokens::install(R.device); }  // (record_mt.h)
+  if (record_worker_active()) {
+    (void)record_mt::bits();
+    record_tokens::install(perf_enabled() || cpu_only_stats_enabled());
+  }
 #endif
   LOG("[vulkan record worker] %s", record_worker_active()
       ? "enabled: POD recording/submission; producer-owned pipeline state"

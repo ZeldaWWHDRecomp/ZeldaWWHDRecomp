@@ -56,6 +56,11 @@ int main() {
         p.set_period(11'111'111);
         assert(p.desired(4000 * kMs, kFrame) == 0 && p.unpaced == 1);
     }
+    {  // A full queue at startup must not delay subsequent frames at 60 fps on a 60 Hz screen.
+        Policy p = measured(60 * kMs);
+        p.set_period(16'666'667);
+        assert(p.desired(4000 * kMs, kFrame) == 0 && p.unpaced == 1);
+    }
     {  // paced frames do not feed the latency estimate (their earliest time is the refresh before the asked one);
        // a missed slot raises the target by half a refresh; the adaptive bit lowers it after a clean window
         Policy p = measured(15 * kMs);

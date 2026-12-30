@@ -177,6 +177,12 @@ elseif(EXISTS "${GEN_DIR}/online_hooks.txt")
                       "or recompile without --online-hooks")
 endif()
 
+# Tingle Bottles through a server a player chooses (docs/tingle-bottles.md): in the desktop builds, off until the
+# player joins one; wwhd-bottle-server and its test are built with it
+if(NOT ANDROID)
+  add_subdirectory(server/bottles)
+endif()
+
 add_library(gamecode STATIC ${GEN_SOURCES} ${GEN_DIR}/table.c ${GEN_DIR}/imports.c)
 target_include_directories(gamecode PUBLIC runtime/include ${GEN_DIR})
 # exact FP semantics: no contraction into FMA, no fast-math; PowerPC integer arithmetic wraps
@@ -317,6 +323,9 @@ endif()
 # strong HLE definitions replace the generated weak import stubs.
 file(GLOB RUNTIME_SOURCES CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/*.c runtime/src/hle/*.cpp runtime/src/mods/*.cpp runtime/src/motion/*.cpp
                                             runtime/src/overlay/*.cpp runtime/src/editor/*.cpp runtime/src/remote_pad/*.cpp)
+if(ANDROID)  # Tingle Bottle servers are desktop only
+  list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/(mods/bottles[a-z_]*|hle/nn_olv)\\.cpp$")
+endif()
 if(NOT WWHD_ONLINE)  # online co-op (runtime/src/mods/coop_*.cpp)
   list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/mods/coop_[a-z_]*\\.cpp$")
 endif()
@@ -429,6 +438,14 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
   target_link_libraries(wwhd PRIVATE ${CMAKE_DL_LIBS})
 endif()
 target_link_libraries(wwhd PRIVATE gamecode cemu_latte wwhd_gcmodel imgui ZLIB::ZLIB Threads::Threads)
+if(NOT ANDROID)
+  target_link_libraries(wwhd PRIVATE wwhd_bottles_core)
+  # test runs only: WWHD_BOTTLES_SERVER joins with no warning, WWHD_BOTTLES_TEXT sends without typing
+  option(WWHD_BOTTLES_TEST_ENV "Tingle Bottles test variables (never for players)" OFF)
+  if(WWHD_BOTTLES_TEST_ENV)
+    target_compile_definitions(wwhd PRIVATE WWHD_BOTTLES_TEST_ENV=1)
+  endif()
+endif()
 if(WWHD_ONLINE)  # online co-op through a server (runtime/src/mods/coop_net_server.cpp)
   target_link_libraries(wwhd PRIVATE wwhd_online_proto)
 endif()
@@ -2228,6 +2245,7 @@ target_compile_options(classic_tact_test PRIVATE -UNDEBUG)
 add_test(NAME classic_tact COMMAND classic_tact_test)
 if(Python3_Interpreter_FOUND)
   add_test(NAME repair_medli COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/savegame/repair_medli_test.py")
+  add_test(NAME gc_rewards COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/savegame/gc_rewards_test.py")
   add_test(NAME medli_scenario_evidence COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/runtime/tools/medli_scenario_test.py")
 endif()
 # Guest mod loader metadata validation; synthetic tables, no game files.

@@ -5,6 +5,42 @@ release: [Releases](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases)
 what is on `devel` and not released yet (also in the
 [development build](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/releases/tag/devel-build)).
 
+## Next update
+
+### New
+- **Tingle Bottles through a server you choose (experimental, #1154).** **Settings › Bottles**: send and pick up
+  Tingle Bottles through a server that someone runs. It is off until you join one, no server is built in and there is
+  no public list; servers are run independently of this project. See [Tingle Bottles](docs/tingle-bottles.md), with
+  what has not been tested, and [hosting a server](docs/tingle-bottles-hosting.md). Desktop only.
+
+### Faster
+- **Android: interpolated 60 fps no longer settles at 46–48 fps on 60 Hz screens** (#1168, thanks @Filip722). This
+  pacing change also applies to the Steam Deck.
+- **Fewer stutters when new textures load** (#1172, thanks @Filip722) and **less HUD drawing work** (#1175, thanks
+  @Filip722) in the Vulkan decomp version.
+- **Less Vulkan recording work outside profiling** (#1176, thanks @Filip722).
+- **Less GPU time per frame in Vulkan** (#1170, thanks @Filip722), **fewer redundant redraws** in the Vulkan decomp
+  version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
+
+### Fixed
+- **True 90/120 logic: doors and Link** (#1167). With Quick doors on, doors open again (#1160) and Link no longer
+  passes through them afterwards (#1163). His hands no longer float off his arms (#1161, also at true 60), and walking
+  out of water no longer makes him jump (#1164; the rarer jump on the way in is still open). Not tested on Windows.
+- **A Vulkan synchronisation error on the render-pass path** (#1171, thanks @Filip722).
+- **The Android GPU driver guide matches how the driver and caches behave** (#1173, thanks @Filip722).
+- **Short taps on the Android GamePad screen register** (#1159, thanks @Filip722). A quick tap on a second screen
+  could be over before the game looked, so it did nothing.
+- **No more green outline around the game on Android** (#1157, thanks @Filip722). Closing the keyboard with Enter
+  could leave a border around the whole picture.
+- **Android guides show where the settings are now** (#1158, thanks @Filip722). The first-run touch hint and the
+  Android, GamePad and gyro guides point to the current Settings pages, and explain the touch buttons with a
+  controller and the two screens of the AYN Thor.
+- **GameCube save conversion no longer leaves saves that can't be finished** (#1151). HD moved some rewards (Triforce
+  Chart chests, some Treasure Chart chests, the Hero's Charm, Mrs. Marie). The converter and setup now ask whether you
+  get HD's reward now or collect it again, and `wwsave.py repair-gc` fixes saves converted earlier. Picto Box pictures
+  are now carried over, and the Sail and Wind Waker no longer stay on item buttons. Partly based on Federico Trimboli's
+  ww-gc2hd.
+
 ## v0.6.3
 
 An update to v0.6.2: co-op for up to four players (early version), a new Settings layout, a movable HUD, GamePads on Android and Linux phones and handhelds, portable save state sync, and many graphics, performance and controls fixes.

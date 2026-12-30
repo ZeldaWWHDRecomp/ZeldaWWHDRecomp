@@ -34,11 +34,17 @@ PreparedPass prepare_pass(PassCaches& cache, const VkRenderingInfo& info, const 
         assert(attachment.imageLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         assert(pass.layouts[i] == attachment.imageLayout);
         assert(attachment.storeOp == VK_ATTACHMENT_STORE_OP_STORE && !attachment.resolveImageView && !attachment.pNext);
-        // DONT_CARE (full-screen passes that write every pixel, e.g. the 60 fps (generated) passes)
-        // becomes LOAD: a valid stronger operation, and the render-pass cache keeps LOAD/CLEAR only.
-        const auto op = attachment.loadOp == VK_ATTACHMENT_LOAD_OP_DONT_CARE ? VK_ATTACHMENT_LOAD_OP_LOAD : attachment.loadOp;
-        if (haveLoad && load != op) throw std::invalid_argument("mixed pass colour load operations");
-        load = op; haveLoad = true;
+        // A discard-only pass may have a write-only barrier. Only promote DONT_CARE
+        // to LOAD when another active colour attachment needs the shared load.
+        const auto op = attachment.loadOp;
+        if (!haveLoad) load = op;
+        else if (load != op) {
+            if ((load == VK_ATTACHMENT_LOAD_OP_LOAD && op == VK_ATTACHMENT_LOAD_OP_DONT_CARE) ||
+                (load == VK_ATTACHMENT_LOAD_OP_DONT_CARE && op == VK_ATTACHMENT_LOAD_OP_LOAD))
+                load = VK_ATTACHMENT_LOAD_OP_LOAD;
+            else throw std::invalid_argument("mixed pass colour load operations");
+        }
+        haveLoad = true;
         prepared.clears[clearCount++] = attachment.clearValue;
     }
     if (info.pDepthAttachment) {

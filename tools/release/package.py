@@ -49,6 +49,7 @@ TOOL_FILES = [
     "tools/recomp/builds.py",
     "tools/recomp/randomizer_compat.py",
     "tools/recomp/randomizer-usa.json",
+    "tools/recomp/randomizer-bottles.json",
     "tools/recomp/randomizer-eu.json",
     "tools/recomp/randomizer-jp.json",
     "tools/rando/places.py",  # the spoiler map's places from the player's own stage files
@@ -77,6 +78,8 @@ TOOL_FILES = [
     "tools/story_mods/actor_animation.py",  # original skeletal clips in the native format
     "tools/savegame/gc2hd.py",
     "tools/savegame/wwsave.py",
+    "tools/savegame/gc_rules.py",
+    "tools/savegame/gcpicture.py",
     "tools/savegame/README.md",
 ]
 INSTALLER_FILES = [
@@ -168,6 +171,7 @@ VENDORED_LICENSES = {
     "ImGuizmo (MIT)": "runtime/third_party/imguizmo/LICENSE",
     "metal-cpp (Apache-2.0)": "runtime/third_party/metal-cpp/LICENSE.txt",
     "SMAA (MIT)": "runtime/third_party/smaa/LICENSE.txt",
+    "ww-gc2hd (MIT)": "tools/savegame/LICENSE.ww-gc2hd",
     "AMD FidelityFX SDK, FSR 3 (MIT)": "runtime/third_party/fsr3/LICENSE.txt",
     "xxHash (BSD-2-Clause)": "runtime/third_party/xxhash/LICENSE",
 }
@@ -715,10 +719,11 @@ def main():
         copy(os.path.join(ROOT, rel), os.path.join(pkg, rel))
     copy_shader_template(ROOT, pkg)
     for hp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp"))):
+        # bottles_hooks.txt: Tingle Bottles (recomp.py adds it for the original game builds)
         # online_hooks.txt: recomp.py --online-hooks (a release with online co-op)
         # decomp_only_* and decomp_hostrt_hooks.txt: the decomp version's translation in setup (recomp.py --decomp-hooks;
         # without the host runtime list the runtime's hostrt hooks miss their originals f_X_orig at the link)
-        if re.match(r"(decomp_only_|decomp_hostrt_|online_)?hooks.*\.txt$", hp):
+        if re.match(r"(decomp_only_|decomp_hostrt_|online_|bottles_|bottles_font_)?hooks.*\.txt$", hp):
             copy(os.path.join(ROOT, "tools", "recomp", hp), os.path.join(pkg, "tools", "recomp", hp))
     # the address maps of the builds the port can be made from (tools/recomp/builds.py, docs/builds.md)
     for bp in sorted(os.listdir(os.path.join(ROOT, "tools", "recomp", "builds"))):

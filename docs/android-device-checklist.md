@@ -94,6 +94,10 @@ adb shell dumpsys display
   Android version available, starting with API 33 and the current target/API 36.
   Check 16 KiB page-size hardware when available. Record failures without lowering
   the target SDK, using root or replacing the execution design.
+- [ ] Tap Search in Settings and dismiss the keyboard with hardware Enter
+  (`adb shell input keyevent ENTER`). Check that the D-pad still moves between
+  settings and no focus outline surrounds the game after closing Settings.
+  Repeat with Android Back and check the sticks in gameplay.
 
 ## Pause, heat, battery and interrupted work
 

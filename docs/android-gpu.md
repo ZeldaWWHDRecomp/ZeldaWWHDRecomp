@@ -125,10 +125,13 @@ select and remove actions. Installation uses Android's document picker and a bou
 cache copy; no broad storage permission. Selection applies on restart. The package parser accepts
 AdrenoTools schemaVersion 1 metadata and root-level arm64 ELF shared libraries, validates minimum
 API, and reuses the existing ZIP reader's traversal/symlink/size/CRC checks. Each successful install
-gets a unique identity, so two versions with identical names cannot share their pipeline cache.
-Removing an inactive driver deletes its default cache; the active driver requires a system-driver
-restart before removal. Explicit debug cache overrides are keyed by their requested path inside the same private
-driver directory, so removal deletes them too. Desktop override paths keep their existing behavior.
+gets a unique identity. Switch to the system driver and restart before removing an active driver.
+
+Normal launches use the shared `shader-prebuild/live` directory. The Vulkan pipeline cache filename
+depends on the vendor ID, device ID and `pipelineCacheUUID`. Two installs with the same Vulkan
+identity can reuse a live cache. Removing a driver leaves these live files in place. It deletes the
+install's private cache directory, used for the fallback path when no cache directory is set and
+for explicit `WWHD_VK_PIPELINE_CACHE` file overrides on Android.
 
 libadrenotools is pinned to `8fae8ce254dfc1344527e05301e43f37dea2df80`, including its upstream
 liblinkernsbypass submodule. Both BSD-2-Clause notices ship in APK assets/licenses. Four upstream
@@ -140,8 +143,7 @@ the selected driver's vkCreateAndroidSurfaceKHR, including recreated windows.
 A persistent probing marker is written before loading the selected library. It clears after
 120 rendered TV frames. An unfinished marker on the next launch clears selection and displays a
 system-driver fallback message, covering both crashes and hangs terminated by the user/OS.
-Immediate load failures also fall back. The driver remains loaded for process lifetime. Pipeline
-caches use installed identity plus the existing Vulkan device/driver UUID validation. TU_DEBUG is
+Immediate load failures also fall back. The driver remains loaded for process lifetime. TU_DEBUG is
 left at the user's existing value: no global gmem policy is imposed without device measurements.
 
 Compared with the fork, this reuses our loader, surface lifecycle, ZIP parser and deferred upload
@@ -154,12 +156,17 @@ state separate from Android JNI. It does not copy the fork's renderer or introdu
 | Android arm64 native build (stub-generated game entry points) | PASS |
 | Android debug APK Java/resources/native packaging | PASS with Studio JBR; release artifact guard PASS (23 files checked) |
 | GitHub branch CI | 09eb00b: Android/Linux/Windows PASS (final implementation plus measurements) |
-| Snapdragon installation, custom-driver loading and surface/presentation | Untested; requires physical device |
-| Real-driver crash/hang recovery and cache behavior | Untested; state machine tested on host only |
+| AYN Thor, Android 13, Adreno 740 (`4f4152aa`) | Stock and Turnip presented on both screens. Turnip completed the 120-frame probe. |
+| Interrupted startup on the Thor | Force-stopped during a second Turnip probe. The next launch cleared the selection and marker and loaded the system driver. |
+| Live pipeline caches on the Thor | Same vendor and device IDs, different pipeline cache UUIDs and separate `vk-*.bin-rp` files after restart. |
 
-rhemfur can validate a real Snapdragon device after merge. Physical-device follow-up should cover
-system/Turnip selection, package install/remove, 120-frame success and termination before frame
-120, restart fallback notice, rotation/window recreation and driver-specific pipeline caches.
+To check which driver actually loaded, look for `[vulkan diagnostics]` in the startup log.
+On the Thor, [Turnip 27.0.0-R2](https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/tag/v39)
+reported `driverName=Turnip driverInfo=Mesa 27.0.0-devel (git-2648b2059f) driverID=18` even though
+the numeric driver version printed as `26.99.99`. Stock reported Qualcomm `512.676.53` (driver ID 8).
+
+The Thor test staged a host-validated package in a private app install. The Android picker,
+selection and removal UI, visible fallback notice and rotation/window recreation still need checking.
 No game files, generated game code, saves or screenshots are committed.
 
 CI evidence: [initial Android](https://github.com/ZeldaWWHDRecomp/ZeldaWWHDRecomp/actions/runs/37810597403),

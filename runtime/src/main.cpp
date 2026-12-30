@@ -14,6 +14,7 @@
 #include <mutex>
 #include <csignal>
 #include <filesystem>
+#include "mods/bottles.h"
 #include "guest_addr.h"
 #include "mods/guest_mods.h"
 #include "mods/code_mods.h"
@@ -634,6 +635,9 @@ int main(int argc, char** argv) {
     crash_context::initialize();
     editor_ui::register_tab();  // the world editor's Editor tab (only with --editor)
     randomizer_tab::register_tab();  // Settings > Randomizer (randomized games made in setup)
+#ifndef __ANDROID__
+    mods::bottles::ui::register_tab();  // Settings > Bottles (Tingle Bottle servers)
+#endif
 #if WWHD_ONLINE
     mods::coop::settings_ui::register_tab();  // Settings > Online (online co-op)
     mods::coop::emotes::register_overlay();

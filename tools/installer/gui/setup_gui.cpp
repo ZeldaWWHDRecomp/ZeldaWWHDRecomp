@@ -507,6 +507,8 @@ struct App {
     int save_kind = 0;  // 0 none, 1 HD folder, 2 GameCube .gci, 3 earlier installation, 4 another folder
     std::string save_path, save_msg;
     bool confirm_replace = false;
+    bool import_replace = false;   // the last GameCube import was allowed to replace
+    std::string save_choice;       // places of a GameCube save that need a choice (problem "choice")
 
     // log
     std::vector<std::string> log;
@@ -982,6 +984,8 @@ static void handle_reply(const J& ev) {
             go(Screen::Done);
         } else if (ev.str("problem") == "exists") {
             A.confirm_replace = true;
+        } else if (ev.str("problem") == "choice") {
+            A.save_choice = ev.str("message");
         } else {
             A.save_msg = ev.str("message");
         }
@@ -1956,8 +1960,10 @@ static void screen_error() {
     }
 }
 
-static void send_import(bool replace) {
+static void send_import(bool replace, const char* resolve = nullptr) {
+    A.import_replace = replace;
     std::string r = replace ? ",\"replace\":true" : "";
+    if (resolve) r += std::string(",\"resolve\":\"") + resolve + "\"";
     if (A.save_kind == 3) request("import_existing", r.empty() ? "" : r.substr(1));
     else if (A.save_kind == 4) request("import_existing", "\"path\":" + jstr(A.save_path) + r);
     else request("import_save", std::string("\"kind\":") + (A.save_kind == 2 ? "\"gc\"" : "\"hd\"") + ",\"path\":" +
@@ -1985,7 +1991,7 @@ static void screen_save() {
         ImGui::Indent();
         if (button("Choose .gci file...##gc")) choose_file("save", gci, 2);
         if (!A.save_path.empty()) ImGui::SameLine(), ImGui::TextUnformatted(base_name(A.save_path).c_str());
-        muted("Items, progress, songs and charts are carried over (tools/savegame/gc2hd.py).");
+        muted("Items, progress, songs, charts and pictures are carried over (tools/savegame/gc2hd.py).");
         ImGui::Unindent();
     }
     if (A.save_kind == 4) {
@@ -2009,6 +2015,26 @@ static void screen_save() {
         }
         ImGui::SameLine();
         if (button("Keep my save", ImVec2(160, 0))) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (!A.save_choice.empty()) ImGui::OpenPopup("Moved rewards");
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetIO().DisplaySize.x * 0.85f, 0));
+    if (ImGui::BeginPopupModal("Moved rewards")) {
+        ImGui::TextWrapped("%s", A.save_choice.c_str());
+        ImGui::Spacing();
+        ImGui::TextWrapped("Keep what you did and get HD's reward for those places now, or reset them and "
+                           "collect HD's reward in the game? Nothing is taken from you either way.");
+        const char* resolve = nullptr;
+        if (button("Keep, give the rewards", ImVec2(0, 0), true)) resolve = "done";
+        ImGui::SameLine();
+        if (button("Do them again")) resolve = "replay";
+        ImGui::SameLine();
+        bool cancel = button("Do not import");
+        if (resolve) send_import(A.import_replace, resolve);
+        if (resolve || cancel) {
+            A.save_choice.clear();
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
     bool can = A.save_kind == 0 || A.save_kind == 3 || !A.save_path.empty();

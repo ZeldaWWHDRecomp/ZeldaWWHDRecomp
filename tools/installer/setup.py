@@ -2990,10 +2990,30 @@ def have_save(data_dir):
     return os.path.isfile(os.path.join(user, "cking.sav"))
 
 
-def import_save(kind, path, data_dir, replace=False):
+class SaveNeedsChoice(SetupError):
+    """a GameCube save did places whose HD reward differs (gc2hd.py, #1151); import again with resolve"""
+
+
+SAVE_RESOLVE_OPTIONS = ["keep what I did: give me HD's reward for those places now",
+                        "do those places again: they are reset, and I collect HD's reward in the game"]
+NEEDS_CHOICE_EXIT = 3   # gc2hd.py, wwsave.py repair-gc
+
+
+def savegame_tool(name, *args):
+    """runs tools/savegame/<name>; -> (exit status, output), also in the log"""
+    cmd = [sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "savegame", name)] + list(args)
+    LOG.write("$ " + " ".join(cmd))
+    p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = p.stdout.decode("utf-8", "replace")
+    LOG.write(out)
+    return p.returncode, out
+
+
+def import_save(kind, path, data_dir, replace=False, resolve=None):
     """Copies an HD save (a folder with cking.sav, or cking.sav itself) or converts a GameCube save
     (.gci, tools/savegame/gc2hd.py) into save/user/. An existing save is only replaced when asked,
-    and then first moved to save/user.backup-<time>. Returns a message."""
+    and then first moved to save/user.backup-<time>. A GameCube save whose places need a choice is
+    not imported without `resolve` ("done" or "replay"): SaveNeedsChoice. Returns a message."""
     user = save_user_dir(data_dir)
     if have_save(data_dir) and not replace:
         raise SetupError("a save already exists in %s" % user)
@@ -3004,9 +3024,12 @@ def import_save(kind, path, data_dir, replace=False):
         if kind == "gc":
             if not os.path.isfile(path) or not path.lower().endswith(".gci"):
                 raise SetupError("choose a GameCube save file (.gci)")
-            out = run_logged([sys.executable, "-X", "utf8", os.path.join(PKG, "tools", "savegame", "gc2hd.py"), path, "-o", tmp],
-                             what="converting the GameCube save")
-            if not os.path.isfile(os.path.join(tmp, "cking.sav")):
+            args = [path, "-o", tmp] + (["--resolve", resolve] if resolve else [])
+            status, out = savegame_tool("gc2hd.py", *args)
+            if status == NEEDS_CHOICE_EXIT:
+                # the lines about the command line are for gc2hd.py users
+                raise SaveNeedsChoice(out.split("Choose how to resolve them")[0].strip())
+            if status != 0 or not os.path.isfile(os.path.join(tmp, "cking.sav")):
                 raise SetupError("the GameCube save could not be converted:\n" + out.strip()[-500:])
         else:
             src = os.path.dirname(path) if os.path.isfile(path) else path
@@ -3027,6 +3050,10 @@ def import_save(kind, path, data_dir, replace=False):
     msg = "Copied %d save file%s to %s" % (n, "" if n == 1 else "s", user)
     if kind == "gc":
         msg = "Converted the GameCube save to %s" % os.path.join(user, "cking.sav")
+    elif savegame_tool("wwsave.py", "repair-gc", os.path.join(user, "cking.sav"))[0] == NEEDS_CHOICE_EXIT:
+        msg += (". Warning: this save looks like it was converted from GameCube by an earlier version: HD can "
+                "no longer give some of its rewards. Repair it with tools/savegame/wwsave.py repair-gc (see "
+                "tools/savegame/README.md; not for randomized games)")
     if backup:
         msg += " (the previous save is in %s)" % backup
     say("  " + msg)
@@ -3136,8 +3163,15 @@ def maybe_import_save(ui, data_dir):
         elif i == 1:
             import_save("hd", ui.pick_path("Choose the folder that contains cking.sav", folder=True), data_dir)
         else:
-            import_save("gc", ui.pick_path("Choose the GameCube save (.gci)",
-                                           filetypes=[("GameCube save (*.gci)", "*.gci")]), data_dir)
+            gci = ui.pick_path("Choose the GameCube save (.gci)", filetypes=[("GameCube save (*.gci)", "*.gci")])
+            try:
+                import_save("gc", gci, data_dir)
+            except SaveNeedsChoice as e:
+                say(str(e))
+                c = ui.choose("How should these places be handled?",
+                              SAVE_RESOLVE_OPTIONS + ["do not import this save"], default=3)
+                if c < len(SAVE_RESOLVE_OPTIONS):
+                    import_save("gc", gci, data_dir, resolve=("done", "replay")[c])
     except SetupError as e:
         say("  Save not imported: %s (you can copy it to %s later)" % (e, user))
 
@@ -4446,7 +4480,9 @@ def after_install(ctx, args, ui, state, source):
 #                                           mode clone|move and the text to show); a move needs allow_move. With
 #                                           hello's update_pending it finishes that interrupted update instead.
 #   probe_release {path}                 -> root, version, mode, text of an earlier release folder
-#   import_save  {kind: hd|gc, path, replace?}  -> message; problem "exists" if a save is there
+#   import_save  {kind: hd|gc, path, replace?, resolve?: done|replay}  -> message; problem "exists" if a save
+#                                           is there; problem "choice" (message: the places) if a GameCube save
+#                                           needs resolve, and nothing was imported
 #   language_sources {}                  -> sources: [{region, title_id, source, packs: [{file, language, bytes}]}]
 #   add_language_source {path, disc_key_file?, disc_key_hex?, common_key_file?, common_key_hex?}
 #                                        -> sources (the added ones); experimental (docs/language-packs.md)
@@ -4788,7 +4824,10 @@ def gui_main(args):
 
     def save(req):
         try:
-            msg = import_save(req.get("kind", "hd"), req.get("path") or "", ctx.data_dir, bool(req.get("replace")))
+            msg = import_save(req.get("kind", "hd"), req.get("path") or "", ctx.data_dir, bool(req.get("replace")),
+                              req.get("resolve") if req.get("resolve") in ("done", "replay") else None)
+        except SaveNeedsChoice as e:
+            return fail(req, "choice", str(e))
         except SetupError as e:
             return fail(req, "exists" if have_save(ctx.data_dir) and not req.get("replace") else "save", str(e))
         reply(req, message=msg)

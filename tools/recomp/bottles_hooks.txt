@@ -1,0 +1,5 @@
+# Tingle Bottles through a self-hosted server (docs/tingle-bottles.md). Not named hooks_*.txt, so that the
+# randomizer profiles (which hash those) do not change. recomp.py adds this list to every build (a randomized
+# game only if its hooked functions are unchanged: randomizer_compat.bottles_unchanged).
+# hdJpegMgrRequestDecode: the Miiverse thread busy-waits for the decoder, which on the console preempts it
+02036474

@@ -13,14 +13,19 @@ Bring your GameCube Wind Waker progress to Wind Waker HD:
    python3 tools/savegame/gc2hd.py "My Save.gci" -o converted
    python3 tools/savegame/hd_save_info.py converted      # check: hearts, items, songs, ...
    ```
-3. Put `converted/cking.sav` in place. **It replaces all three Quest Logs: back up the old
+
+   HD moved some rewards. If your save already did one of those places, the tool lists them and
+   asks what to do ([below](#rewards-hd-moved-1151)).
+3. Put `converted/cking.sav` in place (with the `cking_pic*.sav` files beside it, if there are
+   any: your Picto Box pictures). **It replaces all three Quest Logs: back up the old
    `cking.sav` first.**
    - this port: `save/user/cking.sav` (or the folder you pass with `--save`, plus `/user/`);
    - Cemu: `mlc01/usr/save/00050000/10143500/user/80000001/cking.sav` for the USA game
      (title ID 0005000010143500; `80000001` is the first Wii U user). For other regions, use the
      folder of your own copy: Cemu shows the title ID in the game list (right-click → properties).
-   Leave the other files there (`cking_pic*.sav` are the Picto Box album, `cking_playlog.sav`
-   the play log); HD creates them if they are missing.
+   Other files stay as they are (`cking_pic*.sav` are the Picto Box album, `cking_playlog.sav`
+   the play log); HD creates them if they are missing. Back up the album too if you copy
+   converted pictures over it.
 4. Start the game: the three GameCube files appear as Quest Logs 1–3 with their names, places and
    progress. Saving in HD then works as usual.
 
@@ -28,8 +33,8 @@ Bring your GameCube Wind Waker progress to Wind Waker HD:
 Latin letters are converted to normal ones, any other name becomes "Link" (`--name NAME` sets a
 name of your choice for all three files).
 
-**Not converted:** GameCube Picto Box pictures (HD has its own album format), the memory card
-banner/icon. The **Tingle Tuner** becomes HD's **Tingle Bottle** (same item number and the same
+**Picto Box pictures** are carried over into HD's album (scaled up, with black bars at the sides).
+**Not converted:** the memory card banner/icon. The **Tingle Tuner** becomes HD's **Tingle Bottle** (same item number and the same
 Tingle Island event; `--drop-tingle-tuner` removes it instead). HD-only data (for example its
 play statistics) starts as in a new HD file. Files that were empty on the GameCube stay
 "New Game".
@@ -41,6 +46,53 @@ your display language there.
 The same converted file targets USA HD (00050000-10143500) and European HD
 (00050000-10143600); no region option is needed.
 
+## Rewards HD moved (#1151)
+
+In a few places HD gives something else than the GameCube game. A save that already did such a
+place could never get HD's reward there, and could become impossible to finish.
+
+| Place | GameCube | HD | Name |
+|---|---|---|---|
+| Private Oasis, Ghost Ship, Savage Labyrinth floor 30, Stone Watcher and Overlook Island chests | Triforce Charts 2, 4, 6, 7, 8 | the Triforce Shard itself | `chart2` `chart4` `chart6` `chart7` `chart8` (only while the shard is not salvaged) |
+| Horseshoe Island lookout chest | Skull Necklace | Treasure Chart 43 | `horseshoe` |
+| Star Belt Archipelago lookout chest | Red Rupee | Treasure Chart 44 | `starbelt` |
+| Pawprint Isle Wizzrobe cave chest | Silver Rupee | Treasure Chart 46 | `pawprint` |
+| Savage Labyrinth floor 50 chest | Piece of Heart | Hero's Charm | `floor50` |
+| Mrs. Marie, 40 Joy Pendants | Hero's Charm | Treasure Chart 45 | `marie` |
+
+For each such place in your save you choose:
+
+- **done**: what you did stays done, and you get what HD gives there now;
+- **replay**: the place is reset (the chest is closed again, Mrs. Marie owes you her reward,
+  the Ghost Ship is back) and you collect HD's reward in the game.
+
+Nothing is taken away from you either way. In a terminal `gc2hd.py` asks. Without one (scripts,
+`--batch`, `--quiet`) it writes nothing, lists the places and exits with status 3; pass
+`--resolve done` or `--resolve replay`, or one answer per place (`--resolve floor50=replay`).
+Setup asks the same question when it imports a `.gci`.
+
+Done without a question, and reported: the Triforce Chart numbers are Treasure Charts 42–46 in HD,
+so GameCube Triforce Charts 2, 4, 6, 7, 8 are removed. If floor 50 is done, its Piece of Heart is,
+in HD, the treasure of Treasure Chart 46, so the Pawprint chest and that treasure are marked as
+collected. The sail and Wind Waker leave the item buttons (HD has own buttons for them).
+
+### A save converted by an earlier version
+
+```sh
+python3 tools/savegame/wwsave.py repair-gc /path/to/cking.sav                          # report only
+python3 tools/savegame/wwsave.py repair-gc /path/to/cking.sav --resolve done -o fixed  # repair a copy
+```
+
+It reports places whose HD reward the save can no longer get (`hd_save_info.py` warns too), and
+writes `fixed/cking.sav` plus a `.bak` of the original. A save HD never saved is recognised and
+gets every correction above except the floor 50 one. In a save HD has saved since, only the places
+that are certain are found: leftover GameCube Triforce Charts there look like Treasure Charts
+42–46 and can hide a place. **Do not use it on a randomized game**: its chests hold other items.
+Pictures are not added by the repair; convert the `.gci` again for those.
+
+The places follow [ww-gc2hd](https://github.com/fedetrim/ww-gc2hd) by Federico Trimboli
+(MIT, `LICENSE.ww-gc2hd`), checked against both games' stage files.
+
 ## Tools
 
 Plain Python 3, no dependencies, no game data. Layouts come from the zeldaret tww decompilation
@@ -49,9 +101,11 @@ functions.
 
 | Tool | Use |
 |---|---|
-| `gc2hd.py SAVE.gci -o OUTDIR` | GameCube memory-card save (`.gci`, USA GZLE01, Japan GZLJ01 or Europe GZLP01) → `OUTDIR/cking.sav` for HD. `--batch SRC_DIR -o ROOT` converts every `.gci` below `SRC_DIR` into `ROOT/<path>/user/cking.sav`. Options: `--drop-tingle-tuner`, `--name NAME`. |
+| `gc2hd.py SAVE.gci -o OUTDIR` | GameCube memory-card save (`.gci`, USA GZLE01, Japan GZLJ01 or Europe GZLP01) → `OUTDIR/cking.sav` for HD. `--batch SRC_DIR -o ROOT` converts every `.gci` below `SRC_DIR` into `ROOT/<path>/user/cking.sav`. Options: `--drop-tingle-tuner`, `--name NAME`, `--resolve [PLACE=]done\|replay`. |
 | `hd_save_info.py PATH` | progress of each file: hearts, rupees, magic, items, sword/shield, arrows/bombs, songs, Triforce shards, pearls, sail (Sail / Swift Sail), islands visited and charted, charts owned, dungeon items and bosses, return stage, time of day, deaths, New Game+ count, save counter. `PATH` = `cking.sav`, a `save/` or `save/user/` folder, or a `.gci`. `--short` (one line per file), `--json`, `--file N`. |
 | `hd2gc.py cking.sav -o OUT.gci` | the reverse direction (shared fields only), mainly for the round-trip check. `--set-gc-name` writes the HD name into the GameCube name field, `--template X.gci` copies the banner/icon block. `--code GZLP01` writes PAL; `--pal-language english\|german\|french\|spanish\|italian` chooses its card-wide language (default: recover HD per-slot language; mixed used Quest Logs require an override). |
+| `wwsave.py repair-gc cking.sav [--resolve ...] -o OUTDIR` | repair a save converted by an earlier version ([above](#rewards-hd-moved-1151)). |
+| `gc_rewards_test.py` | the moved rewards, the repair and the picture album, on synthetic saves. |
 | `picto_quest_test.py` | Lenzo's Picto Box test across the conversion (#306): synthetic GameCube saves, one per quest stage. |
 | `roundtrip_test.py cking.sav ...` | HD → GameCube layout → HD; every shared field must come back bit-identical (GameCube and HD checksums are verified on the way). |
 | `wwstate.py info STATE.wwstate` / `wwstate.py to-sav STATE.wwstate -o OUTDIR [--into cking.sav] [--file N]` | a portable save state (`slotN.wwstate`, [docs/portable-save-states.md](../../docs/portable-save-states.md), e.g. from a bug report): check it and show its place and progress, or write its save data as Quest Log N of a `cking.sav`. |
@@ -133,6 +187,11 @@ first fails its checksum.
 The picture album (`cking_pic*.sav`) and `cking_playlog.sav` are separate files; HD creates them
 when missing (checked: the game loads a folder holding only `cking.sav`).
 
+**Album** (per Quest Log S = 0..2): `cking_picS_0..11.sav` is a baseline JPEG (800x450) zero
+padded to 0x50000 bytes; `cking_pic_orderS.sav` is 12 records of 16 bytes (u32 CRC-32 of the u32
+JPEG size + the 0x50000 bytes, u8 0, detail, used, colour, u32 subject, u32 size), 12 bytes of
+album order (0xFF unused) and the count.
+
 ## Field mapping GameCube → HD
 
 The 0x768-byte save data has the same packed layout on both systems: HD's
@@ -153,7 +212,8 @@ field by field through them. Group by group:
 | dungeon memory (16 stages: chests, switches, items, rooms, keys, map/compass/boss key/boss), ocean, event flags, reserve | copied |
 | Tingle Tuner (item 0x21 in slot 7) | HD uses the same item number and slot for the **Tingle Bottle**, given by the same Tingle Island event, so the item is kept and becomes the Tingle Bottle. `--drop-tingle-tuner` clears the slot, its get-item flag and any item button on it instead |
 | Lenzo's Picto Box test (#306) | GameCube gives the Deluxe Picto Box only after the test **and** a Forest Firefly; HD gives it for the third picto and has no firefly step. A file saved in between (test passed, black-and-white Picto Box) gets the Deluxe Picto Box, as HD would have given it; every other stage is copied. See below |
-| GameCube pictures | dropped (different format; HD has its own album) |
+| GameCube pictures | the ones the GameCube game would load become HD album pictures (`gcpicture.py`) |
+| places HD moved, item buttons | see [Rewards HD moved](#rewards-hd-moved-1151); not applied to a `.gci` with a save counter (`hd2gc.py` output, already HD) |
 | HD-only per-file data (player, status, event, map) | the values of a fresh HD file (HD's init 0271FF4C) |
 | HD player name (UTF-16) | the GameCube name; Japanese names are folded to ASCII when possible (full-width letters), otherwise "Link" (the USA HD font is Latin only) |
 
@@ -230,7 +290,7 @@ python3 tools/savegame/pal_test.py
 The PAL round trip preserves shared progress; a used slot's zero counter becomes 1 for HD,
 and its language is copied into HD per-slot options and recovered on export. A PAL card
 has one language, so conflicting used HD slots need an explicit `--pal-language` override.
-HD-only fields and pictures have the same limitations as USA/Japan conversion. `--template` copies artwork but the requested
+HD-only fields have the same limitations as USA/Japan conversion. `--template` copies artwork but the requested
 `--code` always controls the output directory entry's region.
 
 Validation for this change:

@@ -43,6 +43,7 @@ struct EmitterSlot {
 };
 std::array<EmitterSlot, kSlots> E;
 PFN_vkCmdBindDescriptorSets realBind = nullptr;
+bool collectStats = false;  // set with realBind before the first command is published
 struct Stats { std::atomic<uint64_t> defined{0}, inlineDefines{0}, refused{0}, translatedBinds{0}, producerTranslations{0},
                                      poolGrows{0}, emitterNs{0}; } stats;
 // the DefineSet payload: Header, then Header::count entries
@@ -90,11 +91,11 @@ VkDescriptorSet allocate(EmitterSlot& s, VkDevice device, VkDescriptorSetLayout 
     }
     if ((r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) || fresh) vk_check(r, "record emitter descriptor set");
     ++s.current;
-    ++stats.poolGrows;
+    if (collectStats) ++stats.poolGrows;
   }
 }
 void define_now(const Header& h, const Entry* entries) {
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto t0 = collectStats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const uint64_t v = h.token;
   const uint32_t slot = uint32_t(v >> 40) & 0xFF, index = uint32_t(v);
   if (slot >= kSlots) fatal("token slot out of range");
@@ -116,8 +117,9 @@ void define_now(const Header& h, const Entry* entries) {
   if (h.count) vkUpdateDescriptorSets(h.device, h.count, writes.data(), 0, nullptr);
   if (index >= s.sets.size()) s.sets.resize(size_t(index) + 1, VK_NULL_HANDLE);
   s.sets[index] = set;
-  stats.emitterNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now() - t0).count());
+  if (collectStats)
+    stats.emitterNs += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - t0).count());
 }
 VkDescriptorSet resolve(VkDescriptorSet token) {
   const uint64_t v = bits_of(token);
@@ -134,20 +136,20 @@ VKAPI_ATTR void VKAPI_CALL bind(VkCommandBuffer cmd, VkPipelineBindPoint point, 
   bool any = false;
   for (uint32_t i = 0; i < count && !any; ++i) any = tagged(sets[i]);
   if (!any) return realBind(cmd, point, layout, first, count, sets, offsetCount, offsets);
-  const bool emitter = record_mt::on_emitter();
-  if (!emitter) {
-    ++stats.producerTranslations;
-    if (record_mt::check() && !record_worker_idle()) fatal("token translated on the render thread while the emitter runs");
+  const bool check = record_mt::check();
+  if ((collectStats || check) && !record_mt::on_emitter()) {
+    if (collectStats) ++stats.producerTranslations;
+    if (check && !record_worker_idle()) fatal("token translated on the render thread while the emitter runs");
   }
   std::array<VkDescriptorSet, 8> local;
   std::vector<VkDescriptorSet> large;
   VkDescriptorSet* out = local.data();
   if (count > local.size()) { large.resize(count); out = large.data(); }
   for (uint32_t i = 0; i < count; ++i) out[i] = tagged(sets[i]) ? resolve(sets[i]) : sets[i];
-  if (record_mt::check())
+  if (check)
     for (uint32_t i = 0; i < count; ++i)
       if (tagged(out[i])) fatal("a descriptor token reached vkCmdBindDescriptorSets");
-  ++stats.translatedBinds;
+  if (collectStats) ++stats.translatedBinds;
   realBind(cmd, point, layout, first, count, out, offsetCount, offsets);
 }
 }  // namespace
@@ -156,13 +158,16 @@ bool active() {
          record_worker_commands();
 }
 VkDescriptorSet define(VkDescriptorSetLayout layout, const VkWriteDescriptorSet* writes, uint32_t count) {
-  if (count > kMaxEntries) { ++stats.refused; return VK_NULL_HANDLE; }
+  if (count > kMaxEntries) {
+    if (collectStats) ++stats.refused;
+    return VK_NULL_HANDLE;
+  }
   struct Payload { Header h; Entry e[kMaxEntries]; } p;
   std::memset(&p, 0, sizeof(Header) + count * sizeof(Entry));  // (no padding bytes of the stack in the stream)
   for (uint32_t i = 0; i < count; ++i) {
     const auto& w = writes[i];
     if (w.descriptorCount != 1 || w.pTexelBufferView || w.pNext || (!w.pBufferInfo && !w.pImageInfo)) {
-      ++stats.refused;
+      if (collectStats) ++stats.refused;
       return VK_NULL_HANDLE;
     }
     auto& e = p.e[i];
@@ -181,11 +186,11 @@ VkDescriptorSet define(VkDescriptorSetLayout layout, const VkWriteDescriptorSet*
   const std::span<const std::byte> bytes{reinterpret_cast<const std::byte*>(&p), sizeof(Header) + count * sizeof(Entry)};
   auto* stream = record_worker_commands();
   if (record_mt::append(*stream, record_mt::Ext::DefineSet, bytes)) {
-    ++stats.defined;
+    if (collectStats) ++stats.defined;
   } else {
     drain_record_commands(fallback_stats::Boundary::EncoderFallback, 31, stream->failure_reason());
     define_now(p.h, p.e);  // the emitter is drained: the render thread defines it
-    ++stats.inlineDefines;
+    if (collectStats) ++stats.inlineDefines;
   }
   return set_of(p.h.token);
 }
@@ -217,8 +222,9 @@ void replay_define(const std::byte* bytes, size_t size, bool execute) {
   if (h.count) std::memcpy(entries.data(), bytes + sizeof h, h.count * sizeof(Entry));
   define_now(h, entries.data());
 }
-void install(VkDevice) {
+void install(bool enableStats) {
   if (!(record_mt::bits() & record_mt::kTokens) || gfxvk::vkCmdBindDescriptorSets == &bind) return;
+  collectStats = enableStats;
   realBind = gfxvk::vkCmdBindDescriptorSets;
   gfxvk::vkCmdBindDescriptorSets = &bind;
   LOG("[vulkan record tokens] on: draw descriptor sets are allocated and written on the record worker");

@@ -1,6 +1,6 @@
 # GamePad screen modes
 
-Choose a mode in Display → GamePad screen (or set `WWHD_DRC_MODE` for one launch):
+Choose **View** in Settings → Picture → GamePad screen (or set `WWHD_DRC_MODE` for one launch):
 
 | Mode | Behavior |
 | --- | --- |
@@ -21,7 +21,7 @@ shortcut keeps its usual show/hide behavior. PiP corner, size, opacity and touch
 with manual PiP.
 
 On a dual-screen handheld (AYN Thor style), the second screen shows the GamePad picture and the main
-screen the TV picture. **Settings → Display → One screen (handheld)** is off by default there, so the
+screen the TV picture. **Settings → Picture → GamePad screen → One screen (handheld)** is off by default there, so the
 game starts in normal TV play and Minus (Select) is the game's own Off-TV Play switch, as on the Wii U.
 If you turn the option on yourself, the game starts in Off-TV Play as on a one-screen device.
 
@@ -30,7 +30,7 @@ controller, touch screen and gyro drive the game. See [ios/README.md](../ios/REA
 
 ## Song list while conducting
 
-**Settings → Display → GamePad screen → Song list while conducting: Show / Hide** (also on the item menu's
+**Settings → Picture → GamePad screen → Song list while conducting: Show / Hide** (also on the item menu's
 Screen settings page, and as a check mark in the macOS Display menu) decides whether Automatic opens PiP while Link
 conducts with the Wind Waker. **Show** (the default) is the behaviour above. With **Hide** the menus
 (items, map, pause/collection, bag, prompts) still open PiP, but conducting does not, so the song list
@@ -39,7 +39,7 @@ no longer covers the main picture while you learn or play a song. The choice is 
 `settings.screen.auto-pip-song-list` (0 Show, 1 Hide).
 
 With Hide, the PiP shortcut (Cmd+G / Ctrl+G, or the controller combination or key bound to
-**GamePad picture-in-picture** in Settings → Shortcuts) shows the song list while Link conducts, and
+**GamePad picture-in-picture** in Settings → Controls → Shortcuts) shows the song list while Link conducts, and
 pressing it again hides it. This is a short look rather than a pin: it ends when Link stops
 conducting, so PiP does not stay open after the song. A pin you set before conducting still stays a
 pin. It shows the song list throughout, stays after the song, and the shortcut clears it. The
@@ -54,8 +54,8 @@ Off-TV Play the GamePad picture is the main picture anyway. Start (Plus) stays t
 
 ## Picture-in-picture placement
 
-Settings → Display → **Picture-in-picture placement** sets where the GamePad picture sits and how it
-looks. The game picture shows each change while this section is open.
+Use **Settings → Picture → GamePad screen** to adjust the position, size and opacity of the GamePad
+picture. The game picture shows each change while this section is open.
 
 - **Position:** pick one of nine spots (or Custom) from the list, or use the small screen diagram.
   Drag the picture in the diagram, or the outlined picture over the game, to put it anywhere; it
@@ -79,7 +79,7 @@ and present dumps retain their own capture path.
 
 ## Background around the GamePad picture
 
-**Settings → Display → Fill GamePad bars with background** fills the space around
+**Settings → Picture → GamePad screen → Fill GamePad bars with background** fills the space around
 the centred GamePad picture on displays with a different aspect ratio, including
 the AYN Thor's 31:27 bottom screen. It is on by default and remembers your choice;
 the same toggle is available on the in-game Screen settings page.
@@ -118,8 +118,8 @@ in **Full screen**, unless you already saved a choice or supplied a launch overr
 This also applies to the Windows build through Proton when the gamescope session is detected.
 Desktop Mode keeps its existing defaults.
 
-Change **View** under **Settings → Display → GamePad screen**, or change **Full screen**
-in Graphics. Your choices are remembered. A separate GamePad window is still available,
+Change **View** under **Settings → Picture → GamePad screen**, or change **Full screen**
+under **Settings → Picture → Window**. Your choices are remembered. A separate GamePad window is still available,
 but Gaming Mode shows one window at a time and may scale the game picture, making it blurry.
 
 The old launch-option workaround to hide the GamePad and force full screen is no longer

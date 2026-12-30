@@ -23,14 +23,11 @@ inline constexpr char kLine[] = "Tingle Bottles need Miiverse, which is no longe
 inline constexpr uint32_t kRefuseSound = 0x883;  // JA_SE_ITEM_TARGET_OUT, the game's "can't use it"
 inline constexpr uint32_t kButtons = 5;          // mSelectItem[5]: X, Y, Z (R), and two more slots
 
-// Miiverse answers (nn_olv): never in the port. A Miiverse replacement would make this true, and the bottle would
-// work as on the console again.
-inline bool miiverse_available() { return false; }
-
 // Refuse the use of the item on that button: the Tingle Bottle, when no event runs (an event already running makes
 // the game itself do nothing) and Miiverse doesn't answer.
-inline bool refuse(uint32_t button, uint8_t item, bool event_running) {
-    return button < kButtons && item == kItem && !event_running && !miiverse_available();
+// `miiverse`: a Tingle Bottle server is joined (mods/bottles.h), and the bottle works as on the console.
+inline bool refuse(uint32_t button, uint8_t item, bool event_running, bool miiverse = false) {
+    return button < kButtons && item == kItem && !event_running && !miiverse;
 }
 
 // One notice per use: a press shows it, and holding the button (or pressing again while it shows) adds no other

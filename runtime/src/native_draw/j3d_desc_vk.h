@@ -393,6 +393,7 @@ void read_regs(const vk::Shader* vs, const vk::Shader* ps, const LatteFetchShade
   if (fixed.empty())
     for (uint32_t reg = 0; reg < gx2::kNumRegs; ++reg) {
       const uint8_t g = gx2::state_group(reg);
+      if (reg == REGADDR::PA_SU_POINT_SIZE) continue;  // a support uniform only for shaders that use it (below)
       if (reg >= mmSQ_VTX_ATTRIBUTE_BLOCK_START && reg < mmSQ_VTX_ATTRIBUTE_BLOCK_START + 7 * 16) continue;
       if (g == gx2::kSgShader || g == gx2::kSgFetch || g == gx2::kSgTargets || g == gx2::kSgOutput ||
           g == gx2::kSgOutputTargets || g == gx2::kSgOutputShader || g == gx2::kSgDynamic ||
@@ -402,6 +403,7 @@ void read_regs(const vk::Shader* vs, const vk::Shader* ps, const LatteFetchShade
   list = fixed;
   for (const vk::Shader* sh : {vs, ps}) {
     if (!sh || !sh->dec) continue;
+    if (sh->uniforms.offset_pointSize >= 0) list.push_back(REGADDR::PA_SU_POINT_SIZE);
     const uint32_t texbase = sh->vertex ? REGADDR::SQ_TEX_RESOURCE_WORD0_N_VS : REGADDR::SQ_TEX_RESOURCE_WORD0_N_PS;
     for (int i = 0; i < sh->dec->textureUnitListCount; ++i) {
       const uint32_t unit = sh->dec->textureUnitList[i];

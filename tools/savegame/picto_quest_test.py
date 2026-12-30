@@ -44,7 +44,8 @@ class PictoQuestTest(unittest.TestCase):
     def assert_only_picto_changed(self, before, after, changed):
         diff = [i for i in range(W.GAMEDATA_SIZE) if before[i] != after[i]]
         info_cnt = W.HD_FIELDS["info.save_count"][0]
-        diff = [i for i in diff if i not in (info_cnt, info_cnt + 1)]  # 0 -> 1 for every used file
+        # save counter 0 -> 1 and the chart bits every HD file has (gc_rules.HD_DECIPHERED)
+        diff = [i for i in diff if i not in (info_cnt, info_cnt + 1, W.HD_FIELDS["map.field_81"][0])]
         self.assertEqual(diff, sorted(changed))
 
     def test_every_stage(self):

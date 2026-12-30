@@ -92,6 +92,20 @@ void load_saved_n(int n);
 // logic steps run so far, every true-60 step counted (the overlay's "true logic" steps/s; the 30 Hz frames are
 // interp::executed_steps); any thread
 uint64_t steps_run();
+// A logic step a mod runs outside the step schedule, after a logic pass (Quick doors, fast scene changes:
+// mods/turbo.cpp): while one exists the step state is the 30 Hz game's (N = 1, dt 1, tick30, first step), so a
+// converted process (Link) advances a whole frame like every other one. Without it such a step ran at the frame's
+// N: Link moved 1/N of a frame per extra step while the door and the event ran whole frames (issue #1160).
+class WholeStep {
+public:
+    WholeStep();
+    ~WholeStep();
+    WholeStep(const WholeStep&) = delete;
+    WholeStep& operator=(const WholeStep&) = delete;
+private:
+    float dt_;
+    uint32_t tick30_, first_, stepk_, steps_;
+};
 // interp.cpp, at the start of each pass of the per-frame function: whether frame interpolation runs its pass structure,
 // whether this is an in-between (hold) pass, its phase (0: the logic pass), the passes of this 30 Hz frame (P) and the
 // 30 Hz step clock (interp::logic_steps, already counting this frame's logic pass)

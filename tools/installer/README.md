@@ -134,7 +134,8 @@ over its stdin/stdout. Screens: welcome (or, when installed: play / update / rep
 import saves or settings / open the folder), choose the disc image, Cemu archive or game folder (native file dialogs), keys
 (disc images only: disc key found next to the image or chosen; common key as a file or pasted into a hidden field), installation
 (a bar per step, an overall bar, the log under "Details"), optional save import (an HD `cking.sav`
-folder, a GameCube `.gci` converted with `tools/savegame/gc2hd.py`, or the saves and settings of an
+folder, a GameCube `.gci` converted with `tools/savegame/gc2hd.py` (when the save did places whose
+HD reward differs, setup lists them and asks: protocol problem `choice`), or the saves and settings of an
 earlier installation or another release folder, copied), done (Play, Open folder, Quit; in a portable
 release also: remove the downloaded compiler, add a shortcut), and error screens with Retry and Copy
 log. On macOS it first checks for Apple's Command

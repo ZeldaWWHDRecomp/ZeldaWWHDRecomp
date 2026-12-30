@@ -23,7 +23,7 @@ struct Extra {
   Surface* depth = nullptr;
   uint32_t depthSlice = 0, width = 0, height = 0;
   float targetSx = 1, targetSy = 1;  // the first target's scale (the support uniforms' sx, sy)
-  uint64_t structGen = 0;   // g_surface_struct_gen at the lowering (surfaces made or dropped since: not persisted)
+  uint64_t structGen = 0;   // g_surface_struct_gen at the lowering
   uint64_t builtFor = 0;    // the submission whose slices and sets the state's capture holds
   uint64_t setsFor = ~0ull; // dynamic stages: the submission their descriptor sets were made for
   std::vector<uint8_t> indexBytes;  // the guest index bytes the lowering drew (content check within a submission)

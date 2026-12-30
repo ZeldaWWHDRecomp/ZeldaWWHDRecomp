@@ -78,7 +78,9 @@ final class GamePadDisplay implements DisplayManager.DisplayListener {
         }
     }
     private static native void publishSurface(Surface surface, int width, int height, long generation);
-    private static native boolean touch(float x, float y, boolean down, boolean dragging, long generation);
+    // Keep the JNI signature used by on-device builds. A move or normal lift continues the
+    // accepted gesture. A new press or cancellation does not.
+    private static native boolean touch(float x, float y, boolean down, boolean continuing, long generation);
 
     GamePadDisplay(Activity activity, ViewGroup layout, View primary) {
         this.activity = activity;
@@ -282,13 +284,15 @@ final class GamePadDisplay implements DisplayManager.DisplayListener {
                 if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP ||
                         (action == MotionEvent.ACTION_POINTER_UP &&
                          event.getPointerId(event.getActionIndex()) == pointer)) {
-                    touch(0, 0, false, true, token);
+                    boolean completed = action != MotionEvent.ACTION_CANCEL &&
+                            (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0;
+                    touch(0, 0, false, completed, token);
                     pointer = -1;
                     return true;
                 }
                 int index = event.findPointerIndex(pointer);
                 if (index < 0 || target.getWidth() == 0 || target.getHeight() == 0) {
-                    touch(0, 0, false, true, token);
+                    touch(0, 0, false, false, token);
                     pointer = -1;
                 } else if (action == MotionEvent.ACTION_MOVE) {
                     touch(event.getX(index) / target.getWidth(),

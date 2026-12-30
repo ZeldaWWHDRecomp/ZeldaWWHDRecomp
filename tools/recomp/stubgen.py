@@ -29,6 +29,9 @@ def hook_lists(decomp=False, online=False):
     if decomp:  # the decomp build's own runtime replacements, as recomp.py --decomp-hooks reads them
         files += sorted(glob.glob(os.path.join(glob.escape(here), "decomp_only_hooks_*.txt")))
         files.append(os.path.join(here, "decomp_hostrt_hooks.txt"))  # the guest runtime's host replacements
+    files.append(os.path.join(here, "bottles_hooks.txt"))
+    if not decomp:
+        files.append(os.path.join(here, "bottles_font_hooks.txt"))
     if online:
         files.append(os.path.join(here, "online_hooks.txt"))
     for hp in files:
@@ -96,6 +99,7 @@ def main(outdir, decomp_hooks=None, online=False):
         f.write("const RecompImport g_recomp_imports[] = {{0, 0, \"\", \"\", 0, 0}};\n")
         f.write("const unsigned g_recomp_import_count = 0;\n")
         f.write("const uint32_t g_recomp_entry_point = 0u; /* placeholder: matches no RPX */\n")
+        f.write("const unsigned g_recomp_bottle_hooks = 1;\n")
         if decomp_hooks:
             f.write("const uint32_t g_recomp_decomp_kept[] = {0u};\nconst unsigned g_recomp_decomp_kept_count = 0;\n")
             f.write("const uint32_t g_recomp_decomp_import_calls[][2] = {{0u, 0u}};\n"

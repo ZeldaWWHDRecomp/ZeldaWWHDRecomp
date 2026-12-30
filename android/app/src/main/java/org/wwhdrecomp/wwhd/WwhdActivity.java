@@ -633,6 +633,9 @@ public class WwhdActivity extends SDLActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         applyFullScreen();
         if (!mBrokenLibraries && mSurface != null && mLayout != null) {
+            // SDL needs focus back after text entry for sticks and the D-pad (#1096).
+            // Keep that focus without Android drawing its outline around the whole game.
+            mSurface.setDefaultFocusHighlightEnabled(false);
             // the bars over the game: after each insets change (bars shown/hidden) and size change
             mLayout.setOnApplyWindowInsetsListener((v, insets) -> {
                 v.post(this::reportObscured);

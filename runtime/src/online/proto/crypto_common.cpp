@@ -4,6 +4,12 @@
 #include <cstring>
 #include <fstream>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "crypto.h"
 
 #if defined(_WIN32)
@@ -44,7 +50,14 @@ Identity Identity::generate() {
 }
 
 bool Identity::save(const std::string& path, std::string& why) const {
-    std::FILE* f = std::fopen(path.c_str(), "wb");
+#if defined(_WIN32)
+    std::FILE* f = std::fopen(path.c_str(), "wb");  // (the user's folder is private there)
+#else
+    // a secret key: readable by its owner only, also when the file was there before
+    std::FILE* f = nullptr;
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0 && (::fchmod(fd, 0600) != 0 || !(f = ::fdopen(fd, "wb")))) ::close(fd);
+#endif
     if (!f) {
         why = "cannot write " + path;
         return false;

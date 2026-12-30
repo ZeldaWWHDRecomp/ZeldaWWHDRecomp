@@ -803,11 +803,22 @@ int main(int argc,char** argv){
  auto map=input_map::Mapping::defaults();map.keys[input_map::kA]={input_map::key_from_id("J"),input_map::kNoKey};map.keys[input_map::kB]={input_map::kNoKey,input_map::kNoKey};input_map::set_current(map,false);
  key(SDL_SCANCODE_J,true);assert(input::read().buttons==input::kA);
  input::set_touch(true,0.25f,0.75f);auto pad=input::read();assert(pad.touch&&pad.tx==0.25f&&pad.ty==0.75f);
+ // A tap on Android's second screen between game reads reaches VPAD once. Other polls can't take it.
+ input::end_gamepad_touch();
+ assert(!input::read().touch);
+ pad=input::read_vpad();assert(pad.touch&&pad.tx==0.25f&&pad.ty==0.75f);
+ assert(!input::read_vpad().touch);
+ // A sampled drag ends immediately, and a cancelled or interrupted tap leaves nothing behind.
+ input::set_touch(true,0.1f,0.2f);assert(input::read_vpad().touch);
+ input::set_touch(true,0.3f,0.4f);input::end_gamepad_touch();assert(!input::read_vpad().touch);
+ input::set_touch(true,0.1f,0.2f);input::set_touch(false,0,0);assert(!input::read_vpad().touch);
  input::set_pro_controller(true);assert(input::pro_controller());input::set_pro_controller(false);
  bool held[256];input::held_keys(held);assert(held[input_map::key_from_id("J")]);
  quickUsePending=true;const int releaseResets=quickUseResets;
+ input::set_touch(true,0.1f,0.2f);input::end_gamepad_touch();
  input::release_keys();input::held_keys(held);assert(!held[input_map::key_from_id("J")]);
  assert(quickUseResets>releaseResets&&!quickUsePending);
+ assert(!input::read_vpad().touch);
  // The quick-use filter sees the final mapped pad and can synthesize a button only for gameplay.
  key(SDL_SCANCODE_J,true);quickUsePending=true;auto quickPad=input::read();
  assert(quickUseSample.buttons==input::kA&&(quickPad.buttons&(input::kA|input::kX))==(input::kA|input::kX));

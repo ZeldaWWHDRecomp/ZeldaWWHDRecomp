@@ -11,6 +11,9 @@ platforms), with no Cemu runtime and no GPU command emulation.
 
 How it works and how it differs from running the game in Cemu: [docs/how-it-works.md](docs/how-it-works.md).
 
+Tingle Bottles through a server somebody hosts (experimental, little tested):
+[docs/tingle-bottles.md](docs/tingle-bottles.md), [hosting one](docs/tingle-bottles-hosting.md).
+
 The project has three parts:
 - **The port** (this repository): the recompiled game on macOS, Linux, Windows and Android, described below.
 - **The decompilation** ([ZeldaWWHDDecomp/wwhd](https://github.com/ZeldaWWHDDecomp/wwhd)): readable C++ source
@@ -849,8 +852,10 @@ python3 tools/savegame/hd_save_info.py converted/cking.sav      # shows what is 
 
 Back up your old `cking.sav`, then put the new one in `save/user/` (Cemu:
 `mlc01/usr/save/00050000/10143500/user/80000001/` for the USA game). The Tingle Tuner becomes the
-Tingle Bottle (HD's item in the same slot); Picto Box photos and HD-only statistics are not carried
-over; Japanese player names become "Link". Details and options: [tools/savegame/README.md](tools/savegame/README.md).
+Tingle Bottle (HD's item in the same slot); Picto Box photos are carried over, HD-only statistics
+are not; Japanese player names become "Link". HD moved a few rewards: if your save already did one
+of those places, the tool (and setup) asks whether you get HD's reward now or collect it again, and
+`wwsave.py repair-gc` fixes saves converted by earlier versions. Details and options: [tools/savegame/README.md](tools/savegame/README.md).
 Tested with 167 GameCube saves across the whole story (100% and Any% routes).
 
 ## Preparing shaders (automatic)
@@ -1001,6 +1006,8 @@ handles (MIT, `runtime/third_party/imguizmo/LICENSE`), and
 Gutierrez, the SMAA anti-aliasing (MIT, `runtime/third_party/smaa/LICENSE.txt`), and the FSR 3 upscaler's shaders
 from the [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) v1.1.4 by Advanced Micro Devices,
 the Vulkan renderer's temporal anti-aliasing (MIT, `runtime/third_party/fsr3/LICENSE.txt`).
+The GameCube save converter's list of rewards HD moved and its picture album layout follow
+[ww-gc2hd](https://github.com/fedetrim/ww-gc2hd) by Federico Trimboli (MIT, `tools/savegame/LICENSE.ww-gc2hd`).
 The Cemu archive (`.wua`) reader in `tools/wudextract/zarchive.cpp` is written from the format of
 [ZArchive](https://github.com/Exzap/ZArchive) by Exzap (MIT No Attribution; nothing of it is
 vendored); [zstd](https://github.com/facebook/zstd) by Meta Platforms (BSD-3-Clause) decompresses

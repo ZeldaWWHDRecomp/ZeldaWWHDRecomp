@@ -855,7 +855,8 @@ void create_surface_image(Surface* s, bool forRendering, VkExtent3D explicitExte
     VkImageUsageFlags usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if(!s->fmt.compressed&&(features&attachment))usage|=s->fmt.depth?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-    imageInfo.flags=(cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0)|VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+    // All views of a surface use its image format, including sampled and attachment views.
+    imageInfo.flags=cube?VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT:0;
     // volumes are render targets too (the game renders its colour-grading volumes slice by slice): their
     // slices get 2D attachment views (layer_view)
     if(threeD&&R.imageView2DOn3DImage&&(usage&VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))imageInfo.flags|=VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
@@ -2757,7 +2758,10 @@ Surface* find_or_create_surface(const SurfaceDesc& d,bool forRendering) {
     s->fmt=d.isDepth&&!forRendering?comparison_format_info(d.format):format_info(d.format,d.isDepth);
     if(forRendering)s->sizeClaim.request(d.sizeRequest,R.frame);
     create_surface_image(s.get(),forRendering);
-    auto* raw=s.get();cache.emplace(d.addr,std::move(s));++g_surface_epoch;++g_surface_set_gen;J3D_STRUCT
+    // A first sampled texture at a new address cannot change an existing draw's
+    // surface selection. Keep the epoch and footprint index current for every insert.
+    if(forRendering||stereo::frame.mode!=stereo::Off||range.first!=range.second) { J3D_STRUCT }
+    auto* raw=s.get();cache.emplace(d.addr,std::move(s));++g_surface_epoch;++g_surface_set_gen;
     // format views of one guest surface (adopt_newer_alias): flag them once, so lookups stay cheap
     if(!raw->isDepth&&!raw->fmt.compressed&&raw->fmt.convert==Convert::NONE) {
         auto views=cache.equal_range(d.addr);

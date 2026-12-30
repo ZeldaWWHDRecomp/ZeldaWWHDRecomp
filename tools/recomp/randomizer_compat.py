@@ -12,6 +12,7 @@ relocation addends only (issue #383); the port loads and translates those reloca
 """
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -154,6 +155,36 @@ def randomized_build(base, rpx_sha256):
         if d.get('rpx_sha256') == base.sha256:
             return builds.Build(dict(d, title_id=TITLE_ID, rpx_sha256=rpx_sha256))
     raise CompatibilityError('no address map for the %s build' % base.name)
+
+
+# Tingle Bottles hooks in a randomized game: one hash per build over the hooked functions of the original (no
+# game code), made by mk_randomizer_profile.py --bottles. Separate from the profiles: a mismatch, or a build
+# without an entry, only leaves Bottles out.
+BOTTLES = Path(__file__).with_name('randomizer-bottles.json')
+BOTTLE_HOOK_FILES = ('bottles_hooks.txt', 'bottles_font_hooks.txt')
+
+
+def bottles_digest(rpx, ranges):
+    value = hashlib.sha256(b'WWHD tingle bottle hooked functions v1\0')
+    for start, end in ranges:
+        value.update(struct.pack('>II', start, end-start))
+        value.update(text_slice(rpx, start, end))
+    return value.hexdigest()
+
+
+def bottles_unchanged(rpx, build_name, path=BOTTLES):
+    """True if every function the Bottles hooks replace is byte for byte the original's (`rpx` relocated)"""
+    try:
+        entry = json.loads(path.read_text(encoding='utf-8')).get(build_name)
+        if entry is None:
+            return False
+        base = builds.by_sha256(entry['base_sha256'])
+        hooks, _ = builds.read_hooks([os.path.join(builds.HERE, name) for name in BOTTLE_HOOK_FILES], base)
+        if sorted(address for _, _, address, _ in hooks) != [start for start, _ in entry['ranges']]:
+            return False
+        return bottles_digest(rpx, entry['ranges']) == entry['sha256']
+    except (OSError, ValueError, KeyError, AttributeError):  # (CompatibilityError is a ValueError)
+        return False
 
 
 def identify(path, profile=None, expected_sha256=None):

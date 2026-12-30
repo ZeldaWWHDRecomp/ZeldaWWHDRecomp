@@ -3,13 +3,14 @@
 """Maintainer tool: derive hash-only randomizer hook profiles from private original/reviewed RPX files."""
 import argparse
 import json
+import os
 import struct
 from pathlib import Path
 
 import builds
 from recomp import Recompiler
 from randomizer_compat import (digest, guard_digest, hook_digest, import_digest, text_slice, check, range_profile,
-                               CompatibilityError, PROFILE_FORMAT)
+                               CompatibilityError, PROFILE_FORMAT, BOTTLE_HOOK_FILES, bottles_digest)
 from rpx import Rpx
 
 # the profile of each build (randomizer_compat.PROFILES); EU and JP seeds come from the in-app randomizer's port of
@@ -67,13 +68,28 @@ def make(base_path, reviewed_paths, reviewed_functions):
     return profile
 
 
+def bottles_entry(reference):
+    """randomizer-bottles.json's entry for reference's build: the functions the Bottles hooks replace"""
+    hooks, _ = builds.read_hooks([os.path.join(builds.HERE, n) for n in BOTTLE_HOOK_FILES], reference.build)
+    starts = sorted(address for _, _, address, _ in hooks)
+    ranges = [[a, reference.func_end(a)] for a in starts]
+    return dict(base_sha256=reference.build.sha256, ranges=ranges, sha256=bottles_digest(reference.p.rpx, ranges))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('original_rpx', type=Path)
     ap.add_argument('output', type=Path)
     ap.add_argument('--reviewed-rpx', type=Path, action='append', default=[])
     ap.add_argument('--reviewed-functions', default='')
+    ap.add_argument('--bottles', action='store_true', help="add this original's entry to randomizer-bottles.json")
     a = ap.parse_args()
+    if a.bottles:
+        reference = Recompiler(str(a.original_rpx))
+        data = json.loads(a.output.read_text(encoding='utf-8')) if a.output.is_file() else {}
+        data[reference.build.name] = bottles_entry(reference)
+        a.output.write_text(json.dumps(data, indent=2)+'\n', encoding='utf-8')
+        return
     reviewed = {int(n, 16) for n in a.reviewed_functions.split(',') if n.strip()}
     profile = make(a.original_rpx, a.reviewed_rpx, reviewed)
     a.output.write_text(json.dumps(profile, indent=2)+'\n', encoding='utf-8')

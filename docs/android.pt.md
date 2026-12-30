@@ -10,10 +10,10 @@ própria cópia do jogo de Wii U; este projeto nunca fornece arquivos do jogo.
 
 | | |
 |---|---|
-| **Controles na tela** | Os dois analógicos, o direcional, A B X Y, L R ZL ZR e + −. O botão 🎮 embaixo do botão de visão (canto superior esquerdo) mostra ou esconde os controles. Eles somem enquanto um controle está conectado e voltam no próximo toque. Um controle Bluetooth ou USB também funciona. Segure 🎮 para editar o layout: arraste um controle, selecione-o e use Tamanho −/+ para redimensioná-lo; depois toque em Concluir. Redefinir restaura o layout original. As posições e os tamanhos são salvos neste dispositivo e se ajustam à tela após a rotação. A edição solta os controles pressionados e não envia toques ao jogo. |
-| **Vibração do telefone** | Em Controls → Controller → Phone vibration, **Touch only** é a opção padrão: o telefone vibra com o jogo ao usar os controles por toque. A entrada de um controle ou teclado interrompe a vibração do telefone; usar os controles por toque seleciona o telefone novamente. **Touch or no rumble controller** também vibra o telefone quando nenhum controle conectado tem vibração. **Off** desativa a vibração do telefone; **Rumble** silencia tanto o telefone quanto os controles. Os ajustes de vibração e a opção de resposta tátil do Android são respeitados. `WWHD_PHONE_RUMBLE=0`, `touch` ou `fallback` tem prioridade sobre a opção salva ao iniciar. |
-| **A tela do GamePad ao pausar** | Aperte + e a imagem troca para a tela do GamePad (mapa e itens), como o menu de pausa da versão de GameCube. Aperte + de novo para voltar. |
-| **60 fps sem deixar o jogo lento** | Nos dispositivos Android rápidos o jogo mostra 60 quadros por segundo. Quando o dispositivo Android esquenta, ele passa sozinho para 30 estáveis, e o jogo nunca fica lento. |
+| **Controles na tela** | Os dois analógicos, o direcional, A B X Y, L R ZL ZR e + −. O botão 🎮 embaixo do botão de visão (canto superior esquerdo) mostra ou esconde os controles. Com **Touch buttons** em **Automatic**, eles somem quando você conecta um controle. Toque perto do canto superior esquerdo durante o jogo para exibi-los por cinco segundos. Um controle Bluetooth ou USB também funciona. Segure 🎮 para editar o layout: arraste um controle, selecione-o e use Tamanho −/+ para redimensioná-lo; depois toque em Concluir. Redefinir restaura o layout original. As posições e os tamanhos são salvos neste dispositivo e se ajustam à tela após a rotação. A edição solta os controles pressionados e não envia toques ao jogo. |
+| **Vibração do telefone** | Em **Settings → Controls → Sticks and vibration → Rumble on**, **Automatic** usa o telefone ao jogar por toque e o controle nos demais casos. A segunda opção automática também usa o telefone quando o controle não tem vibração. Você pode escolher **Controller**, **This device** ou **Both**. A opção **Rumble** e os ajustes de vibração do Android continuam valendo. `WWHD_PHONE_RUMBLE` aceita `0`, `touch`, `fallback`, `device` ou `both` ao iniciar o jogo. |
+| **A tela do GamePad ao pausar** | Aperte + para abrir o menu de pausa e de novo para voltar. No AYN Thor, use a tela inferior para escolher uma partida ou acessar os itens. Para inverter as telas, acesse **Settings → Picture → GamePad screen → Swap TV and GamePad displays**. |
+| **60 fps** | Em **Settings → Performance → Frame rate**, **60 fps** interpola imagens entre os 30 passos de lógica por segundo. A versão decomp também oferece **60 fps (true logic)** com 60 passos durante o jogo. Eventos, mensagens, menus e mudanças de área continuam a 30. |
 | **Dispositivos Android antigos** | Se o driver da sua GPU Adreno for antigo demais, a tela de erro oferece instalar um driver como o Mesa Turnip. |
 | **Recuperação da GPU** | Depois de um erro de dispositivo perdido da GPU, a próxima inicialização identifica o driver e oferece o driver do sistema, outro instalado ou o seletor de ZIP existente antes de iniciar o Vulkan. Continuar mantém sua escolha; um teste inicial incompleto ainda usa o driver do sistema. |
 | **Saves** | Exporte e importe seus saves e guarde no backup do Android. Saves de um Wii U de verdade (americano ou europeu) também funcionam. |
@@ -45,7 +45,7 @@ personalizado na Adreno), e alguns GB livres.
 
 ## Mirar com o giroscópio do celular
 
-Abra **Settings > Controls > Controller > Gyro** e escolha **Device gyro (phone/tablet)**.
+Abra **Settings → Controls → Sticks and vibration → Gyro** e escolha **Device gyro (phone/tablet)**.
 A opção vem desligada e exige giroscópio e acelerômetro. Deixe o celular parado
 por um segundo para calibrar. Ative **Options > Gyro** no jogo e mire em primeira
 pessoa sem mover o analógico direito. Os eixos acompanham a tela nas duas posições
@@ -116,8 +116,8 @@ O salto lunar é um truque opcional em **Gameplay → Cheats**, desativado por p
 ## Perguntas
 
 **Preciso de um controle?**
-Não. Os controles na tela cobrem o GamePad inteiro. Um controle também funciona e esconde os
-botões de toque enquanto estiver conectado.
+Não. Os controles na tela cobrem o GamePad inteiro. Para manter os botões visíveis
+com um controle conectado, escolha **Settings → Controls → Touch → Touch buttons → Always show**.
 
 **Qual versão do jogo?**
 A versão de Wii U do The Wind Waker HD, americana ou europeia. Saves de um Wii U de verdade também

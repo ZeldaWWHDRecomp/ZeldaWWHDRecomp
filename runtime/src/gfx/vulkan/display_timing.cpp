@@ -83,8 +83,8 @@ bool pacing() {
         policy.adapt = mode() & 4;
         if (const char* q = std::getenv("WWHD_VK_DISPLAY_PACING_Q"); q && *q) policy.quantile = std::clamp(std::atof(q), 0.0, 1.0);
         if (value) bounded_latency();
-        if (value) LOG("[vulkan display pacing] on (%s): TV frames ask for an on-screen time on the "
-                       "refresh grid one frame interval apart (latency quantile %.2f; one more swapchain image %s, adaptive latency %s)",
+        if (value) LOG("[vulkan display pacing] on (%s), requesting TV frame times only for intervals spanning "
+                       "multiple refreshes (latency quantile %.2f, one more swapchain image %s, adaptive latency %s)",
                        std::getenv("WWHD_VK_DISPLAY_PACING") ? "WWHD_VK_DISPLAY_PACING" : "Smooth frame pacing", policy.quantile, (mode() & 2) ? "on" : "off", (mode() & 4) ? "on" : "off");
         return value;
     }();

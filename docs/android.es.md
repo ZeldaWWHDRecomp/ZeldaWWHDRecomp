@@ -10,10 +10,10 @@ copia del juego de Wii U; este proyecto nunca proporciona archivos del juego.
 
 | | |
 |---|---|
-| **Controles en pantalla** | Los dos sticks, la cruceta, A B X Y, L R ZL ZR y + −. El botón 🎮 debajo del botón de vista (esquina superior izquierda) los muestra u oculta. Se ocultan mientras hay un mando conectado y vuelven con el siguiente toque. Un mando Bluetooth o USB también funciona. Mantén pulsado 🎮 para editar la distribución táctil: arrastra un control, selecciónalo y usa Tamaño −/+ para cambiar su tamaño; después pulsa Listo. Restablecer recupera la distribución original. Las posiciones y los tamaños se guardan en este dispositivo y se ajustan a la pantalla al girarla. Al editar se sueltan los controles pulsados y no se envían toques al juego. |
-| **Vibración del teléfono** | En Controls → Controller → Phone vibration, **Touch only** es la opción predeterminada: el teléfono vibra con el juego al usar los controles táctiles. La entrada de un mando o teclado detiene la vibración del teléfono; al usar los controles táctiles se vuelve a seleccionar el teléfono. **Touch or no rumble controller** también hace vibrar el teléfono si ningún mando conectado tiene vibración. **Off** desactiva la vibración del teléfono; **Rumble** silencia tanto el teléfono como los mandos. Se respetan los ajustes de vibración y el interruptor de respuesta táctil de Android. `WWHD_PHONE_RUMBLE=0`, `touch` o `fallback` tiene prioridad sobre la opción guardada al iniciar. |
-| **La pantalla del GamePad al pausar** | Pulsa + y la imagen cambia a la pantalla del GamePad (mapa y objetos), como el menú de pausa de la versión de GameCube. Pulsa + otra vez para volver. |
-| **60 fps sin que el juego vaya lento** | En los dispositivos Android rápidos el juego muestra 60 imágenes por segundo. Cuando el dispositivo Android se calienta, pasa solo a 30 estables, y el juego nunca se ralentiza. |
+| **Controles en pantalla** | Los dos sticks, la cruceta, A B X Y, L R ZL ZR y + −. El botón 🎮 debajo del botón de vista (esquina superior izquierda) los muestra u oculta. Con **Touch buttons** en **Automatic**, se ocultan al conectar un mando. Toca cerca de la esquina superior izquierda durante la partida para verlos durante cinco segundos. Un mando Bluetooth o USB también funciona. Mantén pulsado 🎮 para editar la distribución táctil: arrastra un control, selecciónalo y usa Tamaño −/+ para cambiar su tamaño; después pulsa Listo. Restablecer recupera la distribución original. Las posiciones y los tamaños se guardan en este dispositivo y se ajustan a la pantalla al girarla. Al editar se sueltan los controles pulsados y no se envían toques al juego. |
+| **Vibración del teléfono** | En **Settings → Controls → Sticks and vibration → Rumble on**, **Automatic** usa el teléfono al jugar con la pantalla táctil y el mando en los demás casos. La segunda opción automática también usa el teléfono si el mando no tiene vibración. Puedes elegir **Controller**, **This device** o **Both**. Se aplican el interruptor **Rumble** y los ajustes de vibración de Android. `WWHD_PHONE_RUMBLE` acepta `0`, `touch`, `fallback`, `device` o `both` para ese inicio. |
+| **La pantalla del GamePad al pausar** | Pulsa + para abrir el menú de pausa y otra vez para volver. En la AYN Thor, usa la pantalla inferior para elegir una partida o acceder a los objetos. Para intercambiar las pantallas, ve a **Settings → Picture → GamePad screen → Swap TV and GamePad displays**. |
+| **60 fps** | En **Settings → Performance → Frame rate**, **60 fps** interpola imágenes entre los 30 pasos de lógica por segundo. La versión decomp también ofrece **60 fps (true logic)** con 60 pasos durante el juego. Los eventos, los mensajes, los menús y los cambios de zona siguen a 30. |
 | **Dispositivos Android antiguos** | Si el driver de tu GPU Adreno es demasiado antiguo, la pantalla de error ofrece instalar un driver como Mesa Turnip. |
 | **Recuperación de la GPU** | Tras un error de dispositivo perdido de la GPU, el siguiente inicio muestra el driver y ofrece el driver del sistema, otro instalado o el selector de ZIP existente antes de iniciar Vulkan. Continuar conserva tu elección; una prueba inicial incompleta sigue usando el driver del sistema. |
 | **Partidas guardadas** | Exporta e importa tus partidas y guárdalas en la copia de seguridad de Android. Las partidas de una Wii U real (de EE. UU. o de Europa) también funcionan. |
@@ -46,7 +46,7 @@ personalizado en Adreno), y unos pocos GB libres.
 
 ## Apuntar con el giroscopio del teléfono
 
-Abre **Settings > Controls > Controller > Gyro** y elige **Device gyro (phone/tablet)**.
+Abre **Settings → Controls → Sticks and vibration → Gyro** y elige **Device gyro (phone/tablet)**.
 Está desactivado de forma predeterminada y necesita giroscopio y acelerómetro.
 Deja el teléfono quieto un segundo para calibrarlo. Activa **Options > Gyro** en
 el juego y apunta en primera persona sin mover el stick derecho. Los ejes siguen
@@ -119,8 +119,8 @@ El salto lunar es un truco opcional en **Gameplay → Cheats**, desactivado de f
 ## Preguntas
 
 **¿Necesito un mando?**
-No. Los controles en pantalla cubren todo el GamePad. Un mando también funciona y oculta los
-botones táctiles mientras está conectado.
+No. Los controles en pantalla cubren todo el GamePad. Para que los botones sigan visibles
+con un mando conectado, elige **Settings → Controls → Touch → Touch buttons → Always show**.
 
 **¿Qué versión del juego?**
 La versión de Wii U de The Wind Waker HD, de EE. UU. o de Europa. Las partidas de una Wii U real

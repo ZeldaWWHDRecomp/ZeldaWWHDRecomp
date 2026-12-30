@@ -14,6 +14,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gc_rules as R  # noqa: E402
 import wwsave as W  # noqa: E402
 
 
@@ -128,6 +129,8 @@ def main():
         if a.file and a.file != s + 1:
             continue
         res.append({"file": s + 1, "empty": empty, **(slot_info(g, name) if g is not None else {})})
+        if g is not None and not empty and kind.startswith("HD") and R.broken(g):
+            res[-1]["problems"] = [R.describe(k) for k in R.broken(g)]
     if a.json:
         print(json.dumps({"kind": kind, "files": res}, indent=1, ensure_ascii=False))
         return
@@ -140,6 +143,9 @@ def main():
         print("\nfile %d%s" % (r["file"], "  (empty / new file)" if r["empty"] else ""))
         if r["empty"]:
             continue
+        if "problems" in r:
+            print("  WARNING: HD can no longer give some rewards of this file (an earlier GameCube conversion; "
+                  "not for randomized games). Repair: wwsave.py repair-gc")
         for k, v in r.items():
             if k in ("file", "empty"):
                 continue

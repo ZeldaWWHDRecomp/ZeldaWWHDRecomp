@@ -87,7 +87,7 @@ HLE(padscore, KPADReadEx) {
     static uint32_t last = 0;
     static input::PadState last_p;
     const bool repeat = interp::repeat_input();
-    input::PadState p = repeat ? last_p : crashrec::read(1);  // see interp.cpp; crash recovery records/replays it
+    input::PadState p = repeat ? last_p : crashrec::read(crashrec::Sample::KPAD);  // see interp.cpp; crash recovery records/replays it
     if (!repeat && latency_test::on()) latency_test::pad(p.buttons, p.ly);  // (test: latency_test.h)
     if (!repeat) mods::pad_play_rules(p);  // L and d-pad down by whether Link plays (input_map::play_buttons)
     const uint32_t live_virt = p.virt;  // as VPADRead: the virtual inputs as read now

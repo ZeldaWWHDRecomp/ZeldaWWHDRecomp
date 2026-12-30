@@ -333,5 +333,18 @@ class NativeBoundaries(unittest.TestCase):
             self.assertNotIn("site_00001000(c)", emitted)
 
 
+class BottleHooks(unittest.TestCase):
+    def test_every_build_reads_the_bottle_hooks(self):
+        """bottles_*hooks.txt are not hooks_*.txt: recomp.py adds them itself, for every build"""
+        paths = [os.path.join(HERE, n) for n in ("bottles_hooks.txt", "bottles_font_hooks.txt")]
+        for build in builds.all_builds():
+            entries, skipped = builds.read_hooks(paths, build)
+            self.assertEqual((len(entries), skipped), (24, []), build.name)
+            for _, canon, addr, where in entries:
+                self.assertEqual(addr, build.code(canon), where)
+                if build.name != "USA":
+                    self.assertFalse(build.body_differs(canon), "%s %s" % (build.name, where))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

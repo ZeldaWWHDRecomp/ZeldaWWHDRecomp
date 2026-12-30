@@ -7252,13 +7252,31 @@ void packet_draw(const uint32_t* r, const native_draw::Packet& pk, uint32_t kind
       native_draw::count(pk.site, native_draw::kKept);
     }
   }
+  // The site's own texture, sampler and blend calls can change checked registers within a chain.
+  auto checks_match = [&] {
+    for (uint32_t i = 0, at = 0; i < pk.checkCount && i < native_draw::kMaxChecks; ++i) {
+      if (!native_draw::check_compare(pk.check[i])) continue;
+      const uint32_t first = native_draw::check_first(pk.check[i]), n = native_draw::check_count(pk.check[i]);
+      if (at + n > L.checkWords.size() || std::memcmp(r + first, L.checkWords.data() + at, n * 4)) return false;
+      at += n;
+    }
+    return true;
+  };
+  native_draw::Reason relower = native_draw::kReasons;  // (none of the counted instance reasons)
+  bool checked = false;
 #if defined(WWHD_DECOMP_FAST)  // (WWHD_NATIVE_PKT_PERSIST: a kept state from an earlier chain, native_draw/pkt_persist.h)
   const bool persistSite = pkpersist::site_on(pk);
   bool persisted = false;
-  if (!replayable && persistSite && pkpersist::take(P, L, pk, kind, m, r, blockSize))
+  // A different kept state may still match. Check any replacement below like a fresh take.
+  if (persistSite && replayable) {
+    checked = checks_match();
+    if (!checked) replayable = false, relower = native_draw::kCheckChange;
+  }
+  if (!replayable && persistSite && pkpersist::take(P, L, pk, kind, m, r, blockSize)) {
     replayable = restored = persisted = true;
+    relower = native_draw::kReasons;
+  }
 #endif
-  native_draw::Reason relower = native_draw::kReasons;  // (none of the counted instance reasons)
   if (replayable)
     for (uint32_t i = 0; i < pk.blockCount; ++i)
       if (blockSize[i] != L.blockSize[i]) replayable = false, relower = native_draw::kBlockSize;
@@ -7270,14 +7288,7 @@ void packet_draw(const uint32_t* r, const native_draw::Packet& pk, uint32_t kind
     if (fsSize != L.fsBytes.size() || !fsAddr || std::memcmp(mem::ptr(fsAddr), L.fsBytes.data(), fsSize))
       replayable = false, relower = native_draw::kFetchChange;
   }
-  // the checked registers (the site's own texture, sampler, blend calls in between): as lowered
-  for (uint32_t i = 0, at = 0; replayable && i < pk.checkCount && i < native_draw::kMaxChecks; ++i) {
-    if (!native_draw::check_compare(pk.check[i])) continue;
-    const uint32_t first = native_draw::check_first(pk.check[i]), n = native_draw::check_count(pk.check[i]);
-    if (at + n > L.checkWords.size() || std::memcmp(r + first, L.checkWords.data() + at, n * 4))
-      replayable = false, relower = native_draw::kCheckChange;
-    at += n;
-  }
+  if (replayable && !checked && !checks_match()) replayable = false, relower = native_draw::kCheckChange;
   for (uint32_t i = 0; replayable && i < (*L.cap).vertexBindCount; ++i) {
     const auto& v = (*L.cap).vertexBinds[i];
     const uint32_t* a = r + mmSQ_VTX_ATTRIBUTE_BLOCK_START + v.binding * 7;
@@ -7554,6 +7565,9 @@ void packet_draw(const uint32_t* r, const native_draw::Packet& pk, uint32_t kind
     if (persisted && L.persist) L.persist->setsFor = R.submissionGeneration;
 #endif
     if (same && (mdiCandidate || rangeCandidate)) {  // a new batch, drawn with this instance's descriptor sets and offsets
+#if defined(WWHD_DECOMP_FAST)  // (a kept state's dynamic state: the batch flush sets none, another draw may have set its own)
+      if (persisted) pkpersist::dynamic_state(command_buffer(), *L.cap, r);
+#endif
       auto& B = mdiBatch;
       B.active = true;
       B.range = rangeCandidate;

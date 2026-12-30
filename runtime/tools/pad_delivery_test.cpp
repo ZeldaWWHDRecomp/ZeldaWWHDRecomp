@@ -1,6 +1,7 @@
 // Game-free check of the actual HLE writers and guest-endian controller packets.
 #include "runtime.h"
 #include "input.h"
+#include "crashrec.h"
 #include "motion/motion.h"
 #ifdef _WIN32
 #define NOMINMAX
@@ -20,7 +21,7 @@ void log_msg(const char*,...){}
 bool g_trace_hle=false;
 namespace input { PadState read(){return sample;} bool pro_controller(){return pro;} }
 namespace controller_reapply { bool holds_pro_controller(){return held;} bool holds_gamepad(){return held_gamepad;} bool pro_controller_live(){return live_pro;} }
-namespace crashrec { input::PadState read(int){return sample;} }
+namespace crashrec { input::PadState read(Sample){return sample;} }
 namespace interp { bool repeat_input(){return repeat;} void trace_read(const char*){} uint64_t logic_steps(){return 0;} }
 namespace mods { void move_speed_input(uint32_t){} void jump_input(uint32_t){} void fast_forward_input(uint32_t&){} void cutscene_skip_pad(input::PadState&, bool){} void moon_jump_input(const input::PadState&){} void pad_play_rules(input::PadState&){} void item_ring_pad(input::PadState&, bool){} void context_touch_pad(input::PadState&, bool){} void touch_talk_pad(input::PadState&, bool){} void one_screen_pad(input::PadState&){} void guest_pad_filter(Cpu*, input::PadState&, bool){} void guest_gamepad_touch(input::PadState&, bool){} }
 namespace motion { void right_stick(float,float){} VpadMotion vpad(bool){return {};} }

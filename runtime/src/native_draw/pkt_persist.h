@@ -11,7 +11,7 @@
 //   checked ranges; the instance's own registers aside, as for a replay) has the lowered value; block sizes, fetch
 //   shader and strides as the replay compares them;
 // - pass: the open pass is the lowering's (draw()'s reusePass test: targets, slices, size, attachment layouts);
-// - textures: no surface made or dropped since (g_surface_struct_gen); the textures D1 looks up again (GPU-written with
+// - textures: no structural change affecting existing surfaces (g_surface_struct_gen); D1's unstable textures (GPU-written with
 //   mips, depth, several surfaces at the address) are resolved again and must give the same surface, view and sampler;
 //   the surfaces' scales as packed; each one's upload and shader-read transition as the full draw makes them (a
 //   transition that ends the pass: no take, the full draw begins the pass as it would);
