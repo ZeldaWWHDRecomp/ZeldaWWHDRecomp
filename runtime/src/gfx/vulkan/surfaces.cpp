@@ -2757,7 +2757,10 @@ Surface* find_or_create_surface(const SurfaceDesc& d,bool forRendering) {
     s->fmt=d.isDepth&&!forRendering?comparison_format_info(d.format):format_info(d.format,d.isDepth);
     if(forRendering)s->sizeClaim.request(d.sizeRequest,R.frame);
     create_surface_image(s.get(),forRendering);
-    auto* raw=s.get();cache.emplace(d.addr,std::move(s));++g_surface_epoch;++g_surface_set_gen;J3D_STRUCT
+    // A first sampled texture at a new address cannot change an existing draw's
+    // surface selection. Keep the epoch and footprint index current for every insert.
+    if(forRendering||stereo::frame.mode!=stereo::Off||range.first!=range.second) { J3D_STRUCT }
+    auto* raw=s.get();cache.emplace(d.addr,std::move(s));++g_surface_epoch;++g_surface_set_gen;
     // format views of one guest surface (adopt_newer_alias): flag them once, so lookups stay cheap
     if(!raw->isDepth&&!raw->fmt.compressed&&raw->fmt.convert==Convert::NONE) {
         auto views=cache.equal_range(d.addr);
