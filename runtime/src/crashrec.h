@@ -22,9 +22,9 @@ void service();
 // game thread: automatic state `n` (1..kAutoSlots) was captured; recording restarts for it
 void on_auto_saved(int n);
 
-// pad reads (VPAD = 0, KPAD = 1) on logic passes: returns the live input (recorded while crash
-// recovery is on) or, during a replay, the recorded input
-input::PadState read(int pad);
+// Only a live VPAD sample delivers touch to the game. The in-between poll reads buttons and sticks.
+enum class Sample { VPAD, KPAD, VPADPoll };
+input::PadState read(Sample sample);
 
 struct AutoInfo {
     bool used = false;

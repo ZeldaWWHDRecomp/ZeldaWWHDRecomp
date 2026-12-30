@@ -123,11 +123,11 @@ HLE(vpad, VPADRead) {
     // live
     if (repeat && wwhd_t60_input_step()) repeat = false;
 #endif
-    input::PadState p = repeat ? last_p : crashrec::read(0);  // live input, recorded/replayed by crash recovery
+    input::PadState p = repeat ? last_p : crashrec::read(crashrec::Sample::VPAD);  // live input, recorded/replayed by crash recovery
     if (!repeat && latency_test::on()) latency_test::pad(p.buttons, p.ly);  // (test: latency_test.h)
 #if WWHD_DECOMP
     if (!repeat || t60::poll_every_read()) {  // true 60: the in-between reads poll too (raw input for converted code)
-        const input::PadState raw = repeat ? crashrec::read(0) : p;
+        const input::PadState raw = repeat ? crashrec::read(crashrec::Sample::VPADPoll) : p;
         const float sticks[4] = {raw.lx, raw.ly, raw.rx, raw.ry};
         t60::pad_poll(raw.buttons, sticks, !repeat);
     }

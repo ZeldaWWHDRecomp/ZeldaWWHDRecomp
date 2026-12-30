@@ -24,6 +24,9 @@
 #include <mutex>
 
 #include "gfx/renderer.h"
+#ifdef __ANDROID__
+#include "platform/input_sdl.h"
+#endif
 #include "runtime.h"
 #include "savestate.h"
 
@@ -202,7 +205,15 @@ void on_auto_saved(int n) {
     update_note(n, when);
 }
 
-input::PadState read(int pad) {
+static input::PadState live_input(Sample sample) {
+#ifdef __ANDROID__
+    if (sample == Sample::VPAD) return input::read_vpad();
+#endif
+    return input::read();
+}
+
+input::PadState read(Sample sample) {
+    const int pad = sample == Sample::KPAD ? 1 : 0;  // both VPAD reads use the same recording ID
     if (g_replay) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_play && ss::last_load_frame() != 0) {
@@ -227,9 +238,9 @@ input::PadState read(int pad) {
             }
         }
         if (g_play) return input::PadState{};  // replay pending: no live input until it is used up
-        return input::read();
+        return live_input(sample);
     }
-    input::PadState p = input::read();
+    input::PadState p = live_input(sample);
     if (g_rec && enabled()) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_rec) {
