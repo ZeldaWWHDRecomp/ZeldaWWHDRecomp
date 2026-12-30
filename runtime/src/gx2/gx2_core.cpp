@@ -755,7 +755,11 @@ static void render_thread_main() {
                     g_trim_when_idle = false;
                     lk.unlock();
                     std::lock_guard ex(g_exec_mutex);
-                    if (g_paused.load() && !render_gate::closed()) gfxvk::trim_memory_step();
+                    if (g_paused.load() && !render_gate::closed()) {
+                        gfxvk::trim_memory_step();
+                        // No next frame will retire the images queued by the trim while paused.
+                        gfxvk::flush();
+                    }
                     continue;
                 }
 #endif
