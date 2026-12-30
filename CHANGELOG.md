@@ -8,6 +8,8 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### Fixed
+- **Short taps on the Android GamePad screen register** (#1159, thanks @Filip722). A quick tap on a second screen
+  could be over before the game looked, so it did nothing.
 - **No more green outline around the game on Android** (#1157, thanks @Filip722). Closing the keyboard with Enter
   could leave a border around the whole picture.
 - **Android guides show where the settings are now** (#1158, thanks @Filip722). The first-run touch hint and the
