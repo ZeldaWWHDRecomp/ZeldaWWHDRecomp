@@ -19,8 +19,15 @@ what is on `devel` and not released yet (also in the
 - **Fewer stutters when new textures load** (#1172, thanks @Filip722) and **less HUD drawing work** (#1175, thanks
   @Filip722) in the Vulkan decomp version.
 - **Less Vulkan recording work outside profiling** (#1176, thanks @Filip722).
+- **Less GPU time per frame in Vulkan** (#1170, thanks @Filip722), **fewer redundant redraws** in the Vulkan decomp
+  version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **True 90/120 logic: doors and Link** (#1167). With Quick doors on, doors open again (#1160) and Link no longer
+  passes through them afterwards (#1163). His hands no longer float off his arms (#1161, also at true 60), and walking
+  out of water no longer makes him jump (#1164; the rarer jump on the way in is still open). Not tested on Windows.
+- **A Vulkan synchronisation error on the render-pass path** (#1171, thanks @Filip722).
+- **The Android GPU driver guide matches how the driver and caches behave** (#1173, thanks @Filip722).
 - **Short taps on the Android GamePad screen register** (#1159, thanks @Filip722). A quick tap on a second screen
   could be over before the game looked, so it did nothing.
 - **No more green outline around the game on Android** (#1157, thanks @Filip722). Closing the keyboard with Enter
