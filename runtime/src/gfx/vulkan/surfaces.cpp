@@ -684,27 +684,52 @@ static void decode_level(Surface* s, uint32_t level, uint32_t base, std::vector<
     const uint32_t swizzle = level_in_guest(s, level).swizzle;
     uint32_t pipeSwizzle = (swizzle >> 8) & 1, bankSwizzle = (swizzle >> 9) & 3;
     out.assign((size_t)bw * bh * slices * f.hostBytesPerBlock, 0);
-    std::vector<uint8_t> row(bw * f.bytesPerBlock);
+    const uint32_t bytes = f.bytesPerBlock;
+    const bool linear = tm == Latte::E_HWTILEMODE::TM_LINEAR_GENERAL || tm == Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED;
+    const bool macro = Latte::TM_IsMacroTiled(tm);
+    std::vector<uint8_t> row(f.convert == Convert::NONE ? 0 : bw * bytes);
     const uint8_t* src = mem::ptr(base);
     for (uint32_t z = 0; z < slices; z++) {
         LatteAddrLib::CachedSurfaceAddrInfo ci;
-        bool macro = Latte::TM_IsMacroTiled(tm);
         if (macro)
             LatteAddrLib::SetupCachedSurfaceAddrInfo(&ci, z, 0, bpp, pitch, height, slices, 1, tm, depthData, pipeSwizzle, bankSwizzle);
+        // LatteAddrLib::_ComputePixelIndexWithinMicroTile puts each 8-block colour row
+        // in one 8-byte run at 8 bpp, otherwise in 16-byte runs 32 bytes apart.
+        // On macro tiles require aligned slices so a row stays within one bank and pipe.
+        const bool copyTileRows = !linear && !depthData &&
+            (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16) &&
+            (!macro || ci.sliceBytes % ci.macroTileBytes == 0);
         for (uint32_t y = 0; y < bh; y++) {
-            for (uint32_t x = 0; x < bw; x++) {
-                uint32_t off;
-                if (tm == Latte::E_HWTILEMODE::TM_LINEAR_GENERAL || tm == Latte::E_HWTILEMODE::TM_LINEAR_ALIGNED)
-                    off = LatteAddrLib::ComputeSurfaceAddrFromCoordLinear(x, y, z, 0, bpp, pitch, height, slices);
-                else if (!macro)
-                    off = LatteAddrLib::ComputeSurfaceAddrFromCoordMicroTiled(x, y, z, bpp, pitch, height, tm, depthData);
-                else
-                    off = LatteAddrLib::ComputeSurfaceAddrFromCoordMacroTiledCached(x, y, &ci);
-                memcpy(&row[x * f.bytesPerBlock], src + off, f.bytesPerBlock);
-            }
             uint8_t* dst = &out[((size_t)z * bh + y) * bw * f.hostBytesPerBlock];
-            if (f.convert == Convert::NONE) memcpy(dst, row.data(), row.size());
-            else convert_row(f.convert, row.data(), dst, bw);
+            auto offset = [&](uint32_t x) {
+                if (linear) return LatteAddrLib::ComputeSurfaceAddrFromCoordLinear(x, y, z, 0, bpp, pitch, height, slices);
+                if (macro) return LatteAddrLib::ComputeSurfaceAddrFromCoordMacroTiledCached(x, y, &ci);
+                return LatteAddrLib::ComputeSurfaceAddrFromCoordMicroTiled(x, y, z, bpp, pitch, height, tm, depthData);
+            };
+            // The address library uses a 32-bit bit offset. Keep its wrap behaviour.
+            if (linear) {
+                const auto start = offset(0);
+                if (offset(bw - 1) - start == (bw - 1) * bytes) {
+                    if (f.convert == Convert::NONE) memcpy(dst, src + start, bw * bytes);
+                    else convert_row(f.convert, src + start, dst, bw);
+                    continue;
+                }
+            }
+            uint8_t* pixels = f.convert == Convert::NONE ? dst : row.data();
+            uint32_t x = 0;
+            if (copyTileRows) {
+                for (; x + 8 <= bw; x += 8) {
+                    auto* to = pixels + x * bytes;
+                    const auto* from = src + offset(x);
+                    if (bytes == 1) {
+                        memcpy(to, from, 8);
+                    } else {
+                        for (uint32_t i = 0; i < bytes / 2; ++i) memcpy(to + i * 16, from + i * 32, 16);
+                    }
+                }
+            }
+            for (; x < bw; ++x) memcpy(pixels + x * bytes, src + offset(x), bytes);
+            if (f.convert != Convert::NONE) convert_row(f.convert, pixels, dst, bw);
         }
     }
 }
