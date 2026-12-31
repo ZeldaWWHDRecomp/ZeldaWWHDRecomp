@@ -54,6 +54,7 @@ struct Call {
     uint8_t marker_cell;      // Sploosh Kaboom marker (not patched when nonzero)
     bool blended = false;     // the logic pass drew it blended
     bool multi = false;       // the model's joints have more than one call this pass
+    uint32_t owner = 0, owner_id = 0;  // true logic: the process whose draw selected this model's pose
     uint32_t words_at = 0;    // offset into words: the joint matrices at the call
     uint32_t pairs_at = 0, pairs_n = 0;  // offset into pairs: the uniform pairs this call advances
     uint32_t proj = 0;        // index into State::projs: the projection in effect at the call
@@ -100,11 +101,13 @@ inline std::string report();
 // update would write what the last draw left (strict verify, 2026-11-16: u3/u17 material blocks, 872 B, wrong). The
 // patch runs the two matrix updates only: the material blocks keep the logic pass's bytes, which the logic lists bind.
 inline bool g_patching = false;
+inline bool g_updated = false;  // the viewCalc hook already wrote the matrices on this replay
 inline void ubo_update(Cpu* c) {
     if (!g_patching) {
         f_027F5018_orig(c);
         return;
     }
+    g_updated = true;
     const uint32_t model = c->r[3];
     guest_call(c, 0x027DE778, {model + 0x14, uint32_t(ld8(model + kBufferIndex))});
     guest_call(c, 0x027DE780, {model + 0x14, uint32_t(ld8(model + kBufferIndex))});
@@ -172,6 +175,13 @@ inline void note(Cpu* c) {
     g_cm.blended_at_note = g_mstats.blended;
     if (!mtx || n == 0 || n > kMaxJoints) return;
     Call k{model, jnt, mtx, n, ld8(model + kBufferIndex), sploosh_marker_cell(g_sploosh_markers, model)};
+    // A replay has no actor draw around viewCalc. Without its owner, a converted model
+    // uses the newest joints while the camera and world draw the previous step.
+    const uint32_t owner = t60::draw::drawing();
+    if (owner && t60::draw::align_on() && t60::draw::converted(owner) && !t60::draw::follow_exact()) {
+        k.owner = owner;
+        k.owner_id = ld32(owner + 4);
+    }
     k.words_at = (uint32_t)g_cm.words.size();
     const uint32_t* w = (const uint32_t*)ppc_ptr(mtx);
     g_cm.words.insert(g_cm.words.end(), w, w + 12 * n);
@@ -267,7 +277,7 @@ inline void replay(Cpu* c) {
     Cpu cc = *c;
     for (const Call& k : g_cm.calls) {
         if (k.marker_cell) { g_cm.sploosh++; continue; }
-        if (!record && !k.blended && !moved) continue;  // (the logic pass's bytes are this pass's bytes)
+        if (!record && !k.blended && !moved && !k.owner) continue;  // (the logic pass's bytes are this pass's bytes)
         // the model must still be the one the logic pass drew
         if (ld32(k.model + kMdlJoints) != k.jnt || ld32(k.jnt + kJntMtx) != k.mtx || ld16(k.jnt + kJntNum) != k.n) continue;
         if (k.multi) {
@@ -311,10 +321,13 @@ inline void replay(Cpu* c) {
             std::lock_guard<std::mutex> lk(g_ubo_mu);
             g_ubo_done[k.model]++;  // (the job this viewCalc queues skips; the update runs here)
         }
-        const uint32_t blended = g_mstats.blended;
+        const bool aligned = k.owner && ld32(k.owner + 4) == k.owner_id;
+        const uint32_t previous = aligned ? t60::draw::draw_begin(k.owner) : 0;
+        g_updated = false;
         cc.r[3] = k.model;
         hook_027F55FC(&cc);
-        if (g_mstats.blended != blended) {
+        if (aligned) t60::draw::draw_end(previous);
+        if (g_updated) {
             // the hook ran the update itself (and told the job to skip once more): ours is not needed
             std::lock_guard<std::mutex> lk(g_ubo_mu);
             auto it = g_ubo_done.find(k.model);
