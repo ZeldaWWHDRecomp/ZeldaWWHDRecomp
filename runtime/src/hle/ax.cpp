@@ -769,8 +769,13 @@ void frame_thread() {
             // load spike that delays them, or this thread catching up after one, must not overtake them: wait. After a
             // timeout (something else is wrong) run freely for a few frames (#1142).
             static int skip = 0;
+            static uint64_t late = 0;
             if (skip > 0) skip--;
-            else if (!threads::audio_mix_wait(30000)) skip = 10;
+            else if (!threads::audio_mix_wait(30000)) {
+                skip = 10;
+                if (++late <= 5 || late % 200 == 0)
+                    LOG("[ax] game audio not ready after 30 ms (%llu times)", (unsigned long long)late);
+            }
         }
         std::this_thread::sleep_until(next);
         auto now = std::chrono::steady_clock::now();
