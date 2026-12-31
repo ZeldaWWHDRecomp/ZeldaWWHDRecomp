@@ -256,7 +256,7 @@ void sweep() {
 }
 // Camera draw alignment: WWHD_T60_CAM_ROT_NEWEST=1 draws the aligned
 // camera (at the world time W, as above) with the eye's direction around the centre taken from the camera's NEWEST step
-// while a manual-yaw episode runs: the right stick the game read on that step (wwhd_t60_pad) is off-centre and no event
+// while a manual-yaw episode runs: the right stick the game read on that step (wwhd_t60_pad) is off-centre or the manual turn is still easing out, and no event
 // or message runs (player-controlled modes). Centre, distance, fovy, up, bank and shake stay at W, so Link and the world
 // stay one moment; only the orbit angle the stick drives shows a step earlier (latency test walkcam 58.3 ms vs interp 41.7 ms).
 // The episode's end slerps back over one step (weight 0.5, then 0); a cut between W and the newest step draws the newest
@@ -272,9 +272,17 @@ constexpr float kRotStick = 0.1f;  // right-stick magnitude that counts as manua
 const uint32_t kPlayInfo = GD(0x1046F0B0);  // g_dComIfG_gameInfo.play (mods/hud_gate.cpp)
 constexpr uint32_t kEventRun = 0x5292;  // (before +0x5AB0: the same offset in every build)
 const uint32_t kMesgStatus = GI(0x5BB2), kScopeMesgStatus = GI(0x5BB3);  // (moved in the Japanese build: guest_addr.h GI)
-bool rot_manual_now() {
+bool rot_manual_now(uint32_t cam, bool continuing, bool earlier) {
     const float rx = wwhd_t60_pad.stick[2], ry = wwhd_t60_pad.stick[3];
-    if (rx * rx + ry * ry < kRotStick * kRotStick) return false;
+    if (rx * rx + ry * ry < kRotStick * kRotStick) {
+        // manualCamera still turns by its filtered stick after release. Giving back the one-step
+        // lead while it is slowing down halves two passes' turn, then doubles it on the next.
+        constexpr uint32_t kCamBody = 0x248, kSmoothedCStickX = 0x154;  // dCamera_c (mods/camera.cpp)
+        if (!continuing || !mods::camera_turned_by_player()) return false;
+        // The picture and the frame end share one turn. Start returning the lead on the frame end,
+        // never on the picture half-way to it: that would split the same turn unevenly again.
+        if (!earlier && ldf32(cam + kCamBody + kSmoothedCStickX) == 0.0f) return false;
+    }
     return ld8(kPlayInfo + kEventRun) == 0 && ld8(kPlayInfo + kMesgStatus) == 0 && ld8(kPlayInfo + kScopeMesgStatus) == 0;
 }
 // out (the aligned camera) with its eye direction from `newest` by weight w (slerp of the unit eye - centre vectors)
@@ -979,7 +987,8 @@ bool camera(uint32_t cam, const interp::camera::CamState& cur, const interp::cam
     // (held event-camera steps: a held step before the tick30 step is not kept; part 2: no step before the tick30 step is)
     const bool earlier = !g_cam_held_nc && std::fabs(time - std::round(time)) > hist::kEps && !h.steps.empty() &&
                          h.steps.back().first < time - hist::kEps;
-    const bool turning = earlier && !g_cam_frameend_nc && (rot_manual_now() || mods::camera_turned_by_player());
+    const bool manual = rot_manual_now(cam, h.rot_w == 1.0f, earlier);
+    const bool turning = earlier && !g_cam_frameend_nc && (manual || mods::camera_turned_by_player());
     const bool held = earlier && ((!g_cam_frameend_nc && !turning) || (!shake.on && !h.steps.back().second.k.on &&
                                                                        same_cam(h.steps.back().second.s, cur)));
     if (!held) hist::stamp(h.steps, time, CamStep{cur, shake});
@@ -1008,7 +1017,7 @@ bool camera(uint32_t cam, const interp::camera::CamState& cur, const interp::cam
         const double tn = own ? h.newest_time : h.steps.back().first;
         if (tn != h.rot_stamp) {  // once per new step: the episode weight of this newest step
             h.rot_stamp = tn;
-            h.rot_w = rot_manual_now() ? 1.0f : (h.rot_w >= 1.0f ? 0.5f : 0.0f);
+            h.rot_w = manual ? 1.0f : (h.rot_w >= 1.0f ? 0.5f : 0.0f);
         }
         const interp::camera::CamState& sn = own ? h.newest : h.steps.back().second.s;
         if (h.rot_w > 0.0f && (own ? tn > h.steps[p.a].first + hist::kEps || f != 0.0f : &sn != &sa.s)) {
