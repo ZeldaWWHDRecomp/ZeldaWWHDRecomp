@@ -126,20 +126,23 @@ void colour_comparison_check() {
 // texels, staged through own buffers and through the upload arena (WWHD_VK_TEXTURE_STAGING), and once more after the
 // texture budget released its image and the next lookup made it again (WWHD_VK_TEXTURE_BUDGET).
 void texture_path_check() {
- constexpr uint32_t W=64,H=64;
+ constexpr uint32_t pitch=64,H=64;
  uint32_t seed=0x2545F491u;
  auto next=[&]{seed=seed*1664525u+1013904223u;return uint8_t(seed>>24);};
- for(uint32_t tile:{1u,2u}) for(int staging:{0,1}) {
-  const uint32_t addr=mem::host_alloc(W*H*4,256);
+ for(uint32_t tile:{1u,2u,4u}) for(int staging:{0,1}) {
+  const uint32_t W=tile==4?61:pitch;  // a partial microtile at the right edge
+  const uint32_t addr=mem::host_alloc(pitch*H*4,2048);
   auto offset=[&](uint32_t x,uint32_t y) {
-   if(tile==1)return (y*W+x)*4;
-   return LatteAddrLib::ComputeSurfaceAddrFromCoordMicroTiled(x,y,0,32,W,H,Latte::E_HWTILEMODE::TM_1D_TILED_THIN1,false);
+   if(tile==1)return (y*pitch+x)*4;
+   if(tile==4)return LatteAddrLib::ComputeSurfaceAddrFromCoordMacroTiled(x,y,0,0,32,pitch,H,1,
+       Latte::E_HWTILEMODE::TM_2D_TILED_THIN1,false,0,0);
+   return LatteAddrLib::ComputeSurfaceAddrFromCoordMicroTiled(x,y,0,32,pitch,H,Latte::E_HWTILEMODE::TM_1D_TILED_THIN1,false);
   };
   std::vector<uint8_t> expected(W*H*4);
   for(uint32_t y=0;y<H;++y)for(uint32_t x=0;x<W;++x)for(uint32_t c=0;c<4;++c){
    const uint8_t v=next();expected[(y*W+x)*4+c]=v;mem::ptr(addr)[offset(x,y)+c]=v;
   }
-  SurfaceDesc d;d.addr=addr;d.width=W;d.height=H;d.pitch=W;d.format=0x1a;d.tileMode=tile;d.dim=1;
+  SurfaceDesc d;d.addr=addr;d.width=W;d.height=H;d.pitch=pitch;d.format=0x1a;d.tileMode=tile;d.dim=1;
   g_texture_staging_override=staging;
   auto* s=find_or_create_surface(d,false);
   upload_surface(s);
