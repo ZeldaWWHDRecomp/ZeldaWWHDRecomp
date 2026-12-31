@@ -3,11 +3,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 namespace gfxvk::stutter {
 // Opt-in bounded in-memory recording: no filesystem writes in measured frames.
@@ -24,11 +24,11 @@ inline uint64_t now() {
 class Trace {
   const char* path = std::getenv("WWHD_VK_STUTTER_TRACE");
   std::mutex mutex;
-  std::vector<Event> events;
+  // Growing a contiguous buffer moves every label under the lock, adding a hitch to the trace itself.
+  std::deque<Event> events;
   uint64_t dropped = 0;
   bool stopped = false;
 public:
-  Trace() { if (enabled()) events.reserve(65536); }
   bool enabled() const { return path && *path; }
   void add(const char* kind, uint64_t frame, uint64_t key,
            uint64_t start, uint64_t end, int result, uint64_t cpu = ~uint64_t{0}) {
@@ -41,7 +41,7 @@ public:
   }
   void flush() {
     if (!enabled()) return;
-    std::vector<Event> snapshot;
+    std::deque<Event> snapshot;
     uint64_t lost;
     {
       std::lock_guard lock(mutex);
