@@ -17,6 +17,8 @@
 namespace timebase { uint64_t now() { return 0; } }
 // ax.cpp's test step clock (WWHD_TEST_STEP_CLOCK, fixed_seed.cpp): off, the AX frames run on the host clock
 namespace fixed_seed { bool step_clock() { return false; } }
+// ax.cpp's frame thread waits for the game's audio threads (threads.cpp): there are none here
+namespace threads { bool audio_mix_wait(int) { return true; } }
 namespace hostui {
 bool get(const char *, std::string &value) {
     value = "surround";

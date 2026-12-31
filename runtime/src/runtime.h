@@ -134,6 +134,8 @@ void loads_wait(int max_ms);
 // the step clock's AX frames (hle/ax.cpp): wait (at most max_us) until the game's audio threads (JASThread, nw::snd's
 // sound and task threads, the DVD thread) have nothing left to do, as between two AX frames 3 ms apart; false on timeout
 bool audio_idle_wait(int max_us);
+// waits (at most max_us) until the game's two audio rendering threads have done what the last AX frame asked of them
+bool audio_mix_wait(int max_us);
 }  // namespace threads
 
 // ---- time ----

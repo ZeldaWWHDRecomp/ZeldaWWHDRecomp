@@ -31,7 +31,12 @@ namespace audio {
 namespace {
 
 constexpr int kCapacity = 1 << 15; // frames (~680 ms)
+#ifdef __ANDROID__
+// Phones stall for longer under load: at 40 ms the queue ran empty now and then (#1142)
+constexpr int kTarget = kRate * 100 / 1000;
+#else
 constexpr int kTarget = kRate * 40 / 1000;
+#endif
 
 int16_t g_ring[kCapacity * 6];
 std::atomic<uint32_t> g_read{0}, g_write{0};
@@ -156,6 +161,14 @@ void SDLCALL render(void *, SDL_AudioStream *stream, int additional, int) {
         if (!SDL_PutAudioStreamData(stream, samples, (int)frames * bytes))
             break;
         additional -= (int)frames * bytes;
+    }
+    // say when our own queue ran empty (silence was played), at most once a second
+    static uint64_t reported = 0, last_ms = 0;
+    const uint64_t total = g_underrun.load(), now = SDL_GetTicks();
+    if (total != reported && now - last_ms >= 1000) {
+        LOG("[audio] queue ran empty: %llu ms of silence", (unsigned long long)((total - reported) * 1000 / kRate));
+        reported = total;
+        last_ms = now;
     }
 }
 #endif
