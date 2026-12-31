@@ -21,6 +21,19 @@ static Policy measured(int64_t latency) {
     return p;
 }
 int main() {
+    {  // Single-refresh feedback needs consecutive real timings. A deeper queue slows the producer.
+        using gfxvk::display_pacing::single_refresh_ns;
+        constexpr int64_t p = 16'666'666, t = 1000 * kMs;
+        assert(single_refresh_ns(p, t - p, t - 3 * p / 2, t) == p);
+        assert(single_refresh_ns(p, t - p, t - p, t) == p - p / 256);
+        assert(single_refresh_ns(p, t - p, t - 2 * p, t) == p + p / 256);
+        assert(single_refresh_ns(p, t - 16'655'000, t - 3 * p / 2 - 64'000, t) == p + 1000);
+        assert(!single_refresh_ns(2 * p, t - p, t - p, t));
+        assert(!single_refresh_ns(0, t - p, t - p, t));
+        assert(!single_refresh_ns(p, 0, t - p, t));
+        assert(!single_refresh_ns(p, t - 2 * p, t - p, t));
+        assert(!single_refresh_ns(p, t - p, t, t));
+    }
     {  // nothing is asked before the latency is known, or without a refresh period
         Policy p;
         assert(p.desired(10 * kMs, kFrame) == 0);

@@ -77,6 +77,10 @@ CanHold g_canHold = nullptr;
 #ifdef WWHD_VK_SMOOTH
 #include "../gfx/vulkan/frame_breakdown.h"
 #include "../gfx/vulkan/smooth_defaults.h"
+#if defined(__ANDROID__) && WWHD_DECOMP
+#include "../gfx/vulkan/display_timing.h"
+#include "../t60/t60.h"
+#endif
 #endif
 #include "native_coverage.h"
 #include "register_forward.h"
@@ -1669,7 +1673,7 @@ static constexpr uint64_t kTicksPerVsync = 4;
 // a flip also waits for the GPU to finish that frame, as on hardware: the game reuses a frame's
 // buffers once its flip has executed
 // (at: when it was swapped; step: the first frame of a logic step, not an interpolation hold pass)
-struct PendingFlip { uint64_t swap; std::chrono::steady_clock::time_point at; bool step; };
+struct PendingFlip { uint64_t swap; std::chrono::steady_clock::time_point at; bool step; int32_t adjustment; };
 static std::deque<PendingFlip> g_pending_flips;
 static uint64_t g_last_flip_vsync = 0;  // tick (a granule boundary)
 static uint64_t g_last_flip_time = 0;  // timebase
@@ -1856,13 +1860,21 @@ static void update_flips() {  // g_flip_mutex held
 #else
             at = vsync_pacing::flip_executed(kVsyncClock, shift, due, t, vsync_granule());
 #endif
-            g_vsync_shift.store(shift, std::memory_order_relaxed);
             now = std::max(now, at);
             if (g_pending_flips.front().step) {  // the next step's slot
                 const bool slotted = g_step_slot >= 0 && step_slots();
                 g_step_slot = step_slots() ? vsync_pacing::next_slot(slotted ? g_step_slot : dueTime, t, step_ns(),
                                                                        kVsyncClock.granule_ns(vsync_granule())) : -1;
             }
+            if (at == due && g_pending_flips.front().adjustment) {
+                // Shift the grid and its next logic slot together, or slot_tick can round up
+                // one whole frame. Never move a tick we already reached into the future.
+                const int64_t delta = std::max<int64_t>(g_pending_flips.front().adjustment,
+                                                        kVsyncClock.time(now, shift) - vsync_clock_now());
+                shift += delta;
+                if (g_step_slot >= 0) g_step_slot -= delta;
+            }
+            g_vsync_shift.store(shift, std::memory_order_relaxed);
         } else {
             g_step_slot = -1;
         }
@@ -2386,13 +2398,21 @@ HLE(gx2, GX2SwapScanBuffers) {
     } else if (interval) emit_host(OP_SWAP, {ab, hold ? 1u : 0u, capture ? 1u : 0u, 0u, 0u, interval});
     else if (capture) emit_host(OP_SWAP, {ab, hold ? 1u : 0u, 1u});
     else emit_host(OP_SWAP, {ab, hold ? 1u : 0u});
+    int32_t adjustment = 0;
+#if defined(__ANDROID__) && defined(WWHD_VK_SMOOTH) && WWHD_DECOMP
+    // Take the frame's mode here, before the next step can switch to or from 30 Hz.
+    if (interval == kVsyncClock.period && wwhd_t60_steps == 2 && !game_clock::shifted()) {
+        const int64_t ns = gfxvk::display_timing::single_refresh_interval();
+        if (ns) adjustment = int32_t(kVsyncClock.period - ns);
+    }
+#endif
     {
         std::lock_guard<std::mutex> lk(g_flip_mutex);
         update_flips();
         g_swap_count++;
         if (observeSwap && (!observedSwap || observedSwap != g_swap_count))
             present_observer::fail("diagnostic swap ID ordering/reset mismatch");
-        g_pending_flips.push_back({g_swap_count, std::chrono::steady_clock::now(), !hold});
+        g_pending_flips.push_back({g_swap_count, std::chrono::steady_clock::now(), !hold, adjustment});
     }
 #ifdef WWHD_DECOMP_FAST
     g_c2_swapped = true;

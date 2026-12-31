@@ -21,6 +21,10 @@ bool wanted();   // pacing or the frame breakdown (Android): ask for the extensi
 void device_created(VkDevice device, bool extensionEnabled);
 // the even-pacing frame interval of the frame being swapped (backend.cpp set_present_interval; 0: none)
 void set_interval(uint32_t ns);
+#if defined(__ANDROID__) && WWHD_DECOMP
+// Game thread: the next true-60 interval in ns, or 0 to keep the console clock.
+int64_t single_refresh_interval();
+#endif
 // the TV swapchain's image count (WWHD_VK_DISPLAY_PACING bit 2: one more, so a frame waiting in the compositor for
 // its slot does not take the image the next frame needs)
 uint32_t image_count(uint32_t count, uint32_t maxCount);

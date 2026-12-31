@@ -45,6 +45,17 @@ void log_source() {  // (a state change)
             (unsigned long long)source.implausible);
 }
 }
+#if defined(__ANDROID__) && WWHD_DECOMP
+static int64_t singleInterval = 0;
+int64_t single_refresh_interval() {
+    if (!pacing()) return 0;
+    std::lock_guard lock(mutex);
+    if (!singleInterval) return 0;
+    // Don't carry old feedback through a pause or the loss of presentation timing.
+    const int64_t now = int64_t(stutter::now());
+    return now >= lastActual && now - lastActual < 250'000'000 ? singleInterval : 0;
+}
+#endif
 int mode() {  // WWHD_VK_DISPLAY_PACING: bit 1 pacing, 2 one more swapchain image, 4 adaptive latency target,
               // 8 bounded latency (the GRID, CAP and DECAY defaults below)
     static const int value = [] {
@@ -201,6 +212,10 @@ void poll(VkDevice device, VkSwapchainKHR swapchain) {
         if (source.timing(is.call, int64_t(p.actualPresentTime))) log_source();
         if (!source.chain()) { issued.clear(); policy.period = 0; policy.last = 0; return; }
         policy.feedback(is.call, int64_t(p.earliestPresentTime), int64_t(p.actualPresentTime), is.desired);
+#if defined(__ANDROID__) && WWHD_DECOMP
+        if (pacing())
+            singleInterval = display_pacing::single_refresh_ns(policy.period, lastActual, is.call, int64_t(p.actualPresentTime));
+#endif
         if (frame_breakdown::enabled())
             stutter::trace().add("fb_display", is.frame, p.earliestPresentTime, uint64_t(is.call), p.actualPresentTime,
                                  is.desired > 0 ? 1 : 0, p.presentMargin);
