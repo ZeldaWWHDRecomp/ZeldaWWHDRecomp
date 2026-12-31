@@ -947,7 +947,12 @@ On Android and the Steam Deck the renderer starts with (the normal build and the
 - Settings → Graphics → Advanced → "Smooth frame pacing" (on by default; applies after a restart):
   display pacing (`WWHD_VK_DISPLAY_PACING=11`). At one frame per refresh (60 fps on a 60 Hz screen),
   CPU-side even pacing still runs. Each frame can use the next available refresh so a long startup
-  queue cannot set a lasting delay. When a frame spans multiple refreshes (60 fps on a 120 Hz
+  queue cannot set a lasting delay. On Android with true 60 fps, Smooth frame pacing also uses
+  recent TV presentation times to keep the game clock in step with a 60 Hz screen. The console's
+  59.94 Hz clock otherwise slips a refresh roughly every 10 seconds on an AYN Thor. Matching its
+  display runs the game about 0.1–0.2% faster. Turn off Smooth frame pacing and restart to keep
+  the console rate. Without fresh timing feedback or when the game falls back to 30 fps, this
+  adjustment is inactive. When a frame spans multiple refreshes (60 fps on a 120 Hz
   screen), each TV frame asks the screen for its refresh
   (`VK_GOOGLE_display_timing`), one frame interval after the previous frame's, at least the present
   call plus the measured present-to-screen time (`WWHD_VK_DISPLAY_PACING_Q`, default 0.5, of frames that

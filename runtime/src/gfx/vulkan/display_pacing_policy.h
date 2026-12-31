@@ -16,6 +16,19 @@
 #include <cstdint>
 
 namespace gfxvk::display_pacing {
+// One true 60 frame per refresh. The console's 16.683 ms grid slips a refresh about every
+// 11 seconds on the Thor (16.667 ms advertised, 16.66 ms measured). Matching the rate alone
+// can leave a whole extra frame queued after loading. Aim halfway between one and two refreshes
+// from present to screen. Correct 1/64 of the error per frame (about a second to settle),
+// at most 1/256 of a refresh per frame to absorb a miss without a sudden jump.
+// Both the driver and consecutive presentation times must say 60 Hz. A gap is not a new rate.
+inline int64_t single_refresh_ns(int64_t period, int64_t previous, int64_t call, int64_t actual) {
+    auto near60 = [](int64_t ns) { return ns >= 16'600'000 && ns <= 16'750'000; };
+    if (!near60(period) || previous <= 0 || call <= 0 || actual <= call || !near60(actual - previous)) return 0;
+    const int64_t error = actual - call - period * 3 / 2;
+    return period + std::clamp(error / 64, -period / 256, period / 256);
+}
+
 struct Policy {
     double quantile = 0.5;   // of the unpaced call-to-screen latency: the first latency target
     bool adapt = false;      // (WWHD_VK_DISPLAY_PACING bit 4) lower the target after a window without misses
