@@ -8,12 +8,16 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **A GamePad layout for tall, nearly square screens** such as the AYN Thor's lower one (#1155, thanks
+  @Super3nry23). Off by default.
 - **Tingle Bottles through a server you choose (experimental, #1154).** **Settings › Bottles**: send and pick up
   Tingle Bottles through a server that someone runs. It is off until you join one, no server is built in and there is
   no public list; servers are run independently of this project. See [Tingle Bottles](docs/tingle-bottles.md), with
   what has not been tested, and [hosting a server](docs/tingle-bottles-hosting.md). Desktop only.
 
 ### Faster
+- **Fewer stalls when the camera turns** to things not seen yet, in Vulkan (#1182, #1183, thanks @Filip722), and
+  **faster texture loading** (#1184, thanks @Filip722).
 - **Android: interpolated 60 fps no longer settles at 46–48 fps on 60 Hz screens** (#1168, thanks @Filip722). This
   pacing change also applies to the Steam Deck.
 - **Fewer stutters when new textures load** (#1172, thanks @Filip722) and **less HUD drawing work** (#1175, thanks
@@ -23,6 +27,8 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Link no longer looks doubled when you turn the camera while running** at true 60 in the decomp version
+  (#1185, thanks @Filip722).
 - **Android: the game pauses after Home or screen sleep** (#1169, thanks @Filip722). Offline play and sound stop in
   the background and texture memory can be freed there.
 - **Level editor: placed Wizzrobes' fire shows** (#1177, #1166), and the flight platform no longer has the minigame's
