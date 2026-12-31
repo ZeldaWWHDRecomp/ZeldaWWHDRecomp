@@ -73,6 +73,8 @@ int my_id();                     // 0 is the host
 const char* status();            // one line for the menu: "Hosting on 7777, 2 players, ping 3 ms"
 uint64_t game_hash();            // the game data this game plays (ss::game_data_id; WWHD_COOP_GAME: a test aid)
 
+// the next start() binds to this computer's loopback address only ("Play on this computer", coop_local.h)
+void set_loopback_only(bool on);
 // start or stop; WWHD_COOP=host[:port] or join:<addr>[:port] (with WWHD_COOP_NAME, WWHD_COOP_TUNIC) at the first step
 bool start(Role r, const std::string& addr, int port, const std::string& my_name, int my_tunic, std::string& why);
 void stop(const char* why);

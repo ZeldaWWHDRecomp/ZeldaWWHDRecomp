@@ -10,6 +10,7 @@
 #include "input_map.h"
 #include "runtime.h"
 #include "shared_patch.h"
+#include "test_user_folder.h"
 
 #include <algorithm>
 #include <array>
@@ -2043,6 +2044,7 @@ void foreign_sheet_test() {
 }
 
 int main() {
+    use_test_user_folder("button_glyphs_test");
     {
         // y up: the Wii U's B below A and Y left of it; spaced in A radii (here 5)
         const auto gc = button_glyphs::gamecube_cluster({10,0},{0,-10},{0,0},5);

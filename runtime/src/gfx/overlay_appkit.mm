@@ -35,6 +35,11 @@ void display_set_pip(int corner, float size, float opacity);
 bool tv_fullscreen();
 void display_set_tv_fullscreen(bool on);
 void* display_tv_window();
+int display_screen_count();
+int display_window_screen();
+void display_split_window(int layout, int slot, int screen);
+void display_set_drc_mode_for_session(int m);
+void menu_copy_graphics_options(const std::string& user_dir);
 bool drc_window_available();
 bool drc_window_shown();
 void show_drc_window(bool on);
@@ -125,7 +130,12 @@ float pip_size() { return gfx::g_pip_size; }
 void set_pip_size(float s) { gfx::display_set_pip(gfx::g_pip_anchor, s, gfx::g_pip_opacity); }
 float pip_opacity() { return gfx::g_pip_opacity; }
 void set_pip_opacity(float o) { gfx::display_set_pip(gfx::g_pip_anchor, gfx::g_pip_size, o); }
-void quit() { gfx::quit_answered(); }  // as the app menu's Quit, without asking again
+void quit() { gfx::quit_answered(); }
+int screen_count() { return gfx::display_screen_count(); }
+int window_screen() { return gfx::display_window_screen(); }
+void split_window(int layout, int slot, int screen) { gfx::display_split_window(layout, slot, screen); }
+void set_drc_mode_for_session(int m) { gfx::display_set_drc_mode_for_session(m); }
+void copy_graphics_options(const std::string& user_dir) { gfx::menu_copy_graphics_options(user_dir); }  // as the app menu's Quit, without asking again
 bool drc_available() { return gfx::drc_window_available(); }
 bool drc_shown() { return gfx::drc_window_shown(); }
 void show_drc(bool on) { gfx::show_drc_window(on); }

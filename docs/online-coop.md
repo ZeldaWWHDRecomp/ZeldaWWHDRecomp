@@ -102,6 +102,29 @@ stored, and like the rest of the traffic it is not encrypted. The system asks fo
 - **Mute voice** next to a player in Settings > Online stops their voice until you close the game.
 - About 65 kbit/s for each player talking, nothing in silence.
 
+## Two players on one computer
+
+**Settings > Online > Play on this computer** (Windows, Linux, macOS) starts a second copy of the game for a second
+player and connects the two within this computer (127.0.0.1 only: nothing is reachable from the network). Accept the
+privacy notice, leave Online co-op off, choose a controller for each player and press the button.
+
+- **Windows:** side by side or top and bottom, without borders, each on half of one screen, or one per screen. **Fill
+  the window** gives each half a matching picture shape; off keeps 16:9 with black bars. The GamePad has no window of
+  its own: it appears over the picture while the game has a menu up.
+- **Controllers:** each game reads only its own, also while its window is not in front. With two identical controllers
+  player 2's game may ask to hold L + R on its controller. Keyboard and mouse go to the window in front (click it).
+- **Sound** comes from player 1's game.
+- **Player 2's save and settings** are its own, in `local-coop/player2` in your user folder. They start as a copy of
+  yours the first time and are kept from then on; delete that folder to copy again. Shared progress works as with a
+  friend (below). Mods that change the game must be the same in both games.
+- **Closing:** closing player 2's game gives player 1's window and controllers back. Closing player 1's game closes
+  player 2's too.
+- **Steam Gaming Mode** shows one window at a time. This is untested there and likely does not work: use Desktop Mode.
+  On Wayland programs cannot place their windows; move them yourself.
+
+To give any copy one controller without the button: **Settings > Controls > Use only one controller**, or the
+`WWHD_CONTROLLER` environment variable.
+
 ## What is shared
 
 - **The other players** are shown as Link in their own tunic, with their animations, sword and items,

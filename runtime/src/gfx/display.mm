@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "../aspect.h"
+#include "../platform/local_coop_plan.h"
 #include "../mods/fast_forward.h"
 #include "display.h"
 #include "display_modes.h"
@@ -158,8 +159,9 @@ bool host_setting(const char* key, std::string& value) {
     return true;
 }
 void set_host_setting(const char* key, const std::string& value) { set_setting(@(key), @(value.c_str())); }
+static bool g_split = false;  // "Play on this computer": borderless on its half; place and GamePad mode are not remembered
 static void save_options() {
-    g_settings[@"drcMode"] = @(kModeNames[display_saved_mode()]);
+    if (!g_split) g_settings[@"drcMode"] = @(kModeNames[display_saved_mode()]);
     g_settings[@"pipAnchor"] = @(kAnchorNames[g_pip_anchor]);
     g_settings[@"pipX"] = @(g_pip_x.load());
     g_settings[@"pipY"] = @(g_pip_y.load());
@@ -471,7 +473,7 @@ static void attach_metal_layers() {
 static void track_window(NSWindow* win, NSRect* normal, NSString* frameKey, NSString* fsKey) {
     *normal = win.frame;
     auto save_frame = ^(NSNotification*) {
-        if (is_fullscreen(win) || win.inLiveResize) return;
+        if (is_fullscreen(win) || win.inLiveResize || (g_split && win == g_tv_window)) return;
         *normal = win.frame;
         set_setting(frameKey, NSStringFromRect(*normal));
     };
@@ -1603,6 +1605,62 @@ void display_set_pip(int anchor, float size, float opacity) {
 void display_set_tv_fullscreen(bool on) {
     if (g_tv_window && is_fullscreen(g_tv_window) != on) [g_tv_window toggleFullScreen:nil];
 }
+// ---------------------------------------------------------------- "Play on this computer" (mods/coop_local.cpp)
+// every screen's area with y downwards from the first screen's top (below a notch; the menu bar and Dock hide)
+static std::vector<local_coop::Rect> screen_areas() {
+    std::vector<local_coop::Rect> out;
+    const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    for (NSScreen* s in NSScreen.screens) {
+        const NSRect f = s.frame;
+        CGFloat notch = 0;
+        if (@available(macOS 12.0, *)) notch = s.safeAreaInsets.top;
+        out.push_back({(int)NSMinX(f), (int)(top - NSMaxY(f) + notch), (int)NSWidth(f), (int)(NSHeight(f) - notch)});
+    }
+    return out;
+}
+int display_screen_count() { return (int)NSScreen.screens.count; }
+int display_window_screen() {
+    const NSUInteger i = g_tv_window.screen ? [NSScreen.screens indexOfObject:g_tv_window.screen] : NSNotFound;
+    return i == NSNotFound ? 0 : (int)i;
+}
+void display_split_window(int layout, int slot, int screen) {
+    NSWindow* win = g_tv_window;
+    if (!win) return;
+    static NSRect back;
+    static NSWindowStyleMask style;
+    static bool was_full = false;
+    const bool test = getenv("WWHD_NO_HOST_INPUT") != nullptr;
+    if (layout < 0) {
+        if (!g_split) return;
+        win.styleMask = style;
+        [win setFrame:back display:YES];
+        g_split = false;
+        if (!test) NSApp.presentationOptions = NSApplicationPresentationDefault;
+        if (was_full) [win toggleFullScreen:nil];
+        return;
+    }
+    if (is_fullscreen(win)) {  // leave it first
+        was_full = true;
+        [win toggleFullScreen:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
+                       ^{ if (!is_fullscreen(g_tv_window)) display_split_window(layout, slot, screen); });
+        return;
+    }
+    const local_coop::Rect r = local_coop::place(layout, slot, screen, screen_areas());
+    if (r.w <= 0) return;
+    if (!g_split) back = win.frame, style = win.styleMask;
+    g_split = true;
+    win.styleMask = NSWindowStyleMaskBorderless | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
+    if (!test) NSApp.presentationOptions = NSApplicationPresentationAutoHideDock | NSApplicationPresentationAutoHideMenuBar;
+    const CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    [win setFrame:NSMakeRect(r.x, top - r.y - r.h, r.w, r.h) display:YES];
+    LOG("[display] window at %d,%d %dx%d (play on this computer)", r.x, r.y, r.w, r.h);
+}
+void display_set_drc_mode_for_session(int m) {
+    display_set_mode(m);
+    apply_drc_window();
+}
+
 void* display_tv_window() { return (__bridge void*)g_tv_window; }
 
 // mouse camera (mods/mouse.mm): a click that is a GamePad touch (gamepad_click_hit), or in One screen's Off-TV

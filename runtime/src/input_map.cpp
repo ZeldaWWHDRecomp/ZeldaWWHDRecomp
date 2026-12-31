@@ -1671,7 +1671,8 @@ std::string to_json(const Mapping& m) {
              "    \"skip_controller_selection\": %s,\n    \"invert_camera_y\": %s%s",
              m.deadzone, m.left_range, m.right_range, m.skip_controller_selection ? "true" : "false", m.invert_camera_y ? "true" : "false",
              m.face_auto ? ",\n    \"face_layout\": \"auto\"" : "");
-    o += opt + prompts + std::string(",\n    \"file_select_quit\": ") + (m.file_select_quit ? "true" : "false") + "\n  },\n";
+    o += opt + prompts + std::string(",\n    \"file_select_quit\": ") + (m.file_select_quit ? "true" : "false") +
+         (m.only_controller.empty() ? std::string() : ",\n    \"only_controller\": " + quote(m.only_controller)) + "\n  },\n";
     // per-controller bindings and the controllers that declined the setup (format 2)
     o += "  \"pad_preset\": " + preset_json(m.preset) + ",\n";
     o += "  \"controllers\": [";
@@ -1803,6 +1804,7 @@ bool from_json(const std::string& text, Mapping& out, std::string* error) {
         if (const Json* i = op->get("invert_camera_y"); i && i->type == Json::Bool) m.invert_camera_y = i->b;
         if (const Json* i = op->get("invert_camera_x"); i && i->type == Json::Bool) m.invert_camera_x = i->b;
         if (const Json* i = op->get("background_controllers"); i && i->type == Json::Bool) m.background_controllers = i->b;
+        if (const Json* c = op->get("only_controller"); c && c->type == Json::Str) m.only_controller = c->s;
         if (const Json* h = op->get("home_button"); h && h->type == Json::Str)  // issue #757; unknown: Automatic
             m.home_button = h->s == "on" ? Mapping::HomeButton::kOn : h->s == "off" ? Mapping::HomeButton::kOff : Mapping::HomeButton::kAuto;
         if (const Json* i = op->get("l_turns_gamepad_page"); i && i->type == Json::Bool) m.l_turns_page = i->b;

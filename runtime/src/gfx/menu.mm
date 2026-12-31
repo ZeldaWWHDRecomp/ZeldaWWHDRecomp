@@ -854,6 +854,16 @@ void install_menu(NSWindow* tv) {
 
 // settings overlay (overlay_appkit.mm): the same internal resolution value and title / saved options
 float menu_res_scale() { return current_res_scale(); }
+// "Play on this computer": player 2's folder gets these graphics options (portable mode reads them from there)
+void menu_copy_graphics_options(const std::string& user_dir) {
+    NSDictionary* all = nil;
+    if (NSString* p = portable_prefs_path()) all = [NSDictionary dictionaryWithContentsOfFile:p];
+    else {
+        NSString* app = getenv("WWHD_APP_BUNDLE") ? [NSBundle bundleWithPath:@(getenv("WWHD_APP_BUNDLE"))].bundleIdentifier : nil;
+        all = [app_defaults() persistentDomainForName:app ?: (NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName)];
+    }
+    [all writeToFile:[@(user_dir.c_str()) stringByAppendingPathComponent:@"graphics.plist"] atomically:YES];
+}
 void menu_set_res_scale(float f) { set_res(f); }
 void menu_options_changed() { update_title(); }
 

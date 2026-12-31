@@ -21,6 +21,7 @@
 #include "platform/input_sdl.h"
 #include "platform/mouse_sdl.h"
 #include "platform/window_focus.h"
+#include "platform/pad_choice.h"
 #include "platform/steam_overlay.h"
 #include "mods/mods.h"
 #include "platform/android_controller.h"
@@ -29,10 +30,11 @@
 #include "overlay/toggle_guard.h"
 #include "platform/keycodes.h"
 #include "remote_pad/remote_pad.h"
+#include "test_user_folder.h"
 static int audioResets=0;
 namespace audio {void flush(){++audioResets;}}
 static int savedSlot=0, loadedSlot=0, saveRequests=0, loadRequests=0;
-namespace ss { void request_save(int slot){savedSlot=slot;++saveRequests;} void request_load(int slot){loadedSlot=slot;++loadRequests;} }
+namespace ss { void request_save(int slot){savedSlot=slot;++saveRequests;} void request_load(int slot){loadedSlot=slot;++loadRequests;} void notice(const std::string&){} }
 static int graphicsRequests=0; static char graphicsKey=0;
 namespace render { uint64_t frame_count(){return 0;} Api active(){return Api::Vulkan;} }
 namespace dsweep { uint32_t pad_buttons(uint64_t){return 0;} }
@@ -178,6 +180,60 @@ static int menu_matrix(){
  promptShown=true;int saved=saveRequests,loaded=loadRequests;
  key(drc,true,1,SDL_KMOD_SHIFT);key(drc,true,2);assert(saveRequests==saved&&loadRequests==loaded);promptShown=false;
  SDL_DestroyWindow(drc);SDL_DestroyWindow(tv);SDL_Quit();return 0;
+}
+// Two copies on one computer (platform/pad_choice.h): a copy with one chosen controller reads that one, in
+// the background too, and ignores the others: their buttons, their motors. Two identical pads without a
+// serial (SDL's virtual pads) wait for L + R on one. Nothing chosen: both pads, as before.
+static int one_controller(){
+ const auto userDir=std::filesystem::temp_directory_path()/"wwhd-input-sdl-test-one-controller";
+ std::filesystem::create_directories(userDir);set_env("WWHD_USER_DIR",userDir.string().c_str());
+ SDL_SetHint(SDL_HINT_VIDEO_DRIVER,"dummy");assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS));
+ input::init();input_map::set_current(input_map::Mapping::defaults(),false);
+ auto* tv=SDL_CreateWindow("TV",32,32,SDL_WINDOW_HIDDEN);assert(tv);input::set_prompt_window(tv);
+ static std::atomic<Uint16> motor[2];
+ SDL_JoystickID id[2];SDL_Joystick* pad[2];
+ for(int i=0;i<2;i++){
+  SDL_VirtualJoystickDesc d;SDL_INIT_INTERFACE(&d);
+  d.type=SDL_JOYSTICK_TYPE_GAMEPAD;d.naxes=SDL_GAMEPAD_AXIS_COUNT;d.nbuttons=SDL_GAMEPAD_BUTTON_COUNT;d.name="one-controller pad";
+  d.userdata=&motor[i];d.Rumble=[](void* u,Uint16 low,Uint16){*static_cast<std::atomic<Uint16>*>(u)=low;return true;};
+  id[i]=SDL_AttachVirtualJoystick(&d);assert(id[i]);
+ }
+ auto poll=[&](){SDL_UpdateJoysticks();for(SDL_Event e;SDL_PollEvent(&e);)input::handle_event(e);input::update();return input::read();};
+ poll();
+ for(int i=0;i<2;i++){pad[i]=SDL_OpenJoystick(id[i]);assert(pad[i]);}
+ auto button=[&](int i,SDL_GamepadButton b,bool down){assert(SDL_SetJoystickVirtualButton(pad[i],b,down));return poll();};
+ auto pressed=[&]{float v[input_map::kPadCount];input::controller_values(v);return v[input_map::kPadA]>0.5f;};
+ auto info=[&](int i){for(auto& c:input::controllers())if(c.id==id[i])return c;assert(!"listed");return input::ControllerInfo{};};
+ // default: hidden window, no focus, background option off: nothing; on: both pads drive the game
+ auto m=input_map::Mapping::defaults();m.background_controllers=true;input_map::set_current(m,false);
+ button(0,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressed());button(0,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ button(1,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressed());button(1,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ assert(!pad_choice::restricted()&&!info(0).ignored&&!info(1).ignored);
+ // one of two identical pads chosen by name: neither until L + R on one; the background option off
+ m=input_map::Mapping::defaults();m.only_controller="one-controller pad";input_map::set_current(m,false);
+ button(1,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pad_choice::restricted()&&!pressed()&&info(0).ignored&&info(1).ignored&&info(1).held);
+ button(1,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ button(1,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,true);button(1,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,true);
+ button(1,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,false);button(1,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,false);
+ assert(!info(1).ignored&&info(0).ignored);
+ auto p=button(1,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(pressed()&&p.buttons!=0);  // in the background
+ button(1,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ p=button(0,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(!pressed()&&p.buttons==0&&info(0).held);button(0,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ const uint8_t on[15]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
+ rumble::set_enabled(true);rumble::gamepad_pattern(0,on,120);input::update();assert(motor[1]==0xFFFF&&motor[0]==0);
+ // a session's pick (Play on this computer) wins over the setting, at once; its motor moves along
+ pad_choice::set_session("name=one-controller pad",(uint64_t)id[0]);poll();poll();
+ assert(!info(0).ignored&&info(1).ignored&&motor[0]==0xFFFF&&motor[1]==0);
+ // the chosen pad goes: the other is not taken over
+ SDL_CloseJoystick(pad[0]);SDL_DetachVirtualJoystick(id[0]);poll();
+ p=button(1,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(!pressed()&&p.buttons==0);button(1,SDL_GAMEPAD_BUTTON_SOUTH,false);
+ pad_choice::set_session("");input_map::set_current(input_map::Mapping::defaults(),false);poll();
+ assert(!pad_choice::restricted());
+ button(1,SDL_GAMEPAD_BUTTON_SOUTH,true);assert(!pressed());  // default again: no focus, nothing
+ rumble::gamepad_stop(0);
+ SDL_CloseJoystick(pad[1]);SDL_DetachVirtualJoystick(id[1]);input::set_prompt_window(nullptr);SDL_DestroyWindow(tv);
+ SDL_Quit();puts("input_sdl_test --one-controller: passed");
+ return 0;
 }
 // Issue #267: "Controller input in the background". A hidden dummy-driver window never gets the keyboard
 // focus, so the game is in the background here: a controller press reaches the game only with the option
@@ -758,6 +814,7 @@ static int steam_overlay_test(){
  return 0;
 }
 int main(int argc,char** argv){
+ use_test_user_folder("input_sdl_test");
  // Physical controllers stay out (a plugged-in WUP-028 reaches SDL through libusb): only the virtual pads count.
  for(const char* backend:{SDL_HINT_JOYSTICK_HIDAPI,SDL_HINT_JOYSTICK_RAWINPUT,SDL_HINT_XINPUT_ENABLED,SDL_HINT_JOYSTICK_WGI,
   SDL_HINT_JOYSTICK_GAMEINPUT,SDL_HINT_JOYSTICK_DIRECTINPUT,SDL_HINT_JOYSTICK_MFI,SDL_HINT_JOYSTICK_IOKIT})SDL_SetHint(backend,"0");
@@ -765,6 +822,7 @@ int main(int argc,char** argv){
  if(argc>1&&std::string(argv[1])=="--gamecube-auto")return gamecube_auto_prompts();
  if(argc>1&&std::string(argv[1])=="--menu-matrix")return menu_matrix();
  if(argc>1&&std::string(argv[1])=="--background")return background_controllers();
+ if(argc>1&&std::string(argv[1])=="--one-controller")return one_controller();
  if(argc>1&&std::string(argv[1])=="--focus")return focus_rule();
  if(argc>1&&std::string(argv[1])=="--deck-gyro")return deck_gyro();
  if(argc>1&&std::string(argv[1])=="--steam-overlay")return steam_overlay_test();

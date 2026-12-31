@@ -29,6 +29,7 @@ struct Settings {
     bool voice = false;                // proximity voice chat (coop_voice.h); off until chosen, as it asks for the microphone
     bool ptt = false;                  // voice only while the talk key is held
     bool on = false;                   // online switched on by the player (mod.coop.enabled; WWHD_COOP in tests)
+    bool loopback = false;             // "Play on this computer" (coop_local.h): this computer only, never saved
     bool server = false;               // through a server (online, the party there) instead of directly to a host
     std::string server_addr = "127.0.0.1";
     int server_port = 7777;

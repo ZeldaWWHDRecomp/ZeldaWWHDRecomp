@@ -25,6 +25,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "keycodes.h"
 #include "mouse_sdl.h"
 #include "window_focus.h"
+#include "pad_choice.h"
 #include "gaming_mode.h"
 #include "steam_overlay.h"
 #include "../input.h"
@@ -58,6 +59,7 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -156,7 +158,7 @@ static bool read_home_button(input_map::Mapping::HomeButton choice){
 }
 // Steam's menu has the input and the background option is off: every controller pauses, the phone's too
 static bool steam_menu_paused(){return g_steam_menu.load(std::memory_order_relaxed)&&!background_controllers();}
-static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed));}
+static bool controllers_live(){return window_focus::controllers(g_front.load(std::memory_order_relaxed),background_controllers(),g_steam_menu.load(std::memory_order_relaxed),pad_choice::restricted());}
 // controller buttons, sticks and motion samples as SDL delivers them: desktop through controllers_live()
 // (SDL reads them in the background there); Android as before, SDL's own filter only
 #ifdef __ANDROID__
@@ -178,6 +180,9 @@ static std::map<SDL_JoystickID,SDL_Gamepad*> g_sensor_only;
 static bool g_deck_gyro=false;           // prepare_deck_gyro: a Steam Deck, WWHD_DECK_GYRO not 0
 static bool g_deck_reported=false;       // the one fallback line was logged
 static SDL_JoystickID g_active_pad=0;    // update(): the controller in use (main thread)
+// One chosen controller for this copy (pad_choice.h): the selector is the main thread's
+static bool pad_mine(SDL_JoystickID id){return pad_choice::process().selector.uses(id);}
+static std::atomic<bool> g_phone_mine{true};  // the phone GamePad's touch screen (read(), any thread)
 // Only the integration fixture opts synthetic WUP-028 identity in; touch pads stay excluded.
 #ifdef WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION
 static bool test_virtual_gamepad_detection(){return getenv("WWHD_TEST_VIRTUAL_GAMEPAD_DETECTION")!=nullptr;}
@@ -427,9 +432,12 @@ static void rumble_all_locked(Uint16 level,Uint32 ms){
   auto i=g_controllers.find(id);
   if(i==g_controllers.end()||!SDL_GamepadConnected(i->second))continue;
   Uint16& sent=g_rumble_sent[id];
-  if(level||sent)SDL_RumbleGamepad(i->second,level,level,level?ms:0);
-  if(rumble::log_enabled()&&level!=sent)LOG("[rumble] host: controller %u motor %.2f",(unsigned)id,level/65535.0);
-  sent=level;
+  // only the chosen controller's motor runs (level 0 also comes from the watchdog and exit threads,
+  // which never ask the selector)
+  const Uint16 own=level&&!pad_mine(id)?0:level;
+  if(own||sent)SDL_RumbleGamepad(i->second,own,own,own?ms:0);
+  if(rumble::log_enabled()&&own!=sent)LOG("[rumble] host: controller %u motor %.2f",(unsigned)id,own/65535.0);
+  sent=own;
  }
 }
 #ifdef __ANDROID__
@@ -523,7 +531,8 @@ static void set_sensors_locked(SDL_Gamepad* pad,bool on){
 }
 // the controllers and the sensor-only devices (g_pads_mu held)
 static std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> motion_pads_locked(){
- std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> v(g_controllers.begin(),g_controllers.end());
+ std::vector<std::pair<SDL_JoystickID,SDL_Gamepad*>> v;
+ for(auto [id,pad]:g_controllers)if(pad_mine(id))v.emplace_back(id,pad);
  v.insert(v.end(),g_sensor_only.begin(),g_sensor_only.end());
  return v;
 }
@@ -600,6 +609,7 @@ static bool sensor_only_feeds(SDL_JoystickID which){
 static void sensor_event(const SDL_GamepadSensorEvent& e){
  if(e.sensor==SDL_SENSOR_ACCEL){g_accel[e.which]={e.data[0],e.data[1],e.data[2]};return;}
  if(e.sensor!=SDL_SENSOR_GYRO)return;
+ if(!pad_mine(e.which)&&!g_sensor_only.contains(e.which))return;
  if(!sensor_only_feeds(e.which))return;
  auto a=g_accel.find(e.which);if(a==g_accel.end())return;
  motion::controller_sample((uint64_t)e.which,e.sensor_timestamp,e.data,a->second.data());
@@ -708,6 +718,7 @@ static void dominant_labels(input_map::FaceLabel out[4]){
  for(int i=0;i<4;i++)out[i]=FL::kUnknown;
  std::lock_guard lk(g_pads_mu);
  for(SDL_JoystickID id:g_order){
+  if(!pad_mine(id))continue;
   if(SDL_IsJoystickVirtual(id)&&!test_virtual_gamepad_detection())continue;  // #88's on-screen pad is not a pad to follow for labels
   auto i=g_controllers.find(id);if(i==g_controllers.end())continue;
   SDL_Gamepad* pad=i->second;
@@ -729,6 +740,7 @@ static void note_dominant_labels(){
  {
   std::lock_guard lk(g_pads_mu);
   for(auto id:g_order){
+   if(!pad_mine(id))continue;
    if(SDL_IsJoystickVirtual(id)&&!test_virtual_gamepad_detection())continue;
    auto it=g_controllers.find(id);if(it==g_controllers.end())continue;
    auto* pad=it->second;
@@ -1235,6 +1247,43 @@ void handle_event(const SDL_Event& event){
  if(event.type==SDL_EVENT_KEY_DOWN||event.type==SDL_EVENT_KEY_UP){int code=keycode(event.key.scancode);if(code>=0){std::lock_guard lk(g_mu);g_keys[code]=event.type==SDL_EVENT_KEY_DOWN&&(g_keys[code]||!event.key.repeat);}}
 }
 constexpr SDL_JoystickID kPhonePad=0x57475031;  // "WGP1": SDL's ids count up from 1, so no pad gets it
+static bool pad_button(SDL_Gamepad* pad,SDL_GamepadButton b){return SDL_GetGamepadButton(pad,b);}
+static bool pad_held(SDL_Gamepad* pad){
+ for(int b=0;b<SDL_GAMEPAD_BUTTON_COUNT;b++)if(pad_button(pad,(SDL_GamepadButton)b))return true;
+ for(int a=0;a<SDL_GAMEPAD_AXIS_COUNT;a++)if(std::abs((int)SDL_GetGamepadAxis(pad,(SDL_GamepadAxis)a))>16000)return true;
+ return false;
+}
+// One chosen controller (pad_choice.h): which pad this copy reads, before any is read. A change of it
+// moves the sensors, the face labels and (apply_rumble) the motors with it.
+static void choose_pad(const input_map::Mapping& current){
+ std::vector<pad_choice::Device> present;
+ {std::lock_guard lk(g_pads_mu);
+  for(auto id:g_order)if(auto who=g_ident.find(id);who!=g_ident.end())
+   present.push_back({(uint64_t)id,who->second.guid,who->second.name,who->second.info.serial,who->second.info.path});}
+ if(const remote_pad::Pad r=remote_pad::pad();r.connected&&r.input.controller)
+  present.push_back({(uint64_t)kPhonePad,"",remote_pad::kControllerName,"",""});
+ auto& choice=pad_choice::update(current.only_controller,present);
+ if(choice.state()==pad_choice::State::kAsk)
+  for(auto [id,pad]:g_controllers)
+   if(pad_button(pad,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)&&pad_button(pad,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)&&choice.claim((uint64_t)id,present))break;
+ g_phone_mine.store(pad_mine(kPhonePad),std::memory_order_relaxed);
+ static std::optional<uint64_t> last;
+ static bool was=false;
+ if(was!=choice.restricted()||last!=choice.bound()){
+  was=choice.restricted();last=choice.bound();
+  if(!was)LOG("[input] this game reads every controller");
+  else if(last)LOG("[input] this game reads one controller (id %llu) and ignores the others, also in the background",(unsigned long long)*last);
+  else LOG("[input] the controller chosen for this game is not there yet: every controller is ignored (%s)",choice.spec().name.c_str());
+  {std::lock_guard lk(g_pads_mu);
+   for(auto [id,pad]:g_controllers){
+    const bool mine=pad_mine(id);
+    if(!mine)motion::controller_gone(id);
+    if(g_sensors_on)set_sensors_locked(pad,mine);
+   }}
+  note_dominant_labels();
+ }
+ if(const std::string m=pad_choice::message(SDL_GetTicks()/1000.0);!m.empty()){LOG("[input] %s",m.c_str());ss::notice(m);}
+}
 static bool phone_gamecube(const remote_pad::Pad& r){return input_map::gamecube_named(r.info.vendor.c_str(),r.info.category.c_str());}
 static PadIdentity phone_identity(const remote_pad::Pad& r){
  PadIdentity who;who.name=remote_pad::kControllerName;
@@ -1263,7 +1312,7 @@ void update(){
  apply_rumble();
  // the phone GamePad's motor and gyro: away from this window, so focus does not matter; Steam's menu pauses them
  const bool phone_paused=steam_menu_paused();
- remote_pad::rumble(overlay::is_open()||phone_paused?0.f:std::clamp(rumble::host_level(1000000/60),0.f,1.f));
+ remote_pad::rumble(overlay::is_open()||phone_paused||!g_phone_mine.load()?0.f:std::clamp(rumble::host_level(1000000/60),0.f,1.f));
  motion::set_remote_paused(phone_paused);  // its samples arrive on the server thread (motion::remote_sample)
  update_sensors();
  deck_watch();
@@ -1304,6 +1353,7 @@ void update(){
  static uint32_t layout_generation=0;
  if(layout_generation!=input_map::generation()){note_dominant_labels();layout_generation=input_map::generation();}
  const input_map::Mapping current=input_map::current();
+ choose_pad(current);
  float v[kPadCount]={},game[kPadCount]={};
  const bool captured_before=overlay::captures();
  std::vector<std::pair<SDL_JoystickID,overlay::PadValues>> devices;
@@ -1313,7 +1363,8 @@ void update(){
  for(auto [id,pad]:g_controllers){
   if(!SDL_GamepadConnected(pad))continue;
   std::array<float,kPadCount> d{};
-  auto put=[&](int p,float x){if(live)d[p]=std::max(d[p],x);};
+  const bool mine=pad_mine(id);  // another controller than the chosen one reads as untouched
+  auto put=[&](int p,float x){if(live&&mine)d[p]=std::max(d[p],x);};
   auto button=[&](SDL_GamepadButton b,int p){put(p,SDL_GetGamepadButton(pad,b)?1.f:0.f);};
   button(SDL_GAMEPAD_BUTTON_SOUTH,kPadA);button(SDL_GAMEPAD_BUTTON_EAST,kPadB);button(SDL_GAMEPAD_BUTTON_WEST,kPadX);button(SDL_GAMEPAD_BUTTON_NORTH,kPadY);
   button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,kPadLB);button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,kPadRB);
@@ -1340,7 +1391,7 @@ void update(){
  const remote_pad::Pad phone=remote_pad::pad();
  if(phone.connected&&phone.input.controller){
   overlay::PadValues d{};
-  if(!steam_menu_paused())remote_pad::pad_values(phone.input,d.data());
+  if(!steam_menu_paused()&&pad_mine(kPhonePad))remote_pad::pad_values(phone.input,d.data());
   if(const auto layout=input_map::apple_face_layout(phone.info.category.c_str(),phone.info.vendor.c_str());layout!=input_map::AppleFaceLayout::kStandard){
    const overlay::PadValues raw=d;
    for(int p=kPadA;p<=kPadY;p++)d[input_map::apple_face_input(layout,p)]=raw[p];
@@ -1418,9 +1469,11 @@ void update(){
   }
   input::ControllerInfo c=idents[i].info;
   c.active=id==active;
+  c.ignored=!pad_mine(id);
   c.values.assign(devices[i].second.begin(),devices[i].second.end());
   {std::lock_guard lk(g_pads_mu);
    if(auto it=g_controllers.find(id);it!=g_controllers.end()){
+    c.held=pad_held(it->second);
     int pct=-1;
     switch(SDL_GetGamepadPowerInfo(it->second,&pct)){
     case SDL_POWERSTATE_ON_BATTERY:c.power="on battery";break;
@@ -1742,7 +1795,7 @@ static PadState read(bool live_vpad) {
     s.tx = g_tx;
     s.ty = g_ty;
     // a finger on the phone GamePad's screen, unless the mouse holds the GamePad window's touch
-    if (!s.touch && !no_host && !steam_menu_paused()) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
+    if (!s.touch && !no_host && !steam_menu_paused() && g_phone_mine.load(std::memory_order_relaxed)) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
         s.touch = true;
         s.tx = r.input.tx;
         s.ty = r.input.ty;

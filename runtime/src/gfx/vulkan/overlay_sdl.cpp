@@ -17,6 +17,7 @@
 #include "framegen.h"
 #include "overlay/hostui.h"
 #include "platform/host.h"
+#include "platform/local_coop_plan.h"
 #include "platform/perf_hint.h"
 #include "platform/heat_guard.h"
 #include "platform/dual_display.h"
@@ -47,6 +48,7 @@ bool g_loaded = false;
 // incidental PiP saves must never materialize an automatic mode default.
 bool g_mode_chosen = false;
 bool g_last_fullscreen = false;
+bool g_split = false;  // "Play on this computer": borderless on its half; not remembered
 
 std::string path() {
     if (const char* e = getenv("WWHD_SETTINGS")) return e;
@@ -89,7 +91,7 @@ bool env_set(std::initializer_list<const char*> env) {
 // WWHD_DRC_MODE and the overlay's WWHD_DRC_PIP win and are not saved)
 void save_display_locked() {
     using namespace gfx;
-    if (g_mode_chosen && !env_set({"WWHD_DRC_MODE", "WWHD_TEST_DRC_MODE"})) g_values["drcMode"] = kModeNames[display_saved_mode()];
+    if (g_mode_chosen && !g_split && !env_set({"WWHD_DRC_MODE", "WWHD_TEST_DRC_MODE"})) g_values["drcMode"] = kModeNames[display_saved_mode()];
     if (!env_set({"WWHD_DRC_PIP"})) {
         char v[16];
         g_values["pipAnchor"] = kAnchorNames[g_pip_anchor];
@@ -427,7 +429,7 @@ void set_fullscreen(bool on) {
 // the overlay, the window manager); a session started with WWHD_FULLSCREEN does not save it
 void tv_fullscreen_changed() {
 #ifndef __ANDROID__
-    if (gfx::display_fullscreen_env() || !gfxvk::R.tv.window) return;
+    if (g_split || gfx::display_fullscreen_env() || !gfxvk::R.tv.window) return;
     const bool state = fullscreen();
     if (state == g_last_fullscreen) return;
     g_last_fullscreen = state;
@@ -509,6 +511,65 @@ void set_pro_controller(bool on) {
     input::set_pro_controller(on);
     show_drc(!on);
 }
+// "Play on this computer" (mods/coop_local.cpp). Wayland lets no program place its windows: there only the size and
+// the missing border apply.
+int screen_count() {
+    int n = 0;
+    SDL_free(SDL_GetDisplays(&n));
+    return n;
+}
+int window_screen() {
+    int n = 0, at = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    const SDL_DisplayID mine = gfxvk::R.tv.window ? SDL_GetDisplayForWindow(gfxvk::R.tv.window) : 0;
+    for (int i = 0; i < n; i++)
+        if (ids[i] == mine) at = i;
+    SDL_free(ids);
+    return at;
+}
+void split_window(int layout, int slot, int screen) {
+    SDL_Window* w = gfxvk::R.tv.window;
+    if (!w) return;
+    static SDL_Rect back;
+    static bool was_full = false, was_bordered = true;
+    if (layout < 0) {
+        if (!g_split) return;
+        SDL_SetWindowBordered(w, was_bordered);
+        SDL_SetWindowSize(w, back.w, back.h);
+        SDL_SetWindowPosition(w, back.x, back.y);
+        if (was_full) SDL_SetWindowFullscreen(w, true);
+        SDL_SyncWindow(w);
+        g_split = false;
+        return;
+    }
+    std::vector<local_coop::Rect> screens;
+    int n = 0;
+    SDL_DisplayID* ids = SDL_GetDisplays(&n);
+    for (int i = 0; i < n; i++)
+        if (SDL_Rect r; SDL_GetDisplayUsableBounds(ids[i], &r)) screens.push_back({r.x, r.y, r.w, r.h});
+    SDL_free(ids);
+    const local_coop::Rect r = local_coop::place(layout, slot, screen, screens);
+    if (r.w <= 0) return;
+    if (!g_split) {
+        g_split = true;
+        was_full = fullscreen();
+        was_bordered = !(SDL_GetWindowFlags(w) & SDL_WINDOW_BORDERLESS);
+        if (was_full) SDL_SetWindowFullscreen(w, false), SDL_SyncWindow(w);
+        SDL_GetWindowPosition(w, &back.x, &back.y);
+        SDL_GetWindowSize(w, &back.w, &back.h);
+    }
+    SDL_SetWindowBordered(w, false);
+    SDL_SetWindowSize(w, r.w, r.h);
+    SDL_SetWindowPosition(w, r.x, r.y);
+    LOG("[display] window at %d,%d %dx%d (play on this computer)", r.x, r.y, r.w, r.h);
+}
+void set_drc_mode_for_session(int m) {
+    if (!drc_mode_offered(m)) return;
+    gfx::display_set_mode(m);
+    apply_drc_window();
+}
+void copy_graphics_options(const std::string&) {}  // all in settings.ini, which is copied
+
 // Settings > Quit Game: as closing the TV window. SDL_PushEvent runs the event watches at once (the rumble
 // stops, platform/input_sdl.cpp); the renderer's loop then quits (quit_game in backend.cpp).
 static std::atomic<bool> g_quit_from_menu{false};

@@ -148,6 +148,7 @@ struct Link {
 };
 struct Player { bool on = false; std::string name; int tunic = 0; sockaddr_in addr{}; };  // addr: where the host reaches it
 
+bool g_loopback_only = false;
 socket_t g_sock = kNoSocket;
 Role g_role = Role::kOff;
 int g_me = 0;
@@ -431,6 +432,8 @@ std::string refused_mods() {
     return g_refused_mods;
 }
 
+void set_loopback_only(bool on) { g_loopback_only = on; }
+
 bool start(Role r, const std::string& addr, int port, const std::string& my_name, int my_tunic, std::string& why) {
     g_refused_mods.clear();
     stop(nullptr);
@@ -452,7 +455,7 @@ bool start(Role r, const std::string& addr, int port, const std::string& my_name
     fcntl(g_sock, F_SETFL, O_NONBLOCK);
 #endif
     sockaddr_in me{};
-    me.sin_family = AF_INET, me.sin_addr.s_addr = htonl(INADDR_ANY), me.sin_port = htons(r == Role::kHost ? port : 0);
+    me.sin_family = AF_INET, me.sin_addr.s_addr = htonl(g_loopback_only ? INADDR_LOOPBACK : INADDR_ANY), me.sin_port = htons(r == Role::kHost ? port : 0);
     if (bind(g_sock, (sockaddr*)&me, sizeof me) < 0) {
         why = "port " + std::to_string(port) + " is in use";
         close_socket(g_sock), g_sock = kNoSocket;

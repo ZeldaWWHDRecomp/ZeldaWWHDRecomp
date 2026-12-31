@@ -18,6 +18,7 @@
 #include "coop_join_check.h"
 #include "mod_stages.h"
 #include "coop_sync.h"
+#include "coop_local.h"
 
 #include <algorithm>
 #include <random>
@@ -714,6 +715,7 @@ Settings settings() {
             g_set.on = true;
         }
         // (tests: the player's acceptance of the privacy notice, which a test run cannot click)
+        if (const char* e = getenv("WWHD_COOP_LOOPBACK"); e && atoi(e) != 0) g_set.loopback = true, g_set.server = false;
         if (const char* e = getenv("WWHD_COOP_NOTICE_OK")) g_set.notice_ok = atoi(e) != 0;
         if (const char* e = getenv("WWHD_COOP_NAME")) g_set.name = e;
         if (const char* e = getenv("WWHD_COOP_STAY_TOGETHER")) g_set.stay_together = atoi(e) != 0;
@@ -735,7 +737,7 @@ void set_settings(const Settings& s) {
     std::lock_guard<std::mutex> lk(g_mu);
     // (a session restarts only for what it was started with: not the character or voice chat)
     if (s.role != g_set.role || s.addr != g_set.addr || s.port != g_set.port || s.name != g_set.name || s.tunic != g_set.tunic ||
-        s.server != g_set.server || s.server_addr != g_set.server_addr || s.server_port != g_set.server_port ||
+        s.server != g_set.server || s.loopback != g_set.loopback || s.server_addr != g_set.server_addr || s.server_port != g_set.server_port ||
         s.on != g_set.on || (s.role == 1 && s.join_code != g_set.join_code))  // (switched on again: a session given up on is tried again)
         g_set_gen++;
     g_set = s;
@@ -749,6 +751,7 @@ void retry() {
 
 void save_settings(const Settings& s) {
     set_settings(s);
+    if (s.loopback) return;  // "Play on this computer": that session's settings are not the player's choices
     hostui::set("mod.coop.voice", s.voice ? "1" : "0"), hostui::set("mod.coop.ptt", s.ptt ? "1" : "0");
     hostui::set("mod.coop.enabled", s.on ? "1" : "0");
     hostui::set("online.notice_accepted", s.notice_ok ? kNoticeVersion : "");
@@ -869,6 +872,7 @@ bool state_of(int from, Kind k, std::string& a, std::string& b, float& t) {
 }
 
 void poll(Cpu* c, bool on) {
+    local::tick();
     uint32_t &gen = g_gen, &failed = g_failed;
     Settings s = settings();
     uint32_t want_gen;
@@ -940,6 +944,7 @@ void poll(Cpu* c, bool on) {
             mods::trace("coop: a guest's gameplay mods differ: %s", modset::describe(problems).c_str());
             return "Your mods that change the game differ from the party's: " + modset::describe(problems) + ".";
         });
+        net::set_loopback_only(s.loopback);
         if (!(s.server ? net::start_server(s.server_addr, s.server_port, s.name, s.tunic, why)
                        : net::start(s.role ? net::Role::kGuest : net::Role::kHost, s.addr, s.port, s.name, s.tunic, why))) {
             failed = want_gen;
