@@ -28,6 +28,7 @@
 #include "mods/mods.h"  // MoveHud: the run/swim boost's bar (draw_mod_overlay)
 #include "overlay/guest_hud.h"
 #include "gfx/display_modes.h"
+#include "gfx/tall_gamepad.h"
 #include "platform/dual_display.h"
 #include <algorithm>
 #include <array>
@@ -856,7 +857,10 @@ std::vector<ComposeQuad> screen_quads_mono(Screen& screen,VkExtent2D target,int&
  if(gfx::g_has_drc_window) {
   ComposeQuad q;q.image=source.scan.get();q.sourceLinear=source.scanSrgb;
   const auto display=scan_display_extent(source);
-  q.box=gfx::display_layout(float(target.width),float(target.height),float(display.width),float(display.height));
+  if(&source==&R.drc && !dual_display::active_swap && tall_gamepad::fill_drc_viewport())
+   q.box={0,0,float(target.width),float(target.height)};
+  else
+   q.box=gfx::display_layout(float(target.width),float(target.height),float(display.width),float(display.height));
   quads.push_back(q);return quads;
  }
 #endif
@@ -865,7 +869,12 @@ std::vector<ComposeQuad> screen_quads_mono(Screen& screen,VkExtent2D target,int&
   filter=currentPlan->filter;
   if(&screen==&R.drc) {
    ComposeQuad q;q.image=R.drc.scan.get();q.sourceLinear=R.drc.scanSrgb;
-   q.box=gfx::display_layout(float(target.width),float(target.height),nominal_width(q.image),nominal_height(q.image));
+   // Tall GamePad mode: fill the DRC window fully (no letterbox); projection correction in gx2_core.cpp
+   // keeps 1:1 element aspect ratio (circles stay circles).
+   if(tall_gamepad::fill_drc_viewport())
+    q.box={0,0,float(target.width),float(target.height)};
+   else
+    q.box=gfx::display_layout(float(target.width),float(target.height),nominal_width(q.image),nominal_height(q.image));
    quads.push_back(q);return quads;
   }
   gfx::PresentPlan p=*currentPlan;
@@ -1119,8 +1128,14 @@ std::optional<PresentImageDraw> prepare_present_image(Screen& screen,uint32_t im
  draw.sampler=linear?resources.linear:resources.nearest;draw.source=snapshot.view;
  draw.target=screen.images.at(imageIndex);draw.targetView=found->second.views.at(imageIndex);
  draw.oldLayout=screen.layouts.at(imageIndex);draw.extent=screen.swapExtent;
- const auto box=gfx::display_layout(float(draw.extent.width),float(draw.extent.height),
-     float(snapshot.extent.width),float(snapshot.extent.height));
+ bool fillDrc = (&screen == &R.drc && tall_gamepad::fill_drc_viewport());
+#ifdef __ANDROID__
+ fillDrc = fillDrc && !dual_display::active_swap;
+#endif
+ const auto box = fillDrc
+     ? gfx::Box{0,0,float(draw.extent.width),float(draw.extent.height)}
+     : gfx::display_layout(float(draw.extent.width),float(draw.extent.height),
+                           float(snapshot.extent.width),float(snapshot.extent.height));
  draw.viewport={box.x,box.y,box.w,box.h,0,1};
  const float scale=std::min(box.w/snapshot.extent.width,box.h/snapshot.extent.height);
  draw.params=present_params(fxaa&&linear,filter,scale,
@@ -1202,7 +1217,7 @@ void IndependentPresenter::forget_views(const VkImageView* views,size_t count) {
 }
 PresentImageDraw IndependentPresenter::prepare(VkImageView source,VkExtent2D sourceExtent,bool sourceLinear,
     VkImage target,VkImageView targetView,VkFormat targetFormat,VkExtent2D targetExtent,
-    VkImageLayout oldLayout,int filter,bool fxaa,VkImageLayout finalLayout) {
+    VkImageLayout oldLayout,int filter,bool fxaa,VkImageLayout finalLayout,bool fillViewport) {
  if(!source || !target || !targetView || !sourceExtent.width || !sourceExtent.height ||
     !targetExtent.width || !targetExtent.height)throw std::runtime_error("Invalid independent presentation image");
  auto& resources=impl->resources;
@@ -1212,8 +1227,10 @@ PresentImageDraw IndependentPresenter::prepare(VkImageView source,VkExtent2D sou
  draw.sampler=resources.linear;draw.source=source;
  draw.target=target;draw.targetView=targetView;draw.oldLayout=oldLayout;
  draw.finalLayout=finalLayout;draw.extent=targetExtent;
- const auto box=gfx::display_layout(float(targetExtent.width),float(targetExtent.height),
-     float(sourceExtent.width),float(sourceExtent.height));
+ const auto box=fillViewport
+     ? gfx::Box{0,0,float(targetExtent.width),float(targetExtent.height)}
+     : gfx::display_layout(float(targetExtent.width),float(targetExtent.height),
+                           float(sourceExtent.width),float(sourceExtent.height));
  draw.viewport={box.x,box.y,box.w,box.h,0,1};
  const float scale=std::min(box.w/sourceExtent.width,box.h/sourceExtent.height);
  draw.params=present_params(fxaa,filter,scale,sourceLinear,srgb_format(targetFormat));

@@ -1,11 +1,14 @@
 #include "aspect.h"
+#include "gfx/tall_gamepad.h"
 #include "savestate.h"
 #include "runtime.h"
 #include "gx2/gx2_cmd.h"
 #include "mods/hud_layout_parts.h"
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -13,6 +16,13 @@
 #endif
 
 void log_msg(const char*, ...) {}
+namespace mem { uint32_t host_alloc(uint32_t, uint32_t) { return 0; } }
+static std::atomic<int> block_begins{0}, block_ends{0};
+static std::atomic<bool> pause_draw{false}, draw_entered{false}, release_draw{false};
+namespace threads {
+void block_begin() { block_begins.fetch_add(1, std::memory_order_release); }
+void block_end() { block_ends.fetch_add(1, std::memory_order_release); }
+}
 namespace framegen { bool requested() { return false; } }  // 60 fps (generated): off in this test
 namespace hud_layout { bool marked() { return false; } }  // (no layout marker in this test)
 namespace gx2 {
@@ -59,8 +69,18 @@ void f_028766CC_orig(Cpu* c) {
         stf32(pane+0x48,ldf32(pane+0x34));stf32(pane+0x5c,ldf32(pane+0x38));calculated_alpha=ld8(pane+0x45);
     }
 }
-void f_02877100_orig(Cpu*) { ++hud_draws; }
+void f_02877100_orig(Cpu*) {
+    ++hud_draws;
+    if (pause_draw.exchange(false, std::memory_order_acq_rel)) {
+        draw_entered.store(true, std::memory_order_release);
+        while (!release_draw.load(std::memory_order_acquire)) std::this_thread::yield();
+    }
+}
 void f_028F8250_orig(Cpu*) {}
+void f_02001924_orig(Cpu*) {}
+void f_0265C790_orig(Cpu*) {}
+void f_0267FFDC_orig(Cpu*) {}
+void f_026BC634_orig(Cpu*) {}
 void f_025A847C_orig(Cpu* c) { c->r[3]=emitter; }
 void f_02704D2C_orig(Cpu* c) {
     stf32(c->r[3],ldf32(c->r[4]+0x54));
@@ -251,6 +271,36 @@ int main() {
     std::strcpy((char*)mem::ptr(pane+0x80),"reused");pane_at(-500,-300);draw(7);
     assert(drawn[3]==0&&drawn[7]==0);
     assert(draws==before+1 && drawn_alpha==200); // recycled panes must not hide unrelated effects
+
+    // Contended shared TV+DRC layout draws release the guest core (BlockingScope) while waiting
+    // on g_shared_draw_mu, while the uncontended fast path never calls block_begin/block_end.
+    st32(root + 0x14, root + 0x14);
+    tall_gamepad::set_runtime_drc_size(1240, 1080);
+    aspect::layout_root_target(root, 0x100, true, false);
+    aspect::layout_root_target(root, 0x200, false, true);
+    block_begins = 0; block_ends = 0;
+    {
+        Cpu c{}; c.r[3] = root; c.r[4] = 0x100;
+        hook_02877100(&c);
+        assert(block_begins.load() == 0 && block_ends.load() == 0);
+    }
+    pause_draw = true; draw_entered = false; release_draw = false;
+    std::thread tv_painter([&] {
+        Cpu c{}; c.r[3] = root; c.r[4] = 0x100;
+        hook_02877100(&c);
+    });
+    while (!draw_entered.load(std::memory_order_acquire)) std::this_thread::yield();
+    std::thread drc_painter([&] {
+        Cpu c{}; c.r[3] = root; c.r[4] = 0x200;
+        hook_02877100(&c);
+    });
+    while (block_begins.load(std::memory_order_acquire) == 0) std::this_thread::yield();
+    assert(block_ends.load(std::memory_order_acquire) == 0);
+    release_draw.store(true, std::memory_order_release);
+    tv_painter.join();
+    drc_painter.join();
+    assert(block_begins.load() == 1 && block_ends.load() == 1);
+    tall_gamepad::set_runtime_drc_size(0, 0);
 
 }
 

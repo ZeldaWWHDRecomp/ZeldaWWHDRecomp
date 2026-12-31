@@ -89,6 +89,28 @@ use colours from the picture's edges. The menu content keeps its original size
 and proportions, and touch positions stay the same. Turn the option off to keep
 black bars. A 16:9 output needs no extra background.
 
+## Native tall GamePad layout (31:27)
+
+**Settings → Picture → Native tall GamePad layout (31:27)** (also on the in-game
+Screen settings page; `WWHD_GAMEPAD_NATIVE_LAYOUT=0|1` overrides it for one launch)
+adapts the GamePad menus, maps, file select and touch input at runtime to fill
+tall ~31:27 secondary screens (such as the AYN Thor's `1240×1080` bottom display)
+without letterboxing or stretching.
+
+- It activates automatically only on secondary screens whose aspect ratio falls
+  in the ~31:27 class (`ky` in `1.45..1.65`; `16:9`, `16:10`, `4:3` and portrait
+  screens are unaffected). On desktop, `WWHD_DRC_SIZE=620x540` can be used to
+  preview the layout in a GamePad window.
+- When active, the GamePad projection uses Vert+ scaling (expanding the layout
+  canvas vertically from `720` to `720 * ky` units so circular icons keep 1:1
+  proportions), menus and maps use the extra vertical space, touch coordinates
+  and `N_Scissor_00` map/scroll clipping match the expanded canvas, and the TV
+  output stays completely unchanged.
+- Off-TV Play, non-layout frames (title screen, cutscenes), and swapped Android
+  dual displays automatically fall back to centred 16:9 presentation (with
+  *Fill GamePad bars with background* if enabled). Turning the option off reverts
+  immediately to the centred 16:9 GamePad picture.
+
 ## Steam Deck Gaming Mode
 
 In Gaming Mode, the GamePad screen defaults to **Picture-in-picture** and the game starts

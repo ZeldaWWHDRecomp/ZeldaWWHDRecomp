@@ -29,6 +29,7 @@
 #include "../framegen.h"
 #include "../gfx/renderer.h"
 #include "../gfx/gamepad_backdrop_options.h"
+#include "../gfx/tall_gamepad_options.h"
 #include "../gfx/auto_pip_options.h"
 #include "../interp.h"
 #if WWHD_DECOMP
@@ -438,6 +439,14 @@ void register_screen() {
         it.help = "Fills unused space with the menu background or edge colours. Menus and touch positions keep their normal size.";
         it.get = [] { return gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed) ? 1.f : 0.f; };
         it.set = [](float v) { gfx::gamepad_backdrop::set_option(v >= .5f); };
+        add(std::move(it));
+    }
+    {
+        Item it;
+        it.id = "screen.gamepad-native-layout", it.tab = "screen", it.label = "Native tall GamePad layout (31:27)", it.kind = Kind::Toggle;
+        it.help = "Adapts GamePad menus, maps and touch to fill tall ~31:27 screens (AYN Thor) without letterboxing. Off-TV Play stays 16:9.";
+        it.get = [] { return tall_gamepad::enabled() ? 1.f : 0.f; };
+        it.set = [](float v) { tall_gamepad::set_option(v >= .5f); };
         add(std::move(it));
     }
     {

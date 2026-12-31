@@ -6,6 +6,8 @@
 #include "present.h"
 #include "present_worker.h"
 #include "backend.h"
+#include "../tall_gamepad.h"
+#include "platform/dual_display.h"
 #include "runtime.h"
 #include <android/native_window.h>
 #include <algorithm>
@@ -324,7 +326,8 @@ void AndroidIsolatedPresenter::present(bool sourceLinear,int filter,bool fxaa) {
   s.barrier(s.cmd,in.image,VK_IMAGE_LAYOUT_GENERAL,sampleLayout,VK_QUEUE_FAMILY_EXTERNAL,s.family,
       0,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
   auto draw=s.presenter->prepare(s.sourceView,s.sharedExtent,sourceLinear,s.images.at(s.imageIndex),s.views.at(s.imageIndex),
-      s.format,s.extent,s.layouts.at(s.imageIndex),filter,fxaa);
+      s.format,s.extent,s.layouts.at(s.imageIndex),filter,fxaa,
+      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,tall_gamepad::fill_drc_viewport() && !dual_display::active_swap);
   draw.sourceLayout=sampleLayout;
   s.presenter->record(draw,s.cmd,s.descriptors);
   s.barrier(s.cmd,in.image,sampleLayout,VK_IMAGE_LAYOUT_GENERAL,s.family,VK_QUEUE_FAMILY_EXTERNAL,

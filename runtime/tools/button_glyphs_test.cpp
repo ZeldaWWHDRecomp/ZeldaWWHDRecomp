@@ -44,6 +44,7 @@ void log_msg(const char* fmt, ...) {
     if (std::strstr(fmt,"key captions unavailable")) ++missing_caption_logs;
 }
 namespace framegen { bool requested() { return false; } }  // 60 fps (generated): off in this test
+namespace threads { void block_begin() {} void block_end() {} }
 namespace hud_layout { bool marked() { return false; } }  // (no layout marker in this test)
 namespace gx2 {
 bool recording = false;
@@ -69,6 +70,10 @@ extern "C" void f_02874038_orig(Cpu*) {}
 extern "C" void f_02877100_orig(Cpu*) {}
 extern "C" void f_028F8250_orig(Cpu*) {}
 extern "C" void f_026F8CD0_orig(Cpu*) {}
+extern "C" void f_02001924_orig(Cpu*) {}
+extern "C" void f_0265C790_orig(Cpu*) {}
+extern "C" void f_0267FFDC_orig(Cpu*) {}
+extern "C" void f_026BC634_orig(Cpu*) {}
 
 namespace {
 constexpr uint32_t base = 0x15000000, writer = base, list = base + 0x100, picture = base + 0x1000, text_box = base + 0x2000;

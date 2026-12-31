@@ -40,6 +40,7 @@
 #include "gfx/renderer.h"
 #include "gfx/shader_prebuild.h"
 #include "gfx/gamepad_backdrop_options.h"
+#include "gfx/tall_gamepad_options.h"
 #include "gfx/auto_pip_options.h"
 #if defined(__APPLE__) && defined(WWHD_HAS_METAL)
 #include "gfx/player_question.h"
@@ -653,6 +654,7 @@ int main(int argc, char** argv) {
         std::string saved;
         rprof::start(hostui::get(rprof::kSettingKey, saved) && saved == "1");
         gfx::gamepad_backdrop::load_options();
+        tall_gamepad::load_options();
         gfx::auto_pip_options::load_options();  // Display > GamePad screen > Song list while conducting (#694)
         // Settings > Graphics > Shader compile: off (default) / fast (background_shaders.h;
         // WWHD_BG_SHADERS wins)

@@ -3,6 +3,7 @@
 #include "controls_options.h"
 #include "gfx/display_modes.h"
 #include "gfx/gamepad_backdrop_options.h"
+#include "gfx/tall_gamepad_options.h"
 #include "gfx/auto_pip_options.h"
 #include "platform/touch_options.h"
 #include <mutex>
@@ -2179,6 +2180,12 @@ void r_picture_gamepad_bars() {
         hostui::post([v] { gfx::gamepad_backdrop::set_option(v); });
     help(s2::help_of("picture.gamepad_bars"));
 }
+void r_picture_gamepad_native_layout() {
+    bool v;
+    if (check("Native tall GamePad layout (31:27)", tall_gamepad::enabled(), &v))
+        hostui::post([v] { tall_gamepad::set_option(v); });
+    help(s2::help_of("picture.gamepad_native_layout"));
+}
 void r_picture_one_screen() {
     bool v;
     // One screen (handheld) mode (mods/one_screen.cpp): applies at the next start
@@ -2434,6 +2441,7 @@ void r_picture_scale_filter() {
 void tab_display() {
     heading("GamePad screen");
     r_picture_gamepad_bars();
+    r_picture_gamepad_native_layout();
     r_picture_one_screen();
     r_picture_swap_displays();
     r_picture_gamepad_view();
@@ -4640,6 +4648,7 @@ const RowDrawer kRowDrawers[] = {
     {"controls.shortcuts", r_controls_shortcuts},
     {"picture.gamepad_view", r_picture_gamepad_view}, {"picture.show_gamepad", r_picture_show_gamepad},
     {"picture.one_screen", r_picture_one_screen}, {"picture.gamepad_bars", r_picture_gamepad_bars},
+    {"picture.gamepad_native_layout", r_picture_gamepad_native_layout},
     {"picture.pip_position", r_picture_pip_position}, {"picture.swap_displays", r_picture_swap_displays},
     {"picture.fullscreen", r_picture_fullscreen}, {"picture.scale_filter", r_picture_scale_filter},
     {"picture.aspect", r_picture_aspect}, {"picture.fov", r_picture_fov}, {"picture.bloom", r_picture_bloom},
@@ -4811,6 +4820,7 @@ const RowValue kRowValues[] = {
 #endif
     // Picture
     WWHD_S2_BOOL("picture.gamepad_bars", gfx::gamepad_backdrop::enabled.load(std::memory_order_relaxed), gfx::gamepad_backdrop::set_option(on)),
+    WWHD_S2_BOOL("picture.gamepad_native_layout", tall_gamepad::enabled(), tall_gamepad::set_option(on)),
     WWHD_S2_BOOL("picture.song_list", gfx::g_auto_song_list, gfx::auto_pip_options::set_option(on)),
     WWHD_S2_INT("picture.gamepad_view", hostui::drc_mode(), hostui::set_drc_mode(n)),
     WWHD_S2_BOOL("picture.show_gamepad", hostui::drc_shown(), hostui::show_drc(on)),

@@ -21,3 +21,13 @@
 @025BFFB0 # dSnap_packet::DebugDraw: bl matrixProjectionCtor (r4 the subjects' projection)
 @025C0004 # dSnap_packet::DebugDraw: bl setProjectionMtx (r4 dSnap_project's projection)
 @025BE898 # dSnap_packet::Execute, after Judge: WWHD_PICTO_LOG=1 logs the photo's subjects
+
+# DRC (GamePad) touch: the Widget pointer maps the touch surface onto the 16:9 layout space the game
+# was authored for. On tall ~31:27 secondary screens the DRC layout is Vert+ (720*ky tall), so setScreen
+# rescales the pointer's Y onto the same canvas; without it taps drift towards the centre with |y|.
+02001924  # hdWidget_pointer_c::setScreen: pointer bounds in the Vert+ DRC canvas
+0267FFDC  # sea-chart grid cell hit test: transform layout-space pointer into grid parent space
+
+# DRC layout scissor rects (N_Scissor_00): recompute from live transformed mGlobalMtx & Vert+ ky
+0265C790  # DungeonMapCtrl::draw: apply live N_Scissor_00 bounds in Vert+ DRC space
+026BC634  # MsgWindowScroll::draw: apply live N_Scissor_00 bounds in Vert+ DRC space

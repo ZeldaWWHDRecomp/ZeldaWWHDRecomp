@@ -5064,6 +5064,11 @@ add_executable(gamepad_backdrop_options_test runtime/tools/gamepad_backdrop_opti
 target_include_directories(gamepad_backdrop_options_test PRIVATE runtime/src runtime/include)
 target_compile_options(gamepad_backdrop_options_test PRIVATE -UNDEBUG)
 add_test(NAME gamepad_backdrop_options COMMAND gamepad_backdrop_options_test)
+
+add_executable(tall_gamepad_options_test runtime/tools/tall_gamepad_options_test.cpp)
+target_include_directories(tall_gamepad_options_test PRIVATE runtime/src runtime/include)
+target_compile_options(tall_gamepad_options_test PRIVATE -UNDEBUG)
+add_test(NAME tall_gamepad_options COMMAND tall_gamepad_options_test)
 if(APPLE)
   add_executable(metal_gamepad_backdrop_test
     runtime/tools/metal_gamepad_backdrop_test.mm
