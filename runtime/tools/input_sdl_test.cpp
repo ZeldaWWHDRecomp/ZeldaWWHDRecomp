@@ -30,6 +30,7 @@
 #include "overlay/toggle_guard.h"
 #include "platform/keycodes.h"
 #include "remote_pad/remote_pad.h"
+#include "test_user_folder.h"
 static int audioResets=0;
 namespace audio {void flush(){++audioResets;}}
 static int savedSlot=0, loadedSlot=0, saveRequests=0, loadRequests=0;
@@ -813,6 +814,7 @@ static int steam_overlay_test(){
  return 0;
 }
 int main(int argc,char** argv){
+ use_test_user_folder("input_sdl_test");
  // Physical controllers stay out (a plugged-in WUP-028 reaches SDL through libusb): only the virtual pads count.
  for(const char* backend:{SDL_HINT_JOYSTICK_HIDAPI,SDL_HINT_JOYSTICK_RAWINPUT,SDL_HINT_XINPUT_ENABLED,SDL_HINT_JOYSTICK_WGI,
   SDL_HINT_JOYSTICK_GAMEINPUT,SDL_HINT_JOYSTICK_DIRECTINPUT,SDL_HINT_JOYSTICK_MFI,SDL_HINT_JOYSTICK_IOKIT})SDL_SetHint(backend,"0");
