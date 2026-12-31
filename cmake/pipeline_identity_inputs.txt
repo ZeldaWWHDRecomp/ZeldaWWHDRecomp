@@ -80,6 +80,7 @@ runtime/src/platform/dual_display.h
 runtime/src/platform/gamepad_touch.h
 runtime/src/platform/gaming_mode.h
 runtime/src/platform/host.h
+runtime/src/platform/local_coop_plan.h
 runtime/src/platform/input_sdl.h
 runtime/src/platform/keycodes.h
 runtime/src/platform/memory_trim.h
