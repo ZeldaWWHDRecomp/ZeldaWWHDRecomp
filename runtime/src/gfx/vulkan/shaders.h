@@ -155,6 +155,8 @@ bool shader_cache_dirty();
 bool save_shader_cache();
 std::vector<uint32_t> compile_compute(const std::string& source, std::string* error = nullptr);
 std::vector<uint32_t> compile_glsl(const std::string& source, bool vertex, std::string* error = nullptr);
+// Renderer-owned native graphics programs can use the same final-source cache as guest translations.
+std::vector<uint32_t> compile_cached_glsl(const std::string& source, bool vertex, uint64_t frame, std::string* error);
 // Caller-owned CPU scratch; all active bytes are freshly zeroed and packed.
 // eyeRows: receives the rows the eye offset shifted (stereo_projection.h)
 void pack_uniforms_into(const uint32_t* regs, const Shader& shader,

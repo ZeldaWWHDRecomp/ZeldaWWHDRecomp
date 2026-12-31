@@ -428,6 +428,10 @@ bool proof_wanted() {
     return ++g_counter % c.every == 0 && g_pending < c.maxPending;
 }
 
+bool proof_needs_lod0() {
+    const ProofCfg& c = proof_cfg();
+    return c.lod0 && !c.self;
+}
 
 void proof(const ProofDraw& d) {
     using namespace gfxvk;

@@ -501,7 +501,7 @@ void set_dynamic(VkCommandBuffer cmd, const ProofDraw& d) {
 
 std::vector<uint32_t> words(const std::string& src, bool vertex, const char* what) {
     std::string error;
-    auto w = gfxvk::vk::compile_glsl(src, vertex, &error);
+    auto w = gfxvk::vk::compile_cached_glsl(src, vertex, gfxvk::R.frame, &error);
     if (w.empty()) LOG("[j3d-depth] %s %s program did not compile: %s", what, vertex ? "vertex" : "pixel", error.c_str());
     return w;
 }
@@ -719,9 +719,9 @@ Generated& generated(const gfxvk::vk::Shader* vs, const gfxvk::vk::Shader* ps, u
     g.vs = words(vt, true, "generated");
     g.vsText = vt;
     g.ps = words(pt, false, "generated");
-    std::string pl = pt;
-    if (lod0(pl)) g.psLod0 = words(pl, false, "generated LOD 0");
     if (g.vs.empty() || g.ps.empty()) { g.why = "generated program did not compile"; return g; }
+    const bool needLod0 = proof_needs_lod0();
+    if (needLod0 && lod0(pt)) g.psLod0 = words(pt, false, "generated LOD 0");
     std::vector<VkDescriptorSetLayoutBinding> b;
     for (uint32_t loc : g.vsBlocks) b.push_back({loc, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr});
     for (uint32_t loc : g.psBlocks)
@@ -741,7 +741,7 @@ Generated& generated(const gfxvk::vk::Shader* vs, const gfxvk::vk::Shader* ps, u
     if (!g.layout) g.why = "generated layout";
     LOG("[j3d-depth] generated family %016llx/%016llx: %zu vertex blocks, %zu pixel blocks, %zu textures%s%s",
         (unsigned long long)vsHash, (unsigned long long)psHash, g.vsBlocks.size(), g.psBlocks.size(), g.units.size(),
-        g.support ? ", support scalars" : "", g.psLod0.empty() ? ", no LOD-0 variant" : "");
+        g.support ? ", support scalars" : "", needLod0 && g.psLod0.empty() ? ", no LOD-0 variant" : "");
     return g;
 }
 
