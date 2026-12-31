@@ -146,6 +146,9 @@ bool quit_request(const char* from) {
 @interface WWTvWindow : NSWindow
 @end
 @implementation WWTvWindow
+// borderless in "Play on this computer" (display.mm split_window): it keeps the keyboard
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return YES; }
 - (void)performClose:(id)sender {
     if (quit_request("TV window closed")) [NSApp terminate:nil];
 }

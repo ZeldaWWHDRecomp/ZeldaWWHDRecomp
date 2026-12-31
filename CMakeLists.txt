@@ -1916,6 +1916,9 @@ add_executable(pad_choice_test runtime/tools/pad_choice_test.cpp)  # one control
 target_include_directories(pad_choice_test PRIVATE runtime/src)
 target_compile_options(pad_choice_test PRIVATE -UNDEBUG)
 add_test(NAME pad_choice COMMAND pad_choice_test)
+add_executable(local_coop_test runtime/tools/local_coop_test.cpp)
+target_include_directories(local_coop_test PRIVATE runtime/src)
+add_test(NAME local_coop COMMAND local_coop_test)
 add_test(NAME overlay_release_gate COMMAND release_gate_test)
 add_test(NAME button_glyphs COMMAND button_glyphs_test)
 add_test(NAME user_folder_isolation COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_BINARY_DIR}/user_folder_isolation_work
@@ -3404,6 +3407,7 @@ if(WWHD_SDL_HOST)
   add_test(NAME sdl_background_controllers COMMAND input_sdl_test --background)
   add_test(NAME sdl_controller_focus COMMAND input_sdl_test --focus)  # issue #406: TV or GamePad window focused
   add_test(NAME sdl_one_controller COMMAND input_sdl_test --one-controller)  # two copies, one computer
+  set_tests_properties(sdl_one_controller PROPERTIES ENVIRONMENT "WWHD_CONTROLS=${CMAKE_BINARY_DIR}/test-one-controller-controls.json;WWHD_NO_AUDIO=1;SDL_AUDIODRIVER=dummy")
   add_test(NAME sdl_deck_gyro COMMAND input_sdl_test --deck-gyro)  # issue #566: Steam Deck gyro under Steam Input
   add_test(NAME sdl_steam_overlay COMMAND input_sdl_test --steam-overlay)  # issue #757: Steam's menus over the game (Gaming Mode)
   add_test(NAME sdl_home_button COMMAND input_sdl_test --home-button)  # issue #757: Steam's Home / Guide button in Gaming Mode

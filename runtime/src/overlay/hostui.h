@@ -52,6 +52,14 @@ bool drc_shown();
 void show_drc(bool on);
 void set_pro_controller(bool on);  // Input: keyboard and controllers act as a Pro Controller (or the GamePad)
 
+// "Play on this computer" (mods/coop_local.cpp), desktop; main thread
+int screen_count();
+int window_screen();               // the screen the TV window is on (the same numbering in every process)
+// the TV window borderless on its half of a screen (platform/local_coop_plan.h layout and slot); layout -1: back as before
+void split_window(int layout, int slot, int screen);
+void set_drc_mode_for_session(int m);  // as set_drc_mode, not saved
+void copy_graphics_options(const std::string& user_dir);  // the host's own graphics options, for another user folder
+
 const char* name();                // "AppKit" or "SDL"
 void set_clipboard(const std::string& text);  // main thread: put text on the system clipboard
 bool can_open_folder();            // open_folder works on this host (not on Android)

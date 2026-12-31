@@ -14,6 +14,7 @@
 #include "coop_block.h"
 #include "coop_chat.h"
 #include "coop_emotes.h"
+#include "coop_local.h"
 #include "coop_modset.h"
 #include "coop_net.h"
 #include "coop_server_options.h"
@@ -423,6 +424,7 @@ void draw_tab() {
     }
     ImGui::Spacing();
     ImGui::TextDisabled("Before your first session your save is backed up. A new Quest Log just for co-op is recommended.");
+    local::draw();
 }
 
 // ---- the pause menu's page ----
