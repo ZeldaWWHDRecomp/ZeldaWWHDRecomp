@@ -16,6 +16,9 @@ what is on `devel` and not released yet (also in the
   what has not been tested, and [hosting a server](docs/tingle-bottles-hosting.md). Desktop only.
 
 ### Faster
+- **Android, true 60 fps: no more dropped frame every ten seconds or so on 60 Hz screens** (#1192, thanks
+  @Filip722). With Smooth frame pacing on (the default), the game follows the screen's clock and runs about 0.1–0.2%
+  faster than the console; turn it off for the console's speed.
 - **Fewer stalls when the camera turns** to things not seen yet, in Vulkan (#1182, #1183, thanks @Filip722), and
   **faster texture loading** (#1184, thanks @Filip722).
 - **Android: interpolated 60 fps no longer settles at 46–48 fps on 60 Hz screens** (#1168, thanks @Filip722). This
@@ -27,6 +30,10 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Android: sound no longer crackles when the phone is under load** (#1190, #1142).
+- **Clouds no longer stutter when the camera turns** with Faster Rendering (#1188, thanks @Filip722).
+- **True 60: camera turns slow down smoothly when you let go of the stick** (#1191, thanks @Filip722), and showing
+  the camera a step early no longer changes the game's random sequence (#1189, thanks @Filip722).
 - **Link no longer looks doubled when you turn the camera while running** at true 60 in the decomp version
   (#1185, thanks @Filip722).
 - **Android: the game pauses after Home or screen sleep** (#1169, thanks @Filip722). Offline play and sound stop in
