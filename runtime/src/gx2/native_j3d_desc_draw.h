@@ -4,7 +4,7 @@
 // Code: native_draw/j3d_desc_draw.cpp (records -> items, the run's register effects, dispatch, counters) and
 // native_draw/j3d_desc_vk.h (included by gfx/vulkan/draw.cpp: the Vulkan states and the per-draw binds and draw).
 //
-// Item: one (Desc version, Env version), resolved once: the net register effect of env image + program, material,
+// Item: one (Desc version, Env image), resolved once: the net register effect of env image + program, material,
 //   state segments (display lists from the define's bytes), as the site's calls leave it. Kept with the Desc version
 //   (records are immutable and never freed), found per draw by index (desc id slot), not by a register read.
 // State (Vulkan, per item and target pass): made from the item's first full draw (the translated path, captured): the
@@ -44,7 +44,7 @@ bool on();  // mode() == 2 and the render thread runs (WWHD_NO_RENDER_THREAD: th
 
 struct Item {
     const Desc* desc = nullptr;
-    const Env* env = nullptr;
+    const Env* env = nullptr;  // first record with this command image
     // the net register effect (env image, program, material, state; each register once, its last value), sorted by
     // register, and the same as runs of consecutive registers {first, count} over VALUES
     std::vector<uint32_t> regs, values, runs;

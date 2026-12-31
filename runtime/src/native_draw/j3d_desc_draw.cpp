@@ -186,7 +186,7 @@ std::unique_ptr<Item> make_item(const Desc* d, const Env* e) {
     count(cItems);
     return it;
 }
-// per desc id: the version last seen and its items (one per env version drawn with it)
+// per desc id: the version last seen and its items (one per distinct env image drawn with it)
 struct DescSlot {
     uint32_t version = ~0u;
     const Desc* desc = nullptr;
@@ -218,8 +218,11 @@ Item* item_of(uint32_t descId, uint32_t descVer, uint32_t envId, uint32_t envVer
         if (!es.env) return nullptr;
         es.version = envVer;
     }
+    // Different frame inputs can bind the same textures and projection. For this Desc version
+    // make_item only reads the Env's command image. Reuse its states across identical images
+    // instead of rebuilding a whole scene on the first draw with the other input.
     for (auto& x : *ds.items)
-        if (x->env == es.env) return x.get();
+        if (x->env == es.env || x->env->image == es.env->image) return x.get();
     ds.items->push_back(make_item(ds.desc, es.env));
     note_site("new item", *ds.items->back());
     return ds.items->back().get();
