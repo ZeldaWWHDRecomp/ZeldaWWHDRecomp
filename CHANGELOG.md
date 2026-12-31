@@ -8,6 +8,11 @@ what is on `devel` and not released yet (also in the
 ## Next update
 
 ### New
+- **Local co-op: two players on one computer (experimental, #1186).** **Settings › Online › Play on this computer**
+  starts a second copy of the game and connects the two; each reads its own controller, which you can also choose under
+  **Settings › Controls**. See [online co-op](docs/online-coop.md). Desktop only, not in the decomp version. **Not yet
+  tried:** the button itself, real controllers, sound, the GamePad picture, one window per screen, Windows, Linux and
+  Steam.
 - **A GamePad layout for tall, nearly square screens** such as the AYN Thor's lower one (#1155, thanks
   @Super3nry23). Off by default.
 - **Tingle Bottles through a server you choose (experimental, #1154).** **Settings › Bottles**: send and pick up
