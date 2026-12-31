@@ -94,6 +94,9 @@ constexpr uint32_t kVtxBytes = 80;  // 4 vertices x (position, u, v)
 // clouds
 constexpr uint32_t kEnvVrkumo = 0xA94, kEnvVrkumoStrength = 0xA90;
 constexpr uint32_t kCloudInst = 0xA4, kCloudStride = 0x2C, kCloudLoop = 0x11D4, kCloudBank1 = 0x11DC + 0x574F8;
+constexpr uint32_t kCloudSetup = 0xAFBCC, kView = 0x104B45F8;
+constexpr uint32_t kFramePrimary = 0x74, kFrameSecondary = 0xA4, kFrameFinal = 0x1FC;
+constexpr uint32_t kCopy34 = 0x028E90D4, kCompose = 0x0272D680;
 constexpr uint32_t kBankSelected = 600 * kSlotSize;
 constexpr int kCloudCards = 300;
 enum : uint32_t {
@@ -523,6 +526,15 @@ void s2_sky_rerun(Cpu* c) {
             }
         }
         if (!s.ids.empty()) {
+            // drawVrkumo binds mSetup's first RenderFrameUniforms for all cards. The vertices are in world
+            // space, so leaving its view on the logic pass makes the clouds step at half rate during a pan.
+            // Keep the cloud projection (its near/far planes differ) and upload to the already bound slot.
+            const uint32_t setup = pk + kCloudSetup, frame = ld32(setup + 4);
+            if ((int32_t)ld32(setup) > 0 && frame && memcmp(ppc_ptr(frame + kFramePrimary), ppc_ptr(GD(kView)), 48) != 0) {
+                guest_call(&cc, kCopy34, {GD(kView), frame + kFramePrimary});
+                guest_call(&cc, kCompose, {frame + kFrameSecondary, frame + kFrameFinal, GD(kView)});
+                guest_call(&cc, kUploadPrevious, {frame});
+            }
             CloudIn now;
             now.read(pk, cam);
             bool col_setup = false;
