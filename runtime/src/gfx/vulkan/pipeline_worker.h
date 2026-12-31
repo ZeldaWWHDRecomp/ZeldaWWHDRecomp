@@ -17,9 +17,9 @@ struct WarmPipeline {
 void set_memory_budget(uint64_t bytes);
 void start_pipeline_worker(VkDevice device, PipelineRecipeFingerprint fingerprint,
     std::string path, std::vector<uint8_t> cacheSeed, std::string headstartPath);
-// A matching pipeline the worker compiled ahead: true and its handles (WWHD_VK_WARM_HANDOVER=1 only); by default
-// false after the match, and the caller builds the pipeline itself, a hit in the cache the worker compiled into
-// (warm_handover.h, issue #334)
+// By default, discard the warm handles for this key and let the caller build its own pipeline with the warmed
+// cache (warm_handover.h, issue #334). Only WWHD_VK_WARM_HANDOVER=1 can return true and transfer handles,
+// after checking the exact shaders, descriptors and fixed state.
 bool take_warm_pipeline(const std::vector<uint8_t>& key,
     const std::array<std::vector<uint32_t>, 2>& spirv,
     const std::array<std::vector<VkDescriptorSetLayoutBinding>, 2>& descriptors,

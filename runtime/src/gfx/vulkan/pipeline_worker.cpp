@@ -80,7 +80,7 @@ struct Worker {
   std::unordered_set<std::string> inDriver;
   std::condition_variable driverDone;
   uint64_t promotions = 0, promotedHits = 0, promotedWaitNs = 0;
-  // matches taken: handed over (WWHD_VK_WARM_HANDOVER=1) or, by default, left to the render thread's own build
+  // Warm entries found by key on the default path, or verified and handed over (WWHD_VK_WARM_HANDOVER=1).
   size_t handedOver = 0, builtByRenderThread = 0;
   uint64_t residentGeneration = 0, readySequence = 0;
   size_t prefetchedReady = 0;
@@ -744,6 +744,15 @@ bool take_warm_pipeline(const std::vector<uint8_t>& key,
     if (found == w.ready.end()) return false;
     entry = std::move(found->second); w.ready.erase(found);
   }
+  // The default path never uses these handles. Discard them by key without inflating both shaders
+  // and serializing the fixed state. Only a hand-over needs to verify the exact recipe.
+  static const auto use = warm_handover::use(std::getenv("WWHD_VK_WARM_HANDOVER"));
+  if (use == warm_handover::Use::CacheOnly) {
+    destroy(w.device, entry.handles);
+    std::lock_guard lock(w.mutex);
+    ++w.builtByRenderThread;
+    return false;
+  }
   bool matches = false;
   try {
     matches = portable_recipe_matches(*entry.recipe, spirv, descriptors, dynamicUniforms) &&
@@ -752,15 +761,6 @@ bool take_warm_pipeline(const std::vector<uint8_t>& key,
   } catch (...) { /* Allocation/schema failures fall back to current-state creation. */ }
   if (!matches) {
     destroy(w.device, entry.handles);
-    return false;
-  }
-  // Cache only (default, warm_handover.h): the compile has warmed the driver cache; the render thread builds its
-  // own pipeline from it (and records the recipe then), this one goes
-  static const auto use = warm_handover::use(std::getenv("WWHD_VK_WARM_HANDOVER"));
-  if (use == warm_handover::Use::CacheOnly) {
-    destroy(w.device, entry.handles);
-    std::lock_guard lock(w.mutex);
-    ++w.builtByRenderThread;
     return false;
   }
   record_headstart_pipeline(w.fingerprint, entry.recipe);

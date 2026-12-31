@@ -4536,7 +4536,7 @@ void swap() {
       PipelineWorkerMemory wm;
       pipeline_worker_memory(wm);
       LOG("[gfx] memory pipelines: %zu of the game's (%zu compiling, holding <= %zu shader modules; %zu failed); "
-          "unused warm %zu of %zu (%zu dropped; %zu found by draws: %zu built by the render thread from the warm cache, "
+          "unused warm %zu of %zu (%zu dropped; %zu found by draws: %zu found by key for a render-thread build, "
           "%zu handed over); recipe database %zu recipes %.2f MiB",
           total,compiling,compiling*2,failed,wm.unusedWarm,wm.unusedWarmLimit,wm.evicted,
           wm.builtByRenderThread+wm.handedOver,wm.builtByRenderThread,wm.handedOver,wm.recipes,wm.recipeBytes/mib);
