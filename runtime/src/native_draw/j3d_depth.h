@@ -79,6 +79,8 @@ void proof_pair(const ProofDraw& d, const std::string& family, const std::functi
                 const std::function<bool(VkCommandBuffer)>& second);
 // top of a named draw: whether it is sampled for the proof (the draw then captures its binds)
 bool proof_wanted();
+// Only the texture comparison at LOD 0 needs an extra native pixel shader.
+bool proof_needs_lod0();
 // after its own draw: the two proof draws and their comparison
 void proof(const ProofDraw& d);
 bool dump_on();

@@ -1225,6 +1225,31 @@ std::vector<Shader*> pendingShaderRecords;
 // Pending compilations by source key: identical final GLSL (same identity)
 // shares one compile. Only the identity is kept; the compiler job owns its copy.
 std::unordered_map<uint64_t, std::pair<ShaderSourceId, std::weak_ptr<ShaderBinary>>> pendingBinarySources;
+SpirvWords cache_shader_words(uint64_t key, ShaderSourceId source, bool vertex,
+                              std::vector<uint32_t> words, uint64_t frame) {
+    if (words.empty()) return {};
+    auto cached = diskShaders.find(key);
+    if (cached != diskShaders.end() && cached->second.vertex == vertex &&
+        cached->second.source == source && *cached->second.words == words)
+        return cached->second.words;
+
+    auto shared = std::make_shared<const std::vector<uint32_t>>(std::move(words));
+    if (source.length > maxSourceBytes || !diskcache::spirv_valid(*shared) || diskShaders.size() >= maxCacheEntries)
+        return shared;
+    // Variants with the same final words share one copy (and one module in the file).
+    bool fresh;
+    shared = diskWords.intern(shared, fresh);
+    const size_t oldBytes = cached == diskShaders.end() ? 0 : diskcache::record_bytes(0, false);
+    const size_t newBytes = diskcache::record_bytes(shared->size(), fresh);
+    if (newBytes <= maxCacheBytes - (diskBytes - oldBytes)) {
+        DiskShader entry;
+        entry.source = source; entry.words = shared; entry.vertex = vertex;
+        diskShaders.insert_or_assign(key, std::move(entry));
+        diskBytes = diskBytes - oldBytes + newBytes;
+        ++diskRevision; diskDirty = !diskPath.empty(); diskChangedFrame = frame;
+    }
+    return shared;
+}
 void publish_shader_binary(Shader& shader, uint64_t frame) {
     if (!shader.binary) return;
     auto binary = shader.binary;
@@ -1236,30 +1261,7 @@ void publish_shader_binary(Shader& shader, uint64_t frame) {
         stats.spirvCompileNs += result.compileNs;
     }
     const auto key = shader.spirvKey;
-    auto cached = diskShaders.find(key);
-    if (cached != diskShaders.end() && cached->second.vertex == shader.vertex &&
-        cached->second.source == shader.sourceId && *cached->second.words == result.words) {
-        // Another variant with the same final GLSL already published these words.
-        shader.spirvWords = cached->second.words;
-    } else {
-        shader.spirvWords = result.words.empty() ? nullptr :
-            std::make_shared<const std::vector<uint32_t>>(std::move(result.words));
-        if (shader.spirvWords && shader.sourceId.length <= maxSourceBytes &&
-            diskcache::spirv_valid(*shader.spirvWords) && diskShaders.size() < maxCacheEntries) {
-            // Variants with the same final words share one copy (and one module in the file).
-            bool fresh;
-            shader.spirvWords = diskWords.intern(shader.spirvWords, fresh);
-            const size_t oldBytes = cached == diskShaders.end() ? 0 : diskcache::record_bytes(0, false);
-            const size_t newBytes = diskcache::record_bytes(shader.spirvWords->size(), fresh);
-            if (newBytes <= maxCacheBytes - (diskBytes - oldBytes)) {
-                DiskShader entry;
-                entry.source = shader.sourceId; entry.words = shader.spirvWords; entry.vertex = shader.vertex;
-                diskShaders.insert_or_assign(key, std::move(entry));
-                diskBytes = diskBytes - oldBytes + newBytes;
-                ++diskRevision; diskDirty = !diskPath.empty(); diskChangedFrame = frame;
-            }
-        }
-    }
+    shader.spirvWords = cache_shader_words(key, shader.sourceId, shader.vertex, std::move(result.words), frame);
     // Only this compilation's source lease has ended. A hash collision or a
     // newer submission may have replaced the map entry while it was pending.
     release_pending_shader_source(pendingBinarySources, key, binary);
@@ -1273,6 +1275,22 @@ void poll_shader_binaries(uint64_t frame, bool drain = false) {
     }
     pendingShaderRecords.resize(retained);
 }
+}
+std::vector<uint32_t> compile_cached_glsl(const std::string& source, bool vertex, uint64_t frame, std::string* error) {
+    gfxvk::draw_locks::Guard locked(gfxvk::draw_locks::kShaders);
+    initialize_disk_cache();
+    // Keep diagnostic precision changes out of the ordinary cache.
+    if (diskPath.empty() || full_precision_enabled() || source.size() > maxSourceBytes)
+        return compile_glsl(source, vertex, error);
+    const uint64_t key = source_cache_key(source, vertex);
+    const auto id = shader_source_id(source);
+    auto cached = diskShaders.find(key);
+    if (cached != diskShaders.end() && cached->second.vertex == vertex && cached->second.source == id) {
+        if (error) error->clear();
+        return *cached->second.words;
+    }
+    auto words = cache_shader_words(key, id, vertex, compile_glsl(source, vertex, error), frame);
+    return words ? *words : std::vector<uint32_t>{};
 }
 namespace { thread_local uint64_t lastVariantKey = 0; }
 uint64_t last_translated_variant_key() { return lastVariantKey; }
