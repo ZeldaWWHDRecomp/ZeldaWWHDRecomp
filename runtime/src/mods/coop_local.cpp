@@ -267,6 +267,7 @@ bool start(uint64_t pad0, uint64_t pad1, int layout, bool fill, std::string& why
     if (!spec[1].empty()) set.push_back({"WWHD_CONTROLLER", spec[1]});
     if (fill) set.push_back({"WWHD_ASPECT", "window"});
     if (env("WWHD_MOD_MANAGER_DIR")) set.push_back({"WWHD_MOD_MANAGER_DIR", in("ModManager")});
+    if (env("WWHD_MODS_TRACE")) set.push_back({"WWHD_MODS_TRACE", in("mods-trace.log")});  // a log of its own
 
     std::vector<std::string> args = mods::code::launch_arguments();
     if (args.empty()) { why = "the start arguments are unknown"; return false; }
