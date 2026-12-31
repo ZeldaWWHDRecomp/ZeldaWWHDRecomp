@@ -1807,6 +1807,9 @@ void blend_mtx(const float* a, const float* b, float* out, float t) {
 }  // namespace
 void blend_world_matrix(const float* a, const float* b, float* out, float t) { blend_mtx(a, b, out, t); }
 #if WWHD_DECOMP
+#ifdef WWHD_DECOMP_FAST
+namespace cheapib_models { inline void ubo_update(Cpu* c); }
+#endif
 // true 60 (t60_draw.h): a model of a converted process, drawn with its joint matrices at the interpolated world's phase
 // (its UBO update here and now on them, as for a blended model); false: not aligned, drawn as before
 static bool t60_model(Cpu* c, uint32_t model, uint32_t jnt, uint32_t mtx, uint32_t n) {
@@ -1828,7 +1831,11 @@ static bool t60_model(Cpu* c, uint32_t model, uint32_t jnt, uint32_t mtx, uint32
     ::passlog::viewcalc(c), f_027F55FC_orig(c);
     const uint32_t r3 = c->r[3];
     c->r[3] = model;
+#ifdef WWHD_DECOMP_FAST
+    cheapib_models::ubo_update(c);  // on a replay, update only the matrices, while the aligned joints are in place
+#else
     f_027F5018_orig(c);
+#endif
     c->r[3] = r3;
     memcpy(cur, saved.data(), 4 * words);
     return true;
