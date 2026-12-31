@@ -97,6 +97,7 @@ namespace gfxvk { bool buffer_cache_enabled(); unsigned submission_pool_slots();
 #endif
 #include "../input.h"
 #include "../input_map.h"
+#include "../platform/pad_choice.h"
 #include "../mods/climb.h"
 #include "../editor/editor_game.h"
 #include "../mods/mods.h"
@@ -3940,6 +3941,34 @@ void r_controls_background_input() {
     help(s2::help_of("controls.background_input"));
 #endif
 }
+// One controller for this game (platform/pad_choice.h): two copies on one computer, one each
+void r_controls_one_controller() {
+#ifndef __ANDROID__
+    input_map::Mapping m = edit_current();
+    const auto list = input::controllers();
+    const auto present = pad_choice::devices_of(list);
+    const pad_choice::Spec now = pad_choice::parse(m.only_controller);
+    const std::string preview = m.only_controller.empty() ? "All controllers" : now.name.empty() ? m.only_controller : now.name;
+    if (ImGui::BeginCombo("Use only one controller", preview.c_str())) {
+        if (selectable("All controllers", m.only_controller.empty())) {
+            m.only_controller.clear();
+            pad_choice::set_session("");
+            edit_set(m);
+        }
+        for (size_t i = 0; i < list.size(); i++) {
+            const std::string name = pad_choice::label(present[i], present) + (list[i].held ? "  < pressed" : "") + "##pad" + std::to_string(i);
+            if (selectable(name.c_str(), !m.only_controller.empty() && !list[i].ignored)) {
+                m.only_controller = pad_choice::encode(pad_choice::spec_of(present[i], present));
+                // picked here: that very controller, also among identical ones
+                pad_choice::set_session(m.only_controller, present[i].id);
+                edit_set(m);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    help(s2::help_of("controls.one_controller"));
+#endif
+}
 void r_controls_home_button() {
 #ifndef __ANDROID__
     input_map::Mapping m = edit_current();
@@ -3972,6 +4001,7 @@ void controls_controller_page(input_map::Mapping& m, bool pro) {
     r_controls_file_select_quit();
     r_controls_skip_controller_selection();
     r_controls_background_input();
+    r_controls_one_controller();
     r_controls_home_button();
 }
 
@@ -4626,6 +4656,7 @@ const RowDrawer kRowDrawers[] = {
     {"controls.l_turns_page", r_controls_l_turns_page}, {"controls.file_select_quit", r_controls_file_select_quit},
     {"controls.skip_controller_selection", r_controls_skip_controller_selection},
     {"controls.background_input", r_controls_background_input}, {"controls.home_button", r_controls_home_button},
+    {"controls.one_controller", r_controls_one_controller},
     {"controls.prompts", r_controls_prompts}, {"controls.mouse_camera", r_controls_mouse_camera},
     {"controls.direct_camera", r_controls_direct_camera}, {"controls.mouse_wheel", r_controls_mouse_wheel},
     {"controls.stick_pitch", r_controls_stick_pitch}, {"controls.aim_left_stick", r_controls_aim_left_stick},
@@ -5523,7 +5554,7 @@ void poll_controller_shortcuts(const float* values) {
     const PadValues available = pad;
     const auto pressed = bindings.poll(m, available.data(), pad.data());
     // issue #267: a background controller press never opens Settings (settings_shortcut.h)
-    const bool may_open = controller_may_open_settings(input::window_focused(), input::background_controllers());
+    const bool may_open = controller_may_open_settings(input::window_focused(), input::background_controllers() && !pad_choice::restricted());
     auto activate = [&](int a) {
         if (a == input_map::kQuit && !is_open() && !may_open) return;
         if (a == input_map::kSettings) {
@@ -5551,7 +5582,7 @@ void hold_select_for_settings(uint64_t device, float* game) {
     if (g_no_host && !getenv("WWHD_TEST_PAD")) return;
     // while a Select hold could open Settings (the conditions of poll_controller_shortcuts)
     const bool active = select_hold_shortcut(input_map::current()) && !is_open() &&
-        controller_may_open_settings(input::window_focused(), input::background_controllers());
+        controller_may_open_settings(input::window_focused(), input::background_controllers() && !pad_choice::restricted());
     std::lock_guard<std::mutex> lk(mu);
     game[input_map::kPadOptions] = states[device].filter(now_s(), game[input_map::kPadOptions], active);
 }

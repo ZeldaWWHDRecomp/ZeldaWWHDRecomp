@@ -73,6 +73,8 @@ struct ControllerInfo {
     uint16_t vendor = 0, product = 0, version = 0;
     bool is_virtual = false;
     bool active = false;         // pressed something last (input_map::active_controller)
+    bool held = false;           // a button or stick is held now, also on a controller this copy ignores
+    bool ignored = false;        // another controller was chosen for this copy (platform/pad_choice.h)
     bool rumble = false, trigger_rumble = false, gyro = false, accel = false, led = false;
     int battery = -1;            // percent, -1: unknown
     const char* power = "unknown";       // "wired", "on battery", "charging", "charged", "no battery"

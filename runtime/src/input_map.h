@@ -154,6 +154,10 @@ struct Mapping {
     // focus loss. Off by default; the host applies it (SDL's background-events hint, GameController's
     // shouldMonitorBackgroundEvents).
     bool background_controllers = false;
+    // Controls > Controller > "Use only one controller" (platform/pad_choice.h's text; empty: every
+    // controller): this copy reads that one and ignores the others, also while its window is not in
+    // front. "only_controller", written only when set.
+    std::string only_controller;
     // Controls > Controller > "Home / Guide button" (issue #757): Automatic (the default) reads the
     // controller's Home / Guide button except in Steam's Gaming Mode (gamescope, platform/gaming_mode.h),
     // where it is Steam's button (Steam on a Steam Deck) and opened Settings over Steam's own menu; On

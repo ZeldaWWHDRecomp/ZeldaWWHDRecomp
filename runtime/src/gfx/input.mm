@@ -45,8 +45,10 @@ namespace gx2 { void checkpoint_vulkan_caches(); void checkpoint_present_observe
 #include "../overlay/release_gate.h"
 #include "../fixed_seed.h"
 #include "../dsweep.h"
+#include "../platform/pad_choice.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <map>
 #include <string>
@@ -83,9 +85,14 @@ bool window_focused() { return g_window_focus.load(std::memory_order_relaxed); }
 // background" sets it. Keyboard and mouse are released on focus loss either way. Any window of the app in
 // front counts as focused (the TV window, the GamePad window, the controls window: issue #406).
 bool background_controllers() { return input_map::background_controllers(); }
+// The controllers are read without a window in front: the option above, or one controller chosen for this
+// copy (platform/pad_choice.h: it is meant for this game wherever the focus is)
+static bool background_live() { return background_controllers() || pad_choice::restricted(); }
+static bool pad_mine(uintptr_t id) { return pad_choice::process().selector.uses(id); }  // main thread
+static std::atomic<bool> g_phone_mine{true};
 static void apply_background_controllers() {  // main thread
     static int applied = -1;
-    const bool on = background_controllers();
+    const bool on = background_live();
     if (applied == (int)on) return;
     if (@available(macOS 11.3, *)) GCController.shouldMonitorBackgroundEvents = on;
     else if (on) LOG("[input] controller input in the background needs macOS 11.3 or later");
@@ -550,7 +557,7 @@ static void io_devices_values(std::vector<std::pair<uintptr_t, overlay::PadValue
                 if (!p->gc.ports[port].listed(port)) continue;
                 overlay::PadValues d;
                 gc_adapter_hid::port_values(p->gc.ports[port], d.data());
-                if (!NSApp.isActive && !background_controllers()) d.fill(0.f);
+                if (!NSApp.isActive && !background_live()) d.fill(0.f);
                 out.emplace_back((uintptr_t)p->dev + port, d);
                 if (pads) pads->push_back(nil);
             }
@@ -572,7 +579,7 @@ static void io_devices_values(std::vector<std::pair<uintptr_t, overlay::PadValue
         put(kPadRSRight, std::max(p->rx, 0.f)); put(kPadRSLeft, std::max(-p->rx, 0.f));
         put(kPadRSDown, std::max(p->ry, 0.f));  put(kPadRSUp, std::max(-p->ry, 0.f));
         put(kPadLT, p->lt); put(kPadRT, p->rt);
-        if (!NSApp.isActive && !background_controllers()) d.fill(0.f);
+        if (!NSApp.isActive && !background_live()) d.fill(0.f);
         out.emplace_back((uintptr_t)p->dev, d);
         if (pads) pads->push_back(nil);
     }
@@ -597,6 +604,43 @@ static void iokit_input_init() {
 #else
 static std::string io_device_name(uintptr_t) { return "HID controller"; }
 #endif
+
+static std::string other_device_name(uintptr_t id);
+static void note_dominant_labels();
+// One chosen controller (platform/pad_choice.h): the others read as untouched. GameController names no
+// serial or path, so identical pads wait for L + R on the one meant. held: a pad's own inputs before that.
+static void choose_pad(std::vector<std::pair<uintptr_t, overlay::PadValues>>& devices, const std::vector<GCController*>& pads,
+                       std::set<uintptr_t>& held) {
+    std::vector<pad_choice::Device> present;
+    for (size_t i = 0; i < devices.size(); i++) {
+        const uintptr_t id = devices[i].first;
+        present.push_back({id, "", pads[i] ? pad_name(pads[i]) : other_device_name(id), "", ""});
+        for (int p = 1; p < input_map::kPadCount; p++)
+            if (devices[i].second[p] > 0.6f) held.insert(id);
+    }
+    auto& choice = pad_choice::update(input_map::current().only_controller, present);
+    if (choice.state() == pad_choice::State::kAsk)
+        for (const auto& [id, d] : devices)
+            if (d[input_map::kPadLB] > 0.6f && d[input_map::kPadRB] > 0.6f && choice.claim(id, present)) break;
+    g_phone_mine.store(pad_mine((uintptr_t)remote_pad::kDeviceId), std::memory_order_relaxed);
+    for (auto& [id, d] : devices)
+        if (!pad_mine(id)) d.fill(0.f);
+    static std::optional<uint64_t> last;
+    static bool was = false;
+    if (was != choice.restricted() || last != choice.bound()) {
+        was = choice.restricted();
+        last = choice.bound();
+        if (!was) LOG("[input] this game reads every controller");
+        else if (last) LOG("[input] this game reads one controller and ignores the others, also in the background");
+        else LOG("[input] the controller chosen for this game is not there yet: every controller is ignored (%s)",
+                 choice.spec().name.c_str());
+        note_dominant_labels();
+    }
+    if (const std::string m = pad_choice::message(CACurrentMediaTime()); !m.empty()) {
+        LOG("[input] %s", m.c_str());
+        ss::notice(m);
+    }
+}
 
 // each connected controller's values, keyed by the controller: a reconnected one is a new object
 static std::vector<std::pair<uintptr_t, overlay::PadValues>> devices_values(std::vector<GCController*>* pads = nullptr) {
@@ -661,8 +705,10 @@ void controller_values(float* v) {
                           !NSApp.keyWindow.sheetParent, std::memory_order_relaxed);
     using namespace input_map;
     for (int i = 0; i < kPadCount; i++) v[i] = 0;
-    for (const auto& [id, d] : devices_values())
+    for (const auto& [id, d] : devices_values()) {
+        if (!pad_mine(id)) continue;
         for (int p = 0; p < kPadCount; p++) v[p] = std::max(v[p], d[p]);
+    }
 }
 
 // ---- the labels printed on a pad's face buttons (issue #78's Automatic preset)
@@ -701,7 +747,7 @@ static void note_dominant_labels() {
     FL labels[4] = {FL::kUnknown, FL::kUnknown, FL::kUnknown, FL::kUnknown};
     GCController* dominant = nil;
     for (GCController* c in [g_connect_order copy]) {
-        if (c.extendedGamepad) { dominant = c; break; }
+        if (c.extendedGamepad && pad_mine((uintptr_t)(__bridge void*)c)) { dominant = c; break; }
     }
     if (dominant) controller_labels(dominant, labels);
 #ifdef WWHD_HAS_IOKIT
@@ -898,8 +944,8 @@ static void haptic_tick() {
     // as on the SDL hosts (input_sdl.cpp): the game cannot stop the motors from there while the
     // settings overlay holds the input, and they stay still while the app is not focused, unless
     // "Controller input in the background" is on
-    if (overlay::is_open() || !(window_focused() || background_controllers())) level = 0.f;
-    for (auto& h : g_haptics) haptic_apply(h, level);
+    if (overlay::is_open() || !(window_focused() || background_live())) level = 0.f;
+    for (auto& h : g_haptics) haptic_apply(h, pad_mine((uintptr_t)(__bridge void*)h.controller) ? level : 0.f);
 }
 bool has_rumble() { return g_has_haptics.load(std::memory_order_relaxed); }
 // Ordinary AppKit termination calls this before its _Exit. std::exit from the guest thread
@@ -1042,16 +1088,17 @@ static void update_motion_sensors() API_AVAILABLE(macos(11.0)) {
     for (GCController* c in connected) {
         GCMotion* m = c.motion;
         if (!m || !m.hasRotationRate) continue;
-        n++;
+        const bool mine = pad_mine((uintptr_t)(__bridge void*)c), wanted = want && mine;
+        if (mine) n++;
         const bool on = [active containsObject:c];
         // the system can switch a controller's sensors off (another app, sleep); while the gyro is wanted they
         // are switched on again (this runs every quarter second)
-        if (want && on && m.sensorsRequireManualActivation && !m.sensorsActive) {
+        if (wanted && on && m.sensorsRequireManualActivation && !m.sensorsActive) {
             LOG("[gyro] %s: its motion sensors were off, switching them on again", c.vendorName.UTF8String ?: "controller");
             m.sensorsActive = YES;
         }
-        if (want == on) continue;
-        if (want) {
+        if (wanted == on) continue;
+        if (wanted) {
             [active addObject:c];
             if (m.sensorsRequireManualActivation) m.sensorsActive = YES;
             const uint64_t id = (uint64_t)(uintptr_t)(__bridge void*)c;
@@ -1181,7 +1228,9 @@ void init() {
         apply_background_controllers();
         static overlay::DeviceGates<uintptr_t> gates;
         std::vector<GCController*> pads;
-        const auto devices = devices_values(&pads);
+        auto devices = devices_values(&pads);
+        std::set<uintptr_t> held;
+        choose_pad(devices, pads, held);
         std::vector<overlay::PadValues> gated;
         gates.combine(devices, overlay::captures() || overlay::shortcut_took_input(), v, game, &gated);
         static uint32_t layout_generation = 0;
@@ -1249,6 +1298,8 @@ void init() {
             info.id = devices[i].first;
             info.name = name;
             info.active = devices[i].first == active;
+            info.held = held.count(devices[i].first) != 0;
+            info.ignored = !pad_mine(devices[i].first);
             info.values.assign(devices[i].second.begin(), devices[i].second.end());
             if (c && c.productCategory) info.type = c.productCategory.UTF8String;
             if (gamecube) info.type = "gamecube-apple";
@@ -1305,7 +1356,7 @@ void init() {
         haptic_tick();  // controller motors, from rumble.h's requested strength
         // the iPhone GamePad's motor (remote_pad.h): the phone is played away from this window, so
         // window focus does not matter; the settings overlay holds the input, as for the motors above
-        remote_pad::rumble(overlay::is_open() ? 0.f : std::clamp(rumble::host_level(1000000 / 60), 0.f, 1.f));
+        remote_pad::rumble(overlay::is_open() || !g_phone_mine.load() ? 0.f : std::clamp(rumble::host_level(1000000 / 60), 0.f, 1.f));
     }];
     [[NSRunLoop mainRunLoop] addTimer:inputTimer forMode:NSRunLoopCommonModes];
 }
@@ -1648,7 +1699,7 @@ PadState read() {
     s.tx = g_tx;
     s.ty = g_ty;
     // a finger on the iPhone GamePad's screen, unless the mouse holds the GamePad window's touch
-    if (!s.touch && !no_host) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
+    if (!s.touch && !no_host && g_phone_mine.load()) if (const remote_pad::Pad r = remote_pad::pad(); r.connected && r.input.touch) {
         s.touch = true;
         s.tx = r.input.tx;
         s.ty = r.input.ty;

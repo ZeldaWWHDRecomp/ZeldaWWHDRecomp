@@ -2910,6 +2910,14 @@ int main() {
     Mapping background = Mapping::defaults();
     CHECK(!background.background_controllers && !background_controllers());
     CHECK(to_json(background).find("background_controllers") == std::string::npos);
+    // one controller per copy (platform/pad_choice.h): written only when chosen, however long
+    CHECK(background.only_controller.empty() && to_json(background).find("only_controller") == std::string::npos);
+    {
+        Mapping one = background;
+        one.only_controller = "name=A \"long\" controller name;guid=0300000000000000000000000000000;path=" + std::string(400, 'x');
+        Mapping back;
+        CHECK(from_json(to_json(one), back) && back.only_controller == one.only_controller);
+    }
     CHECK(from_json("{\"options\":{}}", parsed) && !parsed.background_controllers);
     background.background_controllers = true;
     CHECK(to_json(background).find("\"background_controllers\": true") != std::string::npos);
