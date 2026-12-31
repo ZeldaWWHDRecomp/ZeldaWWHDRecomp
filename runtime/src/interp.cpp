@@ -1182,15 +1182,26 @@ std::atomic<bool> g_shadow_sub{false};
 constexpr uint32_t kShadowView = 0x30, kShadowProj = 0x80;
 void shadow_cascades_launch() {
     g_shadow_sub = false;
-    if (!exact_cull_on() || !interp_on() || !(record_pass() || record_blended())) return;
+    if (!exact_cull_on() || !interp_on()) return;
+    bool aligned = false;
+#if WWHD_DECOMP
+    // True 60 can draw a newer orbit angle even on the record pass. Use the exact pre-run for
+    // the job the next step culls with. A replay runs no layer jobs, so its logic pass owns that job.
+    bool last_draw = record_pass();
+#ifdef WWHD_DECOMP_FAST
+    last_draw |= !g_hold && cheapib::on();
+#endif
+    aligned = last_draw && g_t60_cam_w_pass == g_passes && g_exact_img_step == g_logic_steps;
+#endif
+    if (!aligned && !record_pass() && !record_blended()) return;
     const uint32_t v = g_shadow_view_src, pr = g_shadow_proj_src, slot = mem::fixed_slot(mem::kFixShadowCam);
     if (!v || !pr) return;
-    if (record_pass()) {  // drawn exactly: the camera as it is now
+    if (record_pass() && !aligned) {  // drawn exactly: the camera as it is now
         memcpy(ppc_ptr(slot), ppc_ptr(v), kShadowView);
         memcpy(ppc_ptr(slot + kShadowView), ppc_ptr(pr), kShadowProj);
-    } else {  // a blended pass: the exact camera of its pre-run
+    } else {  // the exact camera of this step
         const uint32_t lo = g_exact_cam_addr, hi = lo + (uint32_t)g_exact_cam_img.size();
-        if (g_prerun_pass != g_passes || v < lo || v + kShadowView > hi || pr < lo || pr + kShadowProj > hi) {
+        if ((!aligned && g_prerun_pass != g_passes) || v < lo || v + kShadowView > hi || pr < lo || pr + kShadowProj > hi) {
             static bool logged = false;
             if (!logged) {
                 logged = true;
