@@ -202,7 +202,9 @@ int main(int argc, char** argv) {
     }
     UdpSocket sock;
     std::string why;
-    if (!sock.open("127.0.0.1", 0, why) && !sock.open("0.0.0.0", 0, why)) {
+    // a socket bound to loopback cannot send to another machine
+    const bool local = o.host.rfind("127.", 0) == 0 || o.host == "localhost";
+    if (!sock.open(local ? "127.0.0.1" : "0.0.0.0", 0, why)) {
         std::fprintf(stderr, "bots: %s\n", why.c_str());
         return 1;
     }
