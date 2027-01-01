@@ -1026,14 +1026,26 @@ int nearest_stranger() {
 // place in the boat's frame, angles, height and furl come with the pose). The cloth reads the one boat it knows (its
 // l_ship: this game's own) for the sail's angle and whether it is up, in its execute and its draw; around those two,
 // for a friend's sail, this game's boat carries the friend's values (put back right after).
+// A friend's sail needs this game's own boat: the cloth's constructor takes its texture from the "Ship" archive, which
+// only a boat holds loaded (none in a dungeon: a null resource, a crash), and l_ship keeps pointing at the last boat
+// after it is gone. So the boat is looked for, and the sail made with one boat goes with it (a stage change).
 namespace {
 constexpr uint32_t kShipStateFlag = 0x644, kShipSailOn = 0x200, kShipSailAngle = 0x64C, kShipGridId = 0x6F8;  // daShip_c (wwhd_src)
 constexpr uint32_t kGridAngle = 0x320, kGridScaleY = 0x334, kGridFurl = 0x2B78;  // fopAc_ac_c current.angle, scale.y; daGrid_c::furl
 const uint32_t kLShip = GD(0x1046438C);  // d_a_grid's l_ship (gridCreate sets it: this game's boat)
 uint32_t g_sail[net::kMaxPlayers];        // each puppet's sail (process id; 0 none)
+uint32_t g_sail_boat[net::kMaxPlayers];   // and this game's boat it was made with (process id)
 Pose::Sail g_sail_state[net::kMaxPlayers];
 int16_t g_grid_proc = -1;                 // daGrid_c's process name here (from this game's own sail)
 uint32_t by_id(Cpu* c, uint32_t id) { return id && id != ~0u ? guest_call(c, GC(0x025DE50C), {id}) : 0; }  // fopAcM_SearchByID
+
+// this game's own boat now (its process id; 0 none), found as gridCreate finds it
+uint32_t own_boat(Cpu* c) {
+    static const uint32_t name = mem::host_alloc(2);
+    st16(name, 0xA5);  // PROC_SHIP
+    const uint32_t ship = guest_call(c, GC(0x025D5218), {GC(0x025E121C), name});  // fopAcIt_Judge(fpcSch_JudgeForPName)
+    return ship ? ld32(ship + 4) : 0;
+}
 
 void sail_out(Cpu* c, uint32_t ship, Pose& me) {
     const uint32_t grid = by_id(c, ld32(ship + kShipGridId));
@@ -1060,13 +1072,12 @@ void sail_drop(Cpu* c, int id) {
 
 // puppet id's sail this step: p its pose as shown (sailing), or none (no sail)
 void sail_show(Cpu* c, int id, uint32_t link, const Pose* p) {
-    if (!p || !ld32(kLShip) || g_grid_proc < 0) {
-        if (g_grid_proc < 0)
-            if (const uint32_t ship = ld32(kPlay + inf::kShip); ship >= 0x10000000u)
-                if (const uint32_t grid = by_id(c, ld32(ship + kShipGridId))) g_grid_proc = (int16_t)ld16(grid + 8);
-        if (g_sail[id] && (!p || !ld32(kLShip))) sail_drop(c, id);
-        if (!p || !ld32(kLShip) || g_grid_proc < 0) return;
-    }
+    if (g_grid_proc < 0)
+        if (const uint32_t ship = ld32(kPlay + inf::kShip); ship >= 0x10000000u)
+            if (const uint32_t grid = by_id(c, ld32(ship + kShipGridId))) g_grid_proc = (int16_t)ld16(grid + 8);
+    const uint32_t boat = p || g_sail[id] ? own_boat(c) : 0;
+    if (g_sail[id] && (!p || boat != g_sail_boat[id])) sail_drop(c, id);
+    if (!p || !boat || g_grid_proc < 0) return;
     const double t = p->boat_yaw * M_PI / 32768;
     const Pose::Sail& sl = p->sail;
     const float at[3] = {p->boat[0] + sl.rel[0] * (float)cos(t) + sl.rel[2] * (float)sin(t), p->boat[1] + sl.rel[1],
@@ -1080,6 +1091,7 @@ void sail_show(Cpu* c, int id, uint32_t link, const Pose* p) {
         guest_call(c, GC(0x025DEAB4), {ld32(link + 0x2C)});
         g_sail[id] = guest_call(c, GC(0x025D5834), {(uint32_t)(uint16_t)g_grid_proc, 1, buf, 0xFFFFFFFF, buf + 0x10, buf + 0x20, 0, 0});
         guest_call(c, GC(0x025DEAB4), {layer});
+        g_sail_boat[id] = boat;
         mods::trace("coop: player %d's sail made (%08X)", id, g_sail[id]);
         return;
     }
