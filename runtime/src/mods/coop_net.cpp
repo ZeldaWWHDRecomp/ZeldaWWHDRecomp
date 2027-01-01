@@ -342,7 +342,8 @@ void take(int li, const uint8_t* d, size_t n, Handler& h) {
     memcpy(&id, d, 4);
     for (size_t o = 4; o + 4 <= n; id++) {
         const Msg type = (Msg)d[o];
-        const uint8_t origin = d[o + 1];
+        // (at the host the sender is the link it came on, whatever the message says)
+        const uint8_t origin = g_role == Role::kHost ? (uint8_t)li : d[o + 1];
         uint16_t len;
         memcpy(&len, d + o + 2, 2);
         const uint8_t* b = d + o + 4;
@@ -353,6 +354,7 @@ void take(int li, const uint8_t* d, size_t n, Handler& h) {
         // (the host takes from a guest only what a guest sends: never the host's own messages, a guest's word that a
         // player left, joined or owns a place)
         if (g_role == Role::kHost && !from_guest(type)) { mods::trace("coop: player %d sent message %d, a host's: dropped", li, (int)type); continue; }
+        if (origin >= kMaxDirect) continue;  // (no such player)
         if (type == kHello) {  // host: the new guest in, everyone told
             g_link[li].heard = now_ms();
             queue(l, kWelcome, 0, std::string{(char)li, (char)g_player[li].tunic});
@@ -361,6 +363,7 @@ void take(int li, const uint8_t* d, size_t n, Handler& h) {
             mods::trace("coop: %s joined as player %d from %s:%d", g_player[li].name.c_str(), li, inet_ntoa(l.addr.sin_addr), ntohs(l.addr.sin_port));
             h.joined(li);
         } else if (type == kWelcome && len >= 2) {
+            if (b[0] < 1 || b[0] >= kMaxDirect) { g_left_why = "The host gave this game no valid player number"; return; }
             g_me = b[0], g_player[g_me] = {true, g_my_name, b[1] % 4}, g_player[0].on = true;
             mods::trace("coop: welcomed as player %d", g_me);
         } else if (type == kJoined && len >= 8) {

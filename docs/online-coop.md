@@ -81,7 +81,8 @@ Tailscale nothing else is needed. The status line shows who is connected; **Go t
 that is refused says why (wrong join code, another game or version, the game full, mods that differ).
 
 **Stay together** (off by default) plays the fork's way: you play in the host's world, your own saves are off,
-going somewhere the host isn't asks the host first, and you go back to the title screen when the host leaves.
+going somewhere the host isn't asks the host first, and you go back to the title screen when the host leaves. Each player switches it on: a guest
+with it off does not take the host's world, and is told so.
 
 For scripted tests the environment variables `WWHD_COOP=host[:port]` or `WWHD_COOP=join:<address>[:port]`,
 `WWHD_COOP_NOTICE_OK=1`, `WWHD_COOP_CODE` (the join code, on every side), `WWHD_COOP_NAME` and

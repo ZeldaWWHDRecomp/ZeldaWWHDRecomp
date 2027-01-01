@@ -430,6 +430,21 @@ void send_look() {
     mods::trace("coop: my look sent: %s", link_appearance::to_text(link_appearance::shown()).c_str());
 }
 
+// what is still queued for or from player `id`, gone: when it leaves, and before its number is given to another (a
+// newer player's states would otherwise be older than the ones kept, and dropped)
+void forget(int id) {
+    if (id < 0 || id >= net::kMaxPlayers) return;
+    for (auto& q : g_state[id]) q.clear();
+    guard::forget_from(g_world, id), guard::forget_from(g_effects_in, id), guard::forget_from(g_sounds_in, id);
+    std::erase(g_send_join, id), std::erase(g_send_team, id);
+    const size_t asks = g_asks.size();
+    guard::forget_from(g_asks, id);
+    if (g_asks.size() != asks) {  // (its question off the panel)
+        std::lock_guard<std::mutex> l(g_mu);
+        g_ask_text.clear();
+    }
+}
+
 struct Handler : net::Handler {
     void message(int from, net::Msg type, const uint8_t* d, size_t n) override {
         // (C14) nothing heard from a blocked or muted player
@@ -464,6 +479,9 @@ struct Handler : net::Handler {
             }
             return;
         }
+        if ((type == net::kJoinState || type == net::kDead || type == net::kCutscene || type == net::kDoorAnswer) &&
+            !guard::from_host(from, guest()))
+            return mods::trace("coop: player %d sent message %d, the host's: dropped", from, (int)type);
         if (type == net::kDead) return monsters::dead_from(d, n);  // (a guest) the host's killed monsters
         if (type == net::kCutscene && n == 9 && guest()) {  // (over: not started here yet, not started; started, its 10 s from now)
             if (g_cut.since && !g_cut.asked) g_cut = Cut{};
@@ -500,6 +518,10 @@ struct Handler : net::Handler {
         uint32_t total, at;
         if (n < 8) return;
         memcpy(&total, d, 4), memcpy(&at, d + 4, 4);
+        if (!together()) {  // (the host's world takes this game's place only where this player chose it too)
+            if (at == 0) ss::notice(net::name(0) + " plays with Stay together: switch it on to join their world");
+            return;
+        }
         if (at == 0) g_join.clear(), g_join_total = total;
         if (at != g_join.size() || total != g_join_total || total > pstate::kMaxFileSize) return;
         g_join.append((const char*)d + 8, n - 8);
@@ -628,7 +650,8 @@ struct Handler : net::Handler {
         while (r.poses.size() > 2 && ((int32_t)(ms - r.poses.front().first) > 1000 || r.poses.size() > 64)) r.poses.pop_front();
     }
     void joined(int id) override {
-        if (id >= 0 && id < net::kMaxPlayers) g_looks[id].clear();
+        forget(id);  // (a number given again without a left(), as when the host changes)
+        if (id >= 0 && id < net::kMaxPlayers) g_looks[id].clear(), g_remote[id] = Remote{};
         if (!net::via_server()) g_look_due = true;  // (the newcomer gets this game's look; a server keeps it and passes it on)
         ss::notice(net::name(id) + " joined (" + kTunics[net::tunic(id)] + ")");
         // (with "stay together" the host's world goes to a guest; else, Anchor's way, every member's team state goes to
@@ -638,6 +661,7 @@ struct Handler : net::Handler {
     }
     void left(int id, const char* why) override {
         g_remote[id] = Remote{};
+        forget(id);
         if (id >= 0 && id < net::kMaxPlayers) g_looks[id].clear();
         release(id < net::my_id() ? id : std::max(0, id - 1));  // (hidden, its kit given back)
         if (!strcmp(why, net::kStrangerGone)) return;  // (a stranger's puppet: shown and gone without a word)
@@ -973,6 +997,7 @@ void poll(Cpu* c, bool on) {
         }
     if (net::role() == net::Role::kOff) {
         progress::stop();
+        for (int id = 0; id < net::kMaxPlayers; id++) forget(id);
         g_asks.clear(), g_cut = Cut{}, g_cut_on.clear();
         std::lock_guard<std::mutex> l(g_mu);
         g_ask_text.clear(), g_ask_said = -1;  // (a question still up closes)

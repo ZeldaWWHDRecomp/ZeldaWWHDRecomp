@@ -11,6 +11,7 @@
 #include <cstring>
 
 #include "coop_emotes.h"
+#include "coop_guard.h"
 #include "mods.h"
 
 namespace interp {
@@ -344,7 +345,7 @@ bool unpack(const uint8_t* d, size_t n, Pose& p, size_t* used) {
             if (!(mode & 4) && !get(&j.s, 1)) return false;
         }
     }
-    if (!get(&p.trail, 4)) return false;
+    if (!get(&p.trail, 4) || p.trail < 0 || p.trail > guard::kTrailMax) return false;
     if (p.trail > 0) {
         p.trail_pts.resize(kTrailPts);
         if (!get(&p.trail_idx, 4) || !get(&p.trail_color, 4) || !get(&p.trail_top, 4) || !get(p.trail_pts.data(), 2 * kTrailPts)) return false;
