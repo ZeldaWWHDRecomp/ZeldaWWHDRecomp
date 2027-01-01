@@ -19,12 +19,13 @@ namespace mods::coop::net {
 
 // kProto: this port's co-op protocol (the fork's 3, plus the game-data check in the hello (4), plus the players'
 // addresses for host migration (5), plus the poses' rest mask (6), plus the gameplay mods in the hello (7), plus the
-// join code in the hello (8)); a game of another protocol is refused. Players meet by protocol and game data (ss::game_data_id), not by executable: a recompiled and a decomp
+// join code in the hello (8), plus the
+// host-only messages, the join's key counts and the checks on both (9)); a game of another protocol is refused. Players meet by protocol and game data (ss::game_data_id), not by executable: a recompiled and a decomp
 // build of the same game play together
 // kMaxPlayers: the players' numbers any transport gives (through a server: a party of up to kMaxParty and the strangers
 // shown nearby, GAPS C11: an instance's 32); kMaxDirect: the direct transport's (a host and three guests: its host relays
 // every message to every guest, GAPS C29); kMaxParty: the largest party any server may allow (its party.max_size)
-constexpr int kProto = 8, kPort = 7777, kMaxPlayers = 32, kMaxDirect = 4, kMaxParty = 16;
+constexpr int kProto = 9, kPort = 7777, kMaxPlayers = 32, kMaxDirect = 4, kMaxParty = 16;
 inline constexpr const char* kStrangerGone = "a stranger out of sight";  // (Handler::left: a stranger's puppet, no notice)
 
 // the reliable messages (the game's side reads them through on_message)
