@@ -552,6 +552,7 @@ private:
 
     // bans and admin
     std::vector<Ban> bans_;
+    std::map<std::array<uint8_t, 32>, uint32_t> kicked_tokens_;  // resume tokens of removed players, until (ms)
     int admin_fd_ = -1;
     std::vector<int> admin_clients_;
     uint32_t restart_at_ = 0;

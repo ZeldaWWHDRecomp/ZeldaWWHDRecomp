@@ -377,6 +377,11 @@ void Server::on_hello(const uint8_t* d, size_t n, const Address& from, uint32_t 
         if (std::memcmp(salt, h.salt, 16) != 0) return;
     }
     uint64_t kh = key_hash(h.pub);
+    // a removed player whose notice was lost comes back with the old token: told again, not let in as new
+    if (h.resume && !resume && !ticket) {
+        auto k = kicked_tokens_.find(tok);
+        if (k != kicked_tokens_.end() && int32_t(k->second - now) > 0) return refuse(from, h.nonce, Refusal::kKicked, "");
+    }
 
     // a repeated hello (our welcome was lost): the same answer again
     if (Session* old = find_by_key(kh); old && old->online && std::memcmp(old->client_eph, h.eph, 32) == 0) {
@@ -424,6 +429,12 @@ void Server::on_hello(const uint8_t* d, size_t n, const Address& from, uint32_t 
     uint32_t join_party = 0;
     if (resume) {
         // same player, new keys and connection id; the world sees them again from their next pose
+        // a lost session is not counted: its slot may have been taken meanwhile
+        if (!resume->online) {
+            if (int(players()) >= cfg_.max_players) return refuse(from, h.nonce, Refusal::kFull, "", 30);
+            if (!exempt && per_ip_[from.ip_bytes()] >= cfg_.per_ip)
+                return refuse(from, h.nonce, Refusal::kRateLimited, "too many players from one address", 60);
+        }
         s = resume;
         uint32_t old_conn = s->conn_id;
         auto owned = std::move(sessions_[old_conn]);
@@ -615,6 +626,12 @@ void Server::kick_quiet(Session& s, const std::string& text) {
     s.chan.flush(monotonic_ms(), out, 4, 0);
     for (auto& b : out) send_dg(sock_, s.addr, b.data(), b.size());
     metrics_.kicked++;
+    std::array<uint8_t, 32> t{};
+    std::memcpy(t.data(), s.token, 32);
+    const uint32_t now = monotonic_ms();
+    for (auto it = kicked_tokens_.begin(); it != kicked_tokens_.end();)
+        it = int32_t(it->second - now) > 0 ? std::next(it) : kicked_tokens_.erase(it);
+    kicked_tokens_[t] = now + uint32_t(cfg_.resume_s) * 1000;
     log("kick " + friend_code(s.key_hash) + ": " + text);
     drop(s, text, false);
 }
