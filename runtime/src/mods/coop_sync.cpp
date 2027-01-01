@@ -457,7 +457,8 @@ struct Handler : net::Handler {
         }
         if (type == net::kEffect)
             return g_effects_in.push_back({from, net::now_ms(), std::string((const char*)d, guard::records_kept(n, sizeof(Effect)))});
-        if (type == net::kProgress) return net::party_flag(net::kShareProgress, true) ? progress::received(d, n) : void();
+        if (type == net::kProgress || type == net::kJoinCounts)
+            return net::party_flag(net::kShareProgress, true) ? progress::received(d, n, type == net::kJoinCounts) : void();
         if (type == net::kDoorMove) return progress::door_moved(d, n);
         if (type == net::kRupees) return progress::rupees_received(d, n);
         if (type == net::kEmote) return n == 1 ? emotes::play(from, d[0]) : void();  // (traced: its poses carry it, C22)
@@ -1452,20 +1453,21 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
     }
     // the host: to each guest that has just joined, the team state (Anchor's way: the shared progress, union-merged into
     // the guest's own Quest Log, the guest staying where it is); with "stay together" (the fork's way) its world
-    // the team state goes both ways at a join (drop-in, C17): the leader's with the shared counts (small keys), a
-    // member's without them (else two games would swap their counts); bits, maxima and items merge as union either way
+    // the team state goes both ways at a join (drop-in, C17): bits, maxima and items merge as union, and of the counts
+    // (small keys), sent apart, each game keeps the higher (else two games would swap or lose theirs)
     if (!together()) {
         for (const int id : g_send_join)  // (a guest that fell, without "stay together": the team state again)
             if (host() && std::find(g_send_team.begin(), g_send_team.end(), id) == g_send_team.end()) g_send_team.push_back(id);
         g_send_join.clear();
         for (const int id : g_send_team) {
             if (!net::member(id)) continue;
-            const std::vector<std::string> team = progress::team_state(host());
+            const std::vector<std::string> team = progress::team_state();
             size_t bytes = 0;
-            if (net::party_flag(net::kShareProgress, true))
+            if (net::party_flag(net::kShareProgress, true)) {
                 for (const std::string& m : team) if (!m.empty()) net::send(id, net::kProgress, m), bytes += m.size();
-            mods::trace("coop: the team state sent to player %d (%zu messages, %zu bytes%s)", id, team.size(), bytes,
-                        host() ? "" : ", without the counts");
+                if (const std::string m = progress::join_counts(); !m.empty()) net::send(id, net::kJoinCounts, m), bytes += m.size();
+            }
+            mods::trace("coop: the team state sent to player %d (%zu messages and the counts, %zu bytes)", id, team.size(), bytes);
         }
         g_send_team.clear();
     }

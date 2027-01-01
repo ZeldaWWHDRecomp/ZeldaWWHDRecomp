@@ -52,7 +52,9 @@ when you switch it off. When the notice changes, you are asked to accept it agai
 
 - Shared progress is written into **your own Quest Log** when you save, as in the other players'
   games. Nothing is ever taken away: a flag or item one player has is added for the others, never
-  cleared.
+  cleared. When players join, each dungeon's small keys are the higher of their counts, and of the sword,
+  shield, bow, picto box and sail the better one is taken. Loading an older Quest Log or save state takes
+  nothing from the others: what you load without is not removed from their games.
 - Before your first online session the game makes a **backup** of your save in the `online-backups`
   folder of your user folder.
 - We recommend a **new Quest Log just for co-op**.

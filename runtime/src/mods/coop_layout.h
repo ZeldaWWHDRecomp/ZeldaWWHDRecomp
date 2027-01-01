@@ -46,7 +46,7 @@ constexpr uint16_t event_byte(uint16_t flag) { return (uint16_t)(sv::kEvent + (f
 
 // the union merge (Anchor's way, DESIGN.md Q6): kBits only the changed bits (a join's team state: set bits only),
 // kMax the larger, kFill only where this game has none (0xFF) or the same kind's better one, kSet as it comes (a shared
-// count: small keys), kBottle a new bottle as an empty one
+// count: small keys; at a join the higher, join_counts), kBottle a new bottle as an empty one
 enum Mode : uint8_t { kBits, kSet, kMax, kBottle, kFill };
 struct Field { uint16_t off, size; Mode mode; const char* name; };
 // mask 0xFF: whole bytes (never inside a shared field); other masks: bits inside a shared bit field
@@ -67,14 +67,17 @@ int store_mode(uint16_t off, uint8_t size);
 // net::kProgress messages: records {u16 offset (little end), u8 size, the value, and for bit fields the changed bits}.
 // Another game's message into the image `save` (kSaveSize bytes), each record by its field's mode, local bits left
 // alone. A malformed message (a record outside the shared fields, a size not its field's, cut short) changes nothing:
-// false. `trace`: the fields as they are now (" 04A=50 66B=03", each record's last byte)
-bool merge(uint8_t* save, const uint8_t* m, size_t n, std::string* trace = nullptr);
+// false. `trace`: the fields as they are now (" 04A=50 66B=03", each record's last byte). `higher` (a join_counts
+// message): a count is taken only where it is larger than this game's
+bool merge(uint8_t* save, const uint8_t* m, size_t n, std::string* trace = nullptr, bool higher = false);
 // this game's changes from `was` to `now` as one message (shared bits only); `changed` the fields changed, `said` their
 // offsets (" 051 6A4", at most 64 characters)
 std::string diff(const uint8_t* was, const uint8_t* now, int* changed = nullptr, std::string* said = nullptr);
 // the image's shared progress as messages of at most 1000 bytes (cut between records), for a player who joins: every
-// shared field as a change from nothing; `counts` false leaves out kSet counts (only the leader's at a join)
-std::vector<std::string> team_state(const uint8_t* now, bool counts = true);
+// shared field but the counts (kSet) as a change from nothing
+std::vector<std::string> team_state(const uint8_t* now);
+// the counts (small keys) as one message for a join (net::kJoinCounts), to put in with `higher`: a join lowers none
+std::string join_counts(const uint8_t* now);
 
 // C20: every kProgress message carries a CRC-32 of its records (4 bytes, little end, after them): seal adds it, open
 // checks and removes it (false: damaged, `m` unchanged); a damaged message is refused whole

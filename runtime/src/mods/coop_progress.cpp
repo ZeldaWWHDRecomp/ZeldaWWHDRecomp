@@ -18,6 +18,7 @@
 #include "coop_names.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +54,9 @@ constexpr uint32_t kProcName = 0x08, kParams = 0xB0, kArgument = 0xB4, kHome = 0
 
 std::vector<uint8_t> g_was;           // the save data as of the last step (empty: none yet)
 uint8_t g_data_num = 0xFF;
-std::deque<std::string> g_in;         // the others' changes not put in yet
+struct In { std::string m; bool join; };  // (join: counts at a join, the higher kept)
+std::deque<In> g_in;                  // the others' changes not put in yet
+std::atomic<bool> g_replaced{false};  // the save data was replaced since the last compare (rebase)
 
 // Rupees: the wallet (sv +4) plus the meter's count still to come (play +0x5B48, s32), which a pickup or chest adds to and
 // a shop takes from. A rise is a gain, told to the others; a fall is spending (or a full wallet), this player's own. What
@@ -90,12 +93,12 @@ uint32_t value(const uint8_t* p, int n) {
 // the others' changes in, by the layout's merge on an image of the save data (coop_layout.h: local state never
 // touched; a malformed message changes nothing), then the bytes it changed written where they are now; out: the fields
 // as they are now (" 04A=50 66B=03"), for the trace
-std::string put_in(uint32_t info, const std::string& m) {
+std::string put_in(uint32_t info, const std::string& m, bool join) {
     std::vector<uint8_t> was, img;
     read(info, was);
     img = was;
     std::string done;
-    if (!layout::merge(img.data(), (const uint8_t*)m.data(), m.size(), &done)) {
+    if (!layout::merge(img.data(), (const uint8_t*)m.data(), m.size(), &done, join)) {
         mods::trace("coop: progress: a damaged message (%zu bytes) refused, nothing written", m.size());
         return " (refused)";
     }
@@ -284,10 +287,10 @@ void door_moved(const uint8_t* d, size_t n) {
     if (g_doors.size() < 8) g_doors.push_back(m);
 }
 
-void received(const uint8_t* d, size_t n) {
+void received(const uint8_t* d, size_t n, bool join) {
     std::string m((const char*)d, n);
     if (!layout::open(m)) return mods::trace("coop: progress: a damaged message (%zu bytes, its checksum wrong) refused", n);
-    if (g_in.size() < 4096) g_in.push_back(std::move(m));
+    if (g_in.size() < 4096) g_in.push_back({std::move(m), join});
 }
 
 void rupees_received(const uint8_t* d, size_t n) {
@@ -296,6 +299,8 @@ void rupees_received(const uint8_t* d, size_t n) {
     memcpy(&gain, d, sizeof gain);
     if (share_rupees() && gain > 0 && gain <= kMostRupees) g_rupees_in = std::min(g_rupees_in + gain, kMostRupees);
 }
+
+void rebase() { g_replaced = true; }
 
 void stop() { g_in.clear(), g_was.clear(), g_doors.clear(), g_purse = -1, g_rupees_in = 0; }
 
@@ -371,6 +376,10 @@ void step(Cpu* c, bool live) {
     t_steps++;
     std::vector<uint8_t> now;
     read(info, now);
+    if (g_replaced.exchange(false)) {
+        mods::trace("coop: progress: the save data was loaded: compared afresh");
+        g_was.clear();
+    }
     if (g_was.empty() || ld8(info + kDataNum) != g_data_num) {  // the first step in the host's world, or another Quest Log
         g_was = now, g_data_num = ld8(info + kDataNum), g_purse = -1;
     }
@@ -417,7 +426,7 @@ void step(Cpu* c, bool live) {
     }
     if (held) mods::trace("coop: progress: the event ended after %d steps: the others' changes in", held), held = 0;
     if (g_in.empty()) return read(info, g_was);
-    for (const std::string& m : g_in) mods::trace("coop: progress in:%s", put_in(info, m).c_str());
+    for (const In& i : g_in) mods::trace("coop: progress in%s:%s", i.join ? " (join counts)" : "", put_in(info, i.m, i.join).c_str());
     g_in.clear();
     read(info, g_was);
     // what came in newly: each stage's chest bits; the played stage's switches (dSv_memBit_c::mSwitch[4], bit i of word i/32)
@@ -434,17 +443,32 @@ void step(Cpu* c, bool live) {
 
 int store_mode(uint16_t off, uint8_t size) { return layout::store_mode(off, size); }
 
-std::vector<std::string> team_state(bool counts) {
+std::vector<std::string> team_state() {
     const uint32_t sv = ld32(kSaveInfoPtr);
     if (!sv) return {};
     std::vector<uint8_t> now;
     read(sv + kInfo, now);
-    std::vector<std::string> out = layout::team_state(now.data(), counts);
+    std::vector<std::string> out = layout::team_state(now.data());
     for (std::string& m : out) m = layout::seal(m);
     return out;
 }
+std::string join_counts() {
+    const uint32_t sv = ld32(kSaveInfoPtr);
+    if (!sv) return {};
+    std::vector<uint8_t> now;
+    read(sv + kInfo, now);
+    return layout::seal(layout::join_counts(now.data()));
+}
 
 }  // namespace mods::coop::progress
+
+// dSv_info_c::card_to_memory (025BA7B0): the save data replaced, by a Quest Log loaded (from the title, after a game
+// over) or a portable state
+extern "C" void f_025BA7B0_orig(Cpu* c);
+extern "C" void hook_025BA7B0(Cpu* c) {
+    f_025BA7B0_orig(c);
+    mods::coop::progress::rebase();
+}
 
 // door10 / door12 openInit and closeInit, daKnob00 openInit (r3 the door, r4 a knob door's way): a player's own door
 // opening or closing, to the others

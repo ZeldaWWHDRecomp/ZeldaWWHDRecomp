@@ -65,6 +65,7 @@ enum Msg : uint8_t {
     kClockJump,   // member -> leader: its own new time (the Song of Passing), for the party
     kGust,        // any -> host -> others: {f32 pos[3], s16 yaw, f32 reach}: a Deku Leaf's gust (coop_world.cpp)
     kLook,        // any -> host -> others: the player's look, link_appearance::encode (3..27 bytes), at a join and on a change
+    kJoinCounts,  // any -> host -> others: its small keys at a join, as kProgress records; only higher ones are taken
 };
 
 enum class Role { kOff, kHost, kGuest };

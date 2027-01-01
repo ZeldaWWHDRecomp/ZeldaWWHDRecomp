@@ -61,6 +61,19 @@ inline bool item_ok(uint16_t off, uint8_t v) {
     return true;
 }
 
+// true: item number `got` is a better one of the item `have` that save data byte `off` holds. The game puts an upgrade
+// where the item is: the sword and shield in their equipment bytes, the Swift Sail (a lower number than the sail's),
+// the Deluxe Picto Box and the fire, ice and light arrows' bow in their inventory slots
+inline bool upgrade(uint16_t off, uint8_t have, uint8_t got) {
+    if (off == kSelectEquip || off == kSelectEquip + 1) return got != kNone && got > have && item_ok(off, got);
+    switch (off - kInventory) {
+    case 1: return have == 0x78 && got == 0x77;
+    case 8: return have == 0x23 && got == 0x26;
+    case 12: return got > have && item_ok(off, have) && item_ok(off, got);
+    }
+    return false;
+}
+
 // a shared field's new value: its count in range and each of its item numbers one that byte can hold (0xFF, an empty
 // slot, passes: the merge never writes it)
 inline bool value_ok(uint16_t off, uint8_t size, const uint8_t* v) {
