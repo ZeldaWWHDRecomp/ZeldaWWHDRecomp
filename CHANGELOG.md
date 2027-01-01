@@ -19,6 +19,8 @@ what is on `devel` and not released yet (also in the
   Tingle Bottles through a server that someone runs. It is off until you join one, no server is built in and there is
   no public list; servers are run independently of this project. See [Tingle Bottles](docs/tingle-bottles.md), with
   what has not been tested, and [hosting a server](docs/tingle-bottles-hosting.md). Desktop only.
+- **Online co-op writes its connection to the log** (#1198): connecting, connection lost, refused and session ended in
+  the game's log, and joins, leaves and refusals in the server's.
 
 ### Faster
 - **Fewer render spikes when the camera turns** in the Vulkan decomp version (#1193, thanks @Filip722).
