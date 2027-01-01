@@ -54,6 +54,36 @@ int main() {
     p.pos[1] = std::numeric_limits<float>::quiet_NaN();
     CHECK(!round_trip(p));
 
+    // the sword's trail: at most what the game makes (its arrays hold 60 points)
+    p = sample_pose();
+    p.trail_pts.assign(360, 1);
+    p.trail = guard::kTrailMax;
+    CHECK(round_trip(p));
+    for (const int bad : {guard::kTrailMax + 1, 60, 1000, 0x7FFFFFFF}) {
+        p.trail = bad;
+        CHECK(!round_trip(p));
+    }
+    {  // (a negative count, which pack() never writes: put into the bytes of a pose without a trail)
+        Pose q = sample_pose();
+        q.models.clear();
+        std::string b;
+        pack(q, b);
+        const int32_t minus = -1;
+        memcpy(&b[33], &minus, 4);  // (after the size, stage, room, flags, place, yaw, proc, equip and model count)
+        Pose back;
+        CHECK(!unpack((const uint8_t*)b.data(), b.size(), back));
+    }
+
+    // the host's messages: a guest takes them from number 0 alone
+    CHECK(guard::from_host(0, true));
+    CHECK(!guard::from_host(1, true) && !guard::from_host(-1, true) && !guard::from_host(0, false));
+
+    // a player gone: what was queued from it goes, the others' stays
+    struct Queued { int from, what; };
+    std::vector<Queued> q = {{1, 0}, {2, 1}, {1, 2}, {0, 3}};
+    guard::forget_from(q, 1);
+    CHECK(q.size() == 2 && q[0].from == 2 && q[0].what == 1 && q[1].from == 0 && q[1].what == 3);
+
     // sounds
     const float f[4] = {1, 1, 0.5f, 0}, off[3] = {1, 2, 3};
     CHECK(guard::sound_ok(0x1803, f, off));

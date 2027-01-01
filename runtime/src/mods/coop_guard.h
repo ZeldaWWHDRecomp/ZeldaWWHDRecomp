@@ -59,6 +59,18 @@ constexpr float kBlowReach = 8000, kBlowRate = 3, kBlowBurst = 4;
 // the boat shots and bombs gone off (each a real actor in every game) of one player
 constexpr float kActorRate = 4, kActorBurst = 8;
 
+// the messages only the host sends (its world at a join, its killed monsters, its cutscenes, its answer at a door):
+// taken by a guest, from number 0 (the host, or through a server the party's leader) alone
+inline bool from_host(int from, bool guest) { return guest && from == 0; }
+// what is still queued from player `id` (entries with a `from`): gone with that player, as its number is another's next
+template <class Q> void forget_from(Q& q, int id) {
+    q.erase(std::remove_if(q.begin(), q.end(), [id](const auto& e) { return e.from == id; }), q.end());
+}
+
+// the sword trail's most drawn segments (copySwBlur 02407310 stops at 58; the draw reads one point past the count,
+// and its arrays hold 60)
+constexpr int kTrailMax = 58;
+
 inline bool room_ok(int room) { return room >= 0 && room < 64; }
 inline bool place_ok(const float p[3]) {
     for (int i = 0; i < 3; i++) if (!(std::fabs(p[i]) <= 1e6f)) return false;  // (NaN too)

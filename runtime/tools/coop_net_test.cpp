@@ -41,7 +41,8 @@ namespace {
 struct Counter : net::Handler {
     int joins = 0, leaves = 0, messages = 0;
     std::string why;
-    void message(int, net::Msg, const uint8_t*, size_t) override { messages++; }
+    int last_from = -100;
+    void message(int from, net::Msg, const uint8_t*, size_t) override { messages++, last_from = from; }
     void state(int, uint8_t, uint32_t, const uint8_t*, size_t) override {}
     void joined(int) override { joins++; }
     void left(int, const char* w) override { leaves++, why = w ? w : ""; }
@@ -243,6 +244,68 @@ void malformed(int port) {
     check(wait_ok(host) == 0, "4000 malformed datagrams: the host runs on and makes no player of them");
 }
 
+// a guest or host made by hand: a packet's head (coop_net.cpp's Head) and one reliable message
+std::string packet(uint32_t ack, uint32_t id, uint8_t type, uint8_t origin, const std::string& body) {
+    std::string p;
+    auto put = [&](const void* v, size_t n) { p.append((const char*)v, n); };
+    const uint32_t magic = 0x4F435757, zero = 0;
+    const uint16_t proto = net::kProto, held = 0, len = (uint16_t)body.size();
+    const uint8_t control = 0;
+    put(&magic, 4), put(&proto, 2), put(&control, 1), put(&origin, 1), put(&ack, 4), put(&zero, 4), put(&zero, 4), put(&held, 2), put(&zero, 4);
+    put(&id, 4), put(&type, 1), put(&origin, 1), put(&len, 2);
+    return p + body;
+}
+
+// a guest's reliable message that names another sender (the host's number): the host takes it as that guest's
+void sender_number(int port) {
+    const pid_t host = child([&] {
+        Counter c;
+        std::string why;
+        if (!net::start(net::Role::kHost, "", port, "Host", 0, why)) return 1;
+        run(c, 2500, [&] { return c.messages > 0; });
+        return c.messages == 1 && c.last_from == 1 ? 0 : 2;
+    });
+    usleep(200000);
+    const int s = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in to{};
+    to.sin_family = AF_INET, to.sin_port = htons(port), to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::string hello(10, '\0');
+    const uint16_t proto = net::kProto;
+    const uint64_t game = net::game_hash();
+    memcpy(&hello[0], &proto, 2), memcpy(&hello[2], &game, 8);
+    hello += '\0', hello += (char)1, hello += "g", hello += '\0', hello += '\0';  // (tunic, name, no join code, no mods)
+    for (const std::string& p : {packet(0, 1, net::kHello, 0, hello), packet(0, 2, net::kEmote, 0, std::string(1, '\1'))}) {
+        sendto(s, p.data(), p.size(), 0, (const sockaddr*)&to, sizeof to);
+        usleep(200000);
+    }
+    check(wait_ok(host) == 0, "a guest's message naming the host as its sender is taken as the guest's own");
+    close(s);
+}
+
+// a host whose welcome names a player number there is none of: the guest leaves
+void bad_welcome(int port, uint8_t number) {
+    const int s = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in me{};
+    me.sin_family = AF_INET, me.sin_port = htons(port), me.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    check(bind(s, (const sockaddr*)&me, sizeof me) == 0, "bad welcome: the made-up host's port");
+    const pid_t guest = child([&] {
+        Counter c;
+        std::string why;
+        if (!net::start(net::Role::kGuest, "127.0.0.1", port, "Guest", 1, why)) return 1;
+        run(c, 3000, [] { return net::role() == net::Role::kOff; });
+        return net::role() == net::Role::kOff && c.why.find("player number") != std::string::npos && !c.joins ? 0 : 2;
+    });
+    uint8_t b[1500];
+    sockaddr_in from{};
+    socklen_t fl = sizeof from;
+    if (recvfrom(s, b, sizeof b, 0, (sockaddr*)&from, &fl) > 0) {
+        const std::string p = packet(1, 1, net::kWelcome, 0, std::string{(char)number, 0});
+        sendto(s, p.data(), p.size(), 0, (const sockaddr*)&from, fl);
+    }
+    check(wait_ok(guest) == 0, "a welcome with no such player number: the guest leaves");
+    close(s);
+}
+
 }  // namespace
 
 int main() {
@@ -254,6 +317,10 @@ int main() {
     long_load(base + 4, true);
     long_load(base + 5, false);
     join_loading_host(base + 6);
+    sender_number(base + 7);
+    bad_welcome(base + 8, 200);
+    bad_welcome(base + 9, net::kMaxDirect);
+    bad_welcome(base + 10, 0);
     printf("%s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
 }
