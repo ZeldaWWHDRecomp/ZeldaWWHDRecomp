@@ -328,6 +328,9 @@ public:
     }
     Party* party_of(const Session& s);
     std::function<void(const std::string&)> log;
+    uint32_t refusal_window_ = 0;
+    unsigned refusals_logged_ = 0, refusals_unlogged_ = 0;
+    void log_refusal(const std::string& text);
 
 private:
     friend struct Interest;

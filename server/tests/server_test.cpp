@@ -210,20 +210,30 @@ static void test_refusals_and_ban() {
         CHECK(p.start(w) == crypto::backend_secure());
     }
     server::Server s(base_config(0));
+    std::vector<std::string> logged;
+    s.log = [&](const std::string& t) { logged.push_back(t); };
+    auto lines = [&](const char* start) {
+        int n = 0;
+        for (const auto& l : logged) n += l.rfind(start, 0) == 0;
+        return n;
+    };
     std::string why;
     CHECK(s.start(why));
     auto bad = make_bot("other", s.port(), 0x2222);
     CHECK(run(&s, {bad.get()}, 3000, [&] { return bad->saw(ClientEvent::kRefused); }));
     if (auto* e = bad->last(ClientEvent::kRefused)) CHECK(e->refusal == Refusal::kGameData);
     CHECK(bad->c.state() == ClientState::kStopped);
+    CHECK(lines("refused: ") == 1);
 
     auto a = make_bot("alpha", s.port());
     CHECK(run(&s, {a.get()}, 3000, [&] { return a->online(); }));
+    CHECK(lines("join ") == 1);
     std::string code = a->c.friend_code();
     std::string out = s.admin("ban " + code + " 1h griefing");
     CHECK(out.find("banned") == 0);
     CHECK(run(&s, {a.get()}, 3000, [&] { return a->saw(ClientEvent::kNotice); }));
     CHECK(a->c.state() == ClientState::kStopped);
+    CHECK(lines("left ") == 1);
     // the same identity again: refused
     auto a2 = make_bot("alpha", s.port(), 0x1111, &a->id);
     CHECK(run(&s, {a2.get()}, 3000, [&] { return a2->saw(ClientEvent::kRefused); }));

@@ -83,6 +83,9 @@ uint32_t g_sea_at = 0;
 op::Client* g_client = nullptr;
 bool g_active = false;
 std::string g_status = "Off";
+
+// The server connection in the game's own log, for bug reports: no address and no friend codes (logs get posted).
+void log_line(const std::string& s) { std::fprintf(stderr, "[online] %s\n", s.c_str()); }
 uint16_t g_me_sid = 0;
 std::vector<Peer> g_peers;     // everyone the server told us of (not this game)
 op::PartyState g_party;
@@ -398,11 +401,16 @@ bool start(const std::string& server, int port, const std::string& my_name, int 
     g_auto_invite = getenv("WWHD_ONLINE_INVITE") ? getenv("WWHD_ONLINE_INVITE") : "";
     g_addr = server, g_port = port, g_seen_name.clear(), g_seen_key.clear(), g_end_why.clear(), g_msg.clear();
     mods::trace("coop: server %s:%d (game %016llX)", server.c_str(), port, (unsigned long long)cfg.game_data);
+    log_line("connecting to the server");
     return true;
 }
 
 void stop(const char* why) {
-    if (g_client) g_client->stop(), delete g_client, g_client = nullptr, mods::trace("coop: server session stopped%s%s", why ? ": " : "", why ? why : "");
+    if (g_client) {
+        g_client->stop(), delete g_client, g_client = nullptr;
+        mods::trace("coop: server session stopped%s%s", why ? ": " : "", why ? why : "");
+        log_line("session ended");
+    }
     g_active = false, g_status = why ? why : "Off", g_me_sid = 0, g_peers.clear(), g_party = {}, g_party_size = 1, g_slot_of_me = 0, g_where_known = false;
     for (Tiered& t : g_tiered) t = Tiered{};
     chat::session_ended();
@@ -615,6 +623,7 @@ void poll(Handler& h) {
         case op::ClientEvent::kStateChanged:
             g_status = e.text.empty() ? g_status : e.text;
             mods::trace("coop: server: %s", e.text.c_str());
+            if (!e.text.empty()) log_line(e.text);
             if (e.state == op::ClientState::kStopped) {
                 const std::string why = !g_end_why.empty() ? g_end_why : e.text.empty() ? "Disconnected from the server" : e.text;
                 for (int i = 0; i < kMaxPlayers; i++) if (g_slot[i].on && i != g_slot_of_me) h.left(i, why.c_str());
@@ -637,6 +646,8 @@ void poll(Handler& h) {
             g_client->chat_prefs(g_chat_off.load());  // (a handover's new worker too: it knows only what it is told)
             // (C25: UDP blocked, the client library went over TCP to the same address)
             mods::trace("coop: online over %s", g_client->transport() == op::Transport::kTcp ? "TCP" : "UDP");
+            log_line(std::string(e.resumed ? "back online over " : "online over ") +
+                     (g_client->transport() == op::Transport::kTcp ? "TCP" : "UDP"));
             {  // kept in the saved servers, most recent first, its key pinned
                 std::lock_guard<std::mutex> l(g_list_mu);
                 servers::remember(list_locked(), {g_seen_name.empty() ? g_client->server().name : g_seen_name, g_addr, g_port, g_seen_key});
@@ -661,6 +672,7 @@ void poll(Handler& h) {
             }
             g_status = g_end_why;
             mods::trace("coop: server refused (%d): %s", (int)e.refusal, e.text.c_str());
+            log_line("refused (reason " + std::to_string((int)e.refusal) + ")");
             say(g_end_why, false);
             break;
         case op::ClientEvent::kServerKey:
