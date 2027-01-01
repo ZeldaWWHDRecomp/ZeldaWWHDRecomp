@@ -137,6 +137,12 @@ void Client::lost(uint32_t now, const std::string& why) {
     pose_pending_ = false;
     redirecting_ = false;
     direct_hello_ = false;
+    // automatic mode: the next attempt tries UDP first again. The TCP fallback must not outlive the outage that
+    // caused it (a server restart longer than 3 s would otherwise pin the client to TCP until it is restarted)
+    if (mode_ == TransportMode::kAuto && transport_ == Transport::kTcp) {
+        tcp_.close();
+        transport_ = Transport::kUdp;
+    }
     // a worker we were redirected to is gone: back to the server's front door (the session resumes there or anew)
     if (!(server_ == home_)) {
         server_ = home_;

@@ -29,7 +29,9 @@ int64_t parse_duration(const std::string& s) {
     if (s == "perm" || s == "permanent" || s == "forever") return 0;
     if (s.empty()) return -1;
     char unit = s.back();
-    long long n = std::atoll(s.substr(0, s.size() - (std::isdigit(uint8_t(unit)) ? 0 : 1)).c_str());
+    const std::string num = s.substr(0, s.size() - (std::isdigit(uint8_t(unit)) ? 0 : 1));
+    if (num.empty() || num.find_first_not_of("0123456789") != std::string::npos) return -1;  // not "1.5d"
+    long long n = std::atoll(num.c_str());
     if (n <= 0) return -1;
     switch (unit) {
         case 's': return n;
@@ -205,9 +207,15 @@ std::string Server::admin(const std::string& line) {
         return "sent";
     }
     if (cmd == "restart") {
+        // plain seconds only: "restart soon" must not stop the server at once, "restart 5m" not in 5 s
         int secs = 30;
-        in >> secs;
-        if (secs < 0 || secs > 3600) secs = 30;
+        std::string arg, extra;
+        if (in >> arg) {
+            if (arg.size() > 4 || arg.find_first_not_of("0123456789") != std::string::npos || (in >> extra) ||
+                std::stoi(arg) > 3600)
+                return "usage: restart [seconds, 0..3600]";
+            secs = std::stoi(arg);
+        }
         for (auto& [cid, s] : sessions_)
             if (s->online && !s->dead) notice(*s, kNoticeRestart, uint16_t(secs), "Server restarting");
         restart_at_ = monotonic_ms() + uint32_t(secs) * 1000;

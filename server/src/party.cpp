@@ -615,6 +615,9 @@ void Server::save_team_states() {
                      unsigned(p.flags), p.members.size());
         for (uint64_t kh : p.members) std::fprintf(f, " %llu", (unsigned long long)kh);
         std::fprintf(f, "\n");
+        for (auto& [kh, name] : p.names)  // offline members keep their names over a restart
+            if (!name.empty() && name.find_first_of("\r\n") == std::string::npos)
+                std::fprintf(f, "N %llu %s\n", (unsigned long long)kh, name.c_str());
         for (auto& [o, fl] : p.team.fields) {
             std::fprintf(f, "F %u %u ", unsigned(o), unsigned(fl.mode));
             for (unsigned char c : fl.value) std::fprintf(f, "%02x", c);
@@ -666,8 +669,16 @@ void Server::load_team_states() {
             TeamField f;
             f.offset = uint16_t(o);
             f.mode = uint8_t(mode);
+            if (hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;  // a damaged line
             for (size_t i = 0; i + 1 < hex.size(); i += 2) f.value += char(std::stoi(hex.substr(i, 2), nullptr, 16));
             if (ls && !f.value.empty() && f.value.size() <= kMaxTeamFieldBytes) cur->team.fields[f.offset] = f;
+        } else if (k == 'N' && cur) {
+            unsigned long long kh = 0;
+            std::string name;
+            ls >> kh;
+            ls.get();
+            std::getline(ls, name);
+            if (!name.empty() && name.size() <= 24) cur->names[kh] = name;
         } else if (k == 'V' && cur) {
             ls >> cur->team.version;
         } else if (k == 'I' && cur) {
