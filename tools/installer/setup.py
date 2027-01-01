@@ -1667,9 +1667,16 @@ def copy_game_folder(src, data_dir):
 def replace_dir(new, dst):
     old = dst + ".old"
     shutil.rmtree(longpath(old), ignore_errors=True)
-    if os.path.exists(dst):
-        os.replace(longpath(dst), longpath(old))
-    os.replace(longpath(new), longpath(dst))
+    # both renames wait and try again: Windows refuses them while anything holds a file in the folder (issue #1196)
+    try:
+        if os.path.exists(dst):
+            replace_retrying(longpath(dst), longpath(old))
+        replace_retrying(longpath(new), longpath(dst))
+    except PermissionError as e:
+        LOG.write("replacing %s: %s" % (dst, e))
+        raise SetupError("could not replace the folder %s: access was denied. Something may have a file in it open: "
+                         "close the game and any window showing that folder (or restart the computer), then try "
+                         "again." % dst)
     shutil.rmtree(longpath(old), ignore_errors=True)
 
 
