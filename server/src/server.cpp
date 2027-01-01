@@ -179,6 +179,23 @@ void Server::refuse(const Address& to, uint32_t nonce, Refusal r, const std::str
     send_dg(sock_, to, b.data(), b.size());
     metrics_.bytes_out += b.size();
     metrics_.refused++;
+    log_refusal(f.text);
+}
+
+// at most 10 lines every 10 s: a hello can be refused before anything about the sender is checked
+void Server::log_refusal(const std::string& text) {
+    const uint32_t now = monotonic_ms();
+    if (now - refusal_window_ >= 10000) {
+        if (refusals_unlogged_) log("refused: " + std::to_string(refusals_unlogged_) + " more, not listed");
+        refusal_window_ = now;
+        refusals_logged_ = refusals_unlogged_ = 0;
+    }
+    if (refusals_logged_ < 10) {
+        refusals_logged_++;
+        log("refused: " + text);
+    } else {
+        refusals_unlogged_++;
+    }
 }
 
 uint16_t Server::new_id() {
@@ -394,6 +411,7 @@ void Server::on_hello(const uint8_t* d, size_t n, const Address& from, uint32_t 
         metrics_.bytes_out += b.size();
         metrics_.refused++;
         metrics_.mod_refusals++;
+        log_refusal(f.text);
         return;
     }
 
@@ -558,6 +576,9 @@ void Server::on_hello(const uint8_t* d, size_t n, const Address& from, uint32_t 
     metrics_.bytes_out += s->welcome.size();
     pvp_welcome(*s, now);  // the PvP rules and, at the next tick, the player's PvP state
     chat_welcome(*s);      // the chat rules (the game shows no chat without them)
+    if (!had_ticket)       // (a handover between workers is not a join)
+        log("join " + friend_code(kh) + (resumed ? ": resumed" : ": new") + (from.tcp_id ? ", TCP" : ", UDP") +
+            (h.device == kPhone ? ", phone" : ", desktop") + ", players " + std::to_string(players()));
     party_member_online(*s, now);
     if (join_party) {
         // it came here to accept an invite to a party this worker holds
@@ -1039,6 +1060,7 @@ void Server::place_player(Session& s, uint32_t now) {
 
 void Server::drop(Session& s, const std::string& why, bool keep) {
     uint32_t now = monotonic_ms();
+    log((keep ? "lost " : "left ") + friend_code(s.key_hash) + ": " + why);
     if (s.online) {
         leave_place(s);
         if (--per_ip_[s.ip] <= 0) per_ip_.erase(s.ip);
@@ -1051,7 +1073,6 @@ void Server::drop(Session& s, const std::string& why, bool keep) {
         s.lost_at = now;
         return;
     }
-    (void)why;
     remove(s.conn_id);
 }
 
@@ -1516,7 +1537,10 @@ void Server::tick(uint32_t now) {
             continue;
         }
         if (s.online && now - s.chan.last_heard_ms() > uint32_t(cfg_.silence_s) * 1000) drop(s, "timeout", true);
-        if (!s.online && !s.redirected && now - s.lost_at > uint32_t(cfg_.resume_s) * 1000) gone.push_back(cid);
+        if (!s.online && !s.redirected && now - s.lost_at > uint32_t(cfg_.resume_s) * 1000) {
+            log("left " + friend_code(s.key_hash) + ": did not come back");
+            gone.push_back(cid);
+        }
     }
     for (uint32_t c : gone) remove(c);
     reap();
