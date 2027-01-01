@@ -38,6 +38,12 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Online co-op: no more crash in a dungeon when a friend is sailing** (#1202).
+- **Online co-op: tighter checks on what other players send** (#1200). In direct play, a guest now needs **Stay
+  together** switched on to join the host's world.
+- **Online play returns to its faster connection after an outage** (#1201), instead of staying on the fallback or not
+  reconnecting. Server hosts: kicks stick, player limits also apply to reconnects, and `restart`/`ban` reject bad
+  arguments.
 - **Windows setup: two ways it could stop** (#1197): "Access is denied" while replacing the game folder is now
   retried and explained, and "The handle is invalid" while translating the game code is fixed. Not yet tried on Windows.
 - **The Vulkan stutter trace no longer adds hitches of its own** during long recordings (#1194, thanks
