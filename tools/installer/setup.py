@@ -375,7 +375,7 @@ def human(n):
 def run_logged(cmd, cwd=None, env=None, what="command"):
     """Runs a command with its output going to the log; raises SetupError with the output tail."""
     LOG.write("$ " + " ".join(cmd))
-    p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
     out = p.stdout.decode("utf-8", "replace")
     LOG.write(out)
     if p.returncode != 0:
@@ -945,7 +945,7 @@ def python_setup_capable(executable):
                                  "import sys; from compression import zstd; "
                                  "assert sys.version_info >= (3, 14); "
                                  "assert zstd.decompress(zstd.compress(b'wwhd')) == b'wwhd'"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, stdin=subprocess.DEVNULL)
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -1667,9 +1667,16 @@ def copy_game_folder(src, data_dir):
 def replace_dir(new, dst):
     old = dst + ".old"
     shutil.rmtree(longpath(old), ignore_errors=True)
-    if os.path.exists(dst):
-        os.replace(longpath(dst), longpath(old))
-    os.replace(longpath(new), longpath(dst))
+    # both renames wait and try again: Windows refuses them while anything holds a file in the folder (issue #1196)
+    try:
+        if os.path.exists(dst):
+            replace_retrying(longpath(dst), longpath(old))
+        replace_retrying(longpath(new), longpath(dst))
+    except PermissionError as e:
+        LOG.write("replacing %s: %s" % (dst, e))
+        raise SetupError("could not replace the folder %s: access was denied. Something may have a file in it open: "
+                         "close the game and any window showing that folder (or restart the computer), then try "
+                         "again." % dst)
     shutil.rmtree(longpath(old), ignore_errors=True)
 
 
@@ -2070,7 +2077,7 @@ def object_cache(tc, data_dir, flags, gen_dir, extra=None):
     import object_cache as oc
     try:
         version = subprocess.run(tc.cc + ["--version"], env=tc.env, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
     except OSError:
         return None
     # the folders in the flags that differ between builds: the generated code's, and the release's own (a new
@@ -2122,7 +2129,7 @@ def compile_gamecode(tc, manifest, gen_dir, obj_dir, jobs, cancel=None, progress
             return 0, ""
         cmd = tc.cc + flags + ["-c", fwd(src), "-o", fwd(obj)]
         # (host errors, OSError among them, propagate unchanged: only a compiler's own failure is retried)
-        p = subprocess.run(cmd, env=tc.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.run(cmd, env=tc.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         out = p.stdout.decode("utf-8", "replace")
         if p.returncode == 0 and key:
             cache.store(key, obj)
@@ -2384,7 +2391,7 @@ def build_identity(exe, manifest):
         return {}
     try:
         p = subprocess.run([exe, "--build-identity"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
-                           cwd=os.path.dirname(exe), env=dict(os.environ, WWHD_HIDDEN_WINDOWS="1", WWHD_NO_AUDIO="1"))
+                           cwd=os.path.dirname(exe), env=dict(os.environ, WWHD_HIDDEN_WINDOWS="1", WWHD_NO_AUDIO="1"), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise SetupError("the new game build does not start (%s); the game before it is kept" % e)
     out = p.stdout.decode("utf-8", "replace")

@@ -520,7 +520,7 @@ class Adapter:
 
         self.emit({"stage": "compile", "state": "started", "total": total, "jobs": jobs, **stats})
 
-        def run(command, env=None, stdout=None, stderr=None):
+        def run(command, env=None, stdout=None, stderr=None, stdin=None):
             with event_lock:
                 self.boundary()
             if "-c" not in command or "-o" not in command:
@@ -566,7 +566,8 @@ class Adapter:
                 shutil.rmtree(temporary)
 
         original = self.setup.subprocess
-        self.setup.subprocess = SimpleNamespace(run=run, PIPE=original.PIPE, STDOUT=original.STDOUT)
+        self.setup.subprocess = SimpleNamespace(run=run, PIPE=original.PIPE, STDOUT=original.STDOUT,
+                                                DEVNULL=original.DEVNULL)
         try:
             with (stage / "compile.log").open("w", encoding="utf-8") as log:
                 with redirect_stdout(log), redirect_stderr(log):

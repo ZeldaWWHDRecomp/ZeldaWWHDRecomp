@@ -2650,6 +2650,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME release_gamecode_flags COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/release/test_gamecode_flags.py" "${CMAKE_BINARY_DIR}")
   # incremental updates: the translation cache, the earlier-release transfer, staged builds (tools/installer)
   add_test(NAME incremental_updates COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_release_update.py")
+  # setup swaps folders with retries (issue #1196)
+  add_test(NAME setup_replace_dir COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/installer/test_replace_dir.py")
   # the pipeline identity's inputs cover every runtime source and header that pipeline/shader code uses
   add_test(NAME pipeline_identity_inputs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/release/test_pipeline_identity_inputs.py")
   set_tests_properties(pipeline_identity_inputs PROPERTIES ENVIRONMENT "WWHD_BUILD_DIR=${CMAKE_BINARY_DIR}")
