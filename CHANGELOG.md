@@ -38,6 +38,8 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Windows setup: two ways it could stop** (#1197): "Access is denied" while replacing the game folder is now
+  retried and explained, and "The handle is invalid" while translating the game code is fixed. Not yet tried on Windows.
 - **The Vulkan stutter trace no longer adds hitches of its own** during long recordings (#1194, thanks
   @Filip722).
 - **Android: sound no longer crackles when the phone is under load** (#1190, #1142).
