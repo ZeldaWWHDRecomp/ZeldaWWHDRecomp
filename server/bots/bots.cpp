@@ -496,7 +496,7 @@ int main(int argc, char** argv) {
                 h.x = b.x;
                 h.z = b.z;
                 h.y = 0;
-                h.yaw = uint16_t(b.heading / 6.2832f * 65536.0f);
+                h.yaw = uint16_t(int32_t(std::remainder(b.heading, 6.2832f) / 6.2832f * 65536.0f));  // negative headings: wrap, not UB
                 h.anim = 3;
                 h.flags = b.sc == kTown ? 0 : 3;
                 b.c->send_pose(h, blob.data(), blob.size());
