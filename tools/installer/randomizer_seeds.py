@@ -63,7 +63,7 @@ def call(setup, work, *args, log=True):
     if RUNNER:
         code, out, err = RUNNER(cmd)
     else:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
         code, out, err = p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
     if log and err.strip():
         setup.LOG.write(err[-20000:])

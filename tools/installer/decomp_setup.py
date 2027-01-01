@@ -273,7 +273,7 @@ def liblto_of(tc):
     if decomp_platform.toolchain_kind(tc) not in ("xcode-clt", ""):
         return None
     try:
-        rd = subprocess.run(tc.cxx + ["-print-resource-dir"], capture_output=True, text=True, env=tc.env).stdout.strip()
+        rd = subprocess.run(tc.cxx + ["-print-resource-dir"], capture_output=True, text=True, env=tc.env, stdin=subprocess.DEVNULL).stdout.strip()
     except OSError:
         return None
     lib = os.path.abspath(os.path.join(rd, "..", "..", "libLTO.dylib")) if rd else ""
@@ -363,7 +363,7 @@ def probe_mod_hooks(s, ctx, exe):
                WWHD_NO_AUDIO="1", WWHD_NO_GAMEPAD="1")
     try:
         p = subprocess.run([exe, "--game", ctx.game_dir, "--save", os.path.join(ctx.data_dir, "save")], cwd=ctx.data_dir,
-                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         s.LOG.write("decomp mod-hook probe: %s" % e)
         return None
@@ -685,7 +685,7 @@ def run_tool(s, cmd, env):
     if hasattr(s, "run_native"):
         code, out = s.run_native(cmd, env)
         return SimpleNamespace(returncode=code, stdout=out)
-    return subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    return subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 
 
 def merge_commands(s, tc, fast, lto, liblto):

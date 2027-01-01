@@ -51,7 +51,7 @@ class Cache:
             return None  # (no cache folder: compiled as without a cache)
         try:
             p = subprocess.run(cc + flags + ["-E", "-P", src, "-o", pre], env=env, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
+                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             if p.returncode != 0:
                 return None
             h = hashlib.sha256(self.base)

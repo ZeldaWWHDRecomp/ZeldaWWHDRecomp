@@ -191,7 +191,7 @@ def can_clone(src_dir, dst_dir):
         cmd = _clone_command(probe, out)
         if not cmd:
             return False
-        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0 and out.is_file()
+        return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL).returncode == 0 and out.is_file()
     except OSError:
         return False
     finally:
@@ -208,7 +208,7 @@ def clone_tree(src, dst):
     cmd = _clone_command(src, dst)
     if not cmd or os.path.exists(dst):
         return False
-    if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+    if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL).returncode == 0:
         return True
     if os.path.isdir(dst):
         shutil.rmtree(dst, ignore_errors=True)

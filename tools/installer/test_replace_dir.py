@@ -48,5 +48,14 @@ class ReplaceDir(unittest.TestCase):
             self.assertEqual(self.read(dst), "old")
 
 
+class RunLogged(unittest.TestCase):
+    def test_does_not_inherit_stdin(self):
+        # Windows can hand setup an invalid stdin handle, and inheriting it fails with WinError 6 (issue #1196)
+        done = mock.Mock(return_value=mock.Mock(returncode=0, stdout=b""))
+        with mock.patch.object(setup.subprocess, "run", done), mock.patch.object(setup.LOG, "write"):
+            setup.run_logged(["x"])
+        self.assertIs(done.call_args.kwargs["stdin"], setup.subprocess.DEVNULL)
+
+
 if __name__ == "__main__":
     unittest.main()
