@@ -3472,6 +3472,10 @@ def install_defaults(ctx):
     return getattr(ctx, "data_dir", None), ctx.state()
 
 
+# a new install builds code-mod support on Windows and macOS; an update keeps the choice made before
+NEW_INSTALL_CODE_MODS = IS_WIN or IS_MAC
+
+
 def setup_code_mods(ctx, ui=None):
     explicit = getattr(ctx.args, "code_mods", None)
     if explicit is not None or "WWHD_CODE_MODS" in os.environ:
@@ -3481,7 +3485,7 @@ def setup_code_mods(ctx, ui=None):
         remembered = active["hooks"] if active.get("state") == "ready" else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         remembered = None
-    default = remembered if isinstance(remembered, bool) else bool(install_defaults(ctx)[1].get("code_mods", False))
+    default = remembered if isinstance(remembered, bool) else bool(install_defaults(ctx)[1].get("code_mods", NEW_INSTALL_CODE_MODS))
     if ui and ui.interactive:
         say(CODE_MODS_TEXT)
         return ui.yesno("Build with code-mod support?", default)
@@ -4018,7 +4022,7 @@ def main():
     ap.add_argument("--console-setup", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--data-dir", help="where the game is installed (default: %s)" % default_data_dir())
     ap.add_argument("--app-dir", help="macOS: where the app goes (default: ~/Applications)")
-    ap.add_argument("--code-mods", choices=("0", "1"), help="build PowerPC mod support (new installs default off; skips the question; overrides WWHD_CODE_MODS)")
+    ap.add_argument("--code-mods", choices=("0", "1"), help="build PowerPC mod support (new installs default on for Windows and macOS, off elsewhere; skips the question; overrides WWHD_CODE_MODS)")
     ap.add_argument("--rebuild-code-mods", action="store_true", help="stage a cached game-code variant for the next restart")
     ap.add_argument("--code-mods-status", help="atomic rebuild progress/result JSON (also of --randomize, --import-seed "
                     "and --play-seed: the game's Settings > Randomizer follows it)")
