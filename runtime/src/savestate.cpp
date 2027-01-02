@@ -66,6 +66,7 @@ void t60_test_rng_restart();  // (t60/t60_test_rng.cpp: WWHD_TEST_RNG_KEYED's dr
 #include "savestate.h"
 #if WWHD_ONLINE
 #include "mods/coop_pose.h"
+#include "mods/coop_progress.h"
 #endif
 #include "aspect.h"
 #include "savestate_native_gate.h"
@@ -996,6 +997,7 @@ bool do_load(const std::shared_ptr<Snapshot>& s) {
     guestmods::state_loaded();
 #if WWHD_ONLINE
     mods::coop::state_loaded();  // (online co-op's puppets: GAPS C11)
+    mods::coop::progress::rebase();  // (an older save data: what it lacks is not sent as cleared)
 #endif
     interp::ss_reset();
     aspect::ss_load_particles(s->section(kSecAspectParticles));

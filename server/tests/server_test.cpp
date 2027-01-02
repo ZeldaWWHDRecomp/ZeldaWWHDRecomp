@@ -1994,10 +1994,27 @@ static void test_chat() {
     std::remove(mutes.c_str());
 }
 
+// the team store takes an item's upgrade in its own place (the bow, the Swift Sail) and never its downgrade
+static void test_team_store() {
+    online::server::TeamStore store;
+    int refused = 0;
+    auto put = [&](uint16_t off, uint8_t v) {
+        TeamField f;
+        f.offset = off, f.mode = kFieldFill, f.value.assign(1, char(v));
+        store.merge({f}, refused);
+        return uint8_t(store.fields.at(off).value[0]);
+    };
+    CHECK(put(0x3C + 12, 0x27) == 0x27 && put(0x3C + 12, 0x36) == 0x36 && put(0x3C + 12, 0x35) == 0x36);
+    CHECK(put(0x3C + 1, 0x78) == 0x78 && put(0x3C + 1, 0x77) == 0x77 && put(0x3C + 1, 0x78) == 0x77);
+    CHECK(put(0x3C + 8, 0x23) == 0x23 && put(0x3C + 8, 0x26) == 0x26 && put(0x3C + 8, 0x23) == 0x26);
+    CHECK(refused == 0);
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     g_dir = argc > 1 ? argv[1] : ".";
     std::string only = argc > 2 ? argv[2] : "";
+    if (only.empty() || only == "store") test_team_store();
     if (only.empty() || only == "presence") test_presence_and_stage();
     if (only.empty() || only == "ban") test_refusals_and_ban();
     if (only.empty() || only == "restart") test_restart_and_resume();

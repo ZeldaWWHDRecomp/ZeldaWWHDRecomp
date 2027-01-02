@@ -163,7 +163,7 @@ int store_mode(uint16_t off, uint8_t size) {
     return k->mode == kBits ? 0 : k->mode == kMax ? 1 : k->mode == kFill || k->mode == kBottle ? 2 : -1;
 }
 
-bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace) {
+bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace, bool higher) {
     // checked whole first: a damaged or foreign message changes nothing
     struct Rec { uint16_t off; uint8_t size; const Field* f; const uint8_t* v; };
     std::vector<Rec> recs;
@@ -193,13 +193,13 @@ bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace) {
             break;
         case kFill:
             for (int b = 0; b < size; b++)
-                if (v[b] != 0xFF && (p[b] == 0xFF || p[b] == 0 || (p[b] < v[b] && off == sv::kStatusA + sv::kSelectEquip))) p[b] = v[b];
+                if (v[b] != 0xFF && (p[b] == 0xFF || p[b] == 0 || bounds::upgrade((uint16_t)(off + b), p[b], v[b]))) p[b] = v[b];
             break;
         case kBottle:
             if (p[0] == 0xFF && v[0] != 0xFF) p[0] = 0x50;  // dItemNo_EMPTY_BOTTLE_e
             break;
         default:
-            if (r.f->mode == kSet || value(v, size) > value(p, size)) memcpy(p, v, size);
+            if ((r.f->mode == kSet && !higher) || value(v, size) > value(p, size)) memcpy(p, v, size);
             break;
         }
         if (trace) {
@@ -233,7 +233,7 @@ std::string diff(const uint8_t* was, const uint8_t* now, int* changed, std::stri
     return out;
 }
 
-std::vector<std::string> team_state(const uint8_t* now, bool counts) {
+std::vector<std::string> team_state(const uint8_t* now) {
     std::vector<std::string> out(1);
     auto add = [&](const std::string& rec) {
         if (out.back().size() + rec.size() > 1000) out.emplace_back();
@@ -241,7 +241,7 @@ std::vector<std::string> team_state(const uint8_t* now, bool counts) {
     };
     for (const Field& f : fields()) {
         if (f.mode != kBits) {
-            if (f.mode == kSet && !counts) continue;
+            if (f.mode == kSet) continue;  // (join_counts: they merge otherwise)
             std::string rec{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)f.size};
             rec.append((const char*)now + f.off, f.size);
             add(rec);
@@ -249,6 +249,16 @@ std::vector<std::string> team_state(const uint8_t* now, bool counts) {
         }
         for (uint16_t b = f.off; b < f.off + f.size; b++)
             if (const uint8_t v = now[b] & shared_bits(b)) add(std::string{(char)(b & 0xFF), (char)(b >> 8), (char)1, (char)v, (char)v});
+    }
+    return out;
+}
+
+std::string join_counts(const uint8_t* now) {
+    std::string out;
+    for (const Field& f : fields()) {
+        if (f.mode != kSet) continue;
+        out += std::string{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)f.size};
+        out.append((const char*)now + f.off, f.size);
     }
     return out;
 }

@@ -163,6 +163,54 @@ int main(int argc, char** argv) {
     img[ly::memory(2, sv::kKeyNum)] = 3;
     CHECK(merge(img, rec(ly::memory(2, sv::kKeyNum), {1})) && img[ly::memory(2, sv::kKeyNum)] == 1);  // a count as it comes
 
+    // an upgrade in the item's own place is taken, its downgrade not: the sail (the Swift Sail's number is the lower
+    // one), the picto box, the bow, the sword, the shield
+    {
+        struct Up { uint16_t off; std::vector<uint8_t> chain; };
+        const Up ups[] = {{sv::kItem + 1, {0x78, 0x77}},  {sv::kItem + 8, {0x23, 0x26}},
+                          {sv::kItem + 12, {0x27, 0x35, 0x36}},
+                          {sv::kStatusA + sv::kSelectEquip, {0x38, 0x39, 0x3A, 0x3E}},
+                          {sv::kStatusA + sv::kSelectEquip + 1, {0x3B, 0x3C}}};
+        for (const Up& u : ups)
+            for (size_t have = 0; have < u.chain.size(); have++)
+                for (size_t got = 0; got < u.chain.size(); got++) {
+                    std::vector<uint8_t> a(ly::kSaveSize, 0), b(ly::kSaveSize, 0);
+                    for (int e = 0; e < 3; e++) a[sv::kStatusA + sv::kSelectEquip + e] = b[sv::kStatusA + sv::kSelectEquip + e] = 0xFF;
+                    a[u.off] = u.chain[have], b[u.off] = u.chain[got];
+                    const bool sword = u.off >= sv::kStatusA + sv::kSelectEquip && u.off < sv::kItem;
+                    const std::string m = sword ? rec(sv::kStatusA + sv::kSelectEquip,
+                                                      {b[sv::kStatusA + sv::kSelectEquip], b[sv::kStatusA + sv::kSelectEquip + 1],
+                                                       b[sv::kStatusA + sv::kSelectEquip + 2]})
+                                                : rec(u.off, {u.chain[got]});
+                    CHECK(merge(a, m) && a[u.off] == u.chain[have < got ? got : have]);
+                }
+    }
+
+    // small keys at a join: not in the team state, sent apart, the higher count kept, by either side
+    {
+        const uint16_t k2 = ly::memory(2, sv::kKeyNum), k3 = ly::memory(3, sv::kKeyNum), k5 = ly::memory(5, sv::kKeyNum);
+        std::vector<uint8_t> a(ly::kSaveSize, 0), b(ly::kSaveSize, 0);
+        a[k2] = 1, a[k3] = 0, a[k5] = 1, b[k2] = 1, b[k3] = 2, b[k5] = 0;
+        std::vector<uint8_t> x = a, y = b;
+        auto join = [](std::vector<uint8_t>& to, const std::vector<uint8_t>& from) {
+            for (const std::string& m : ly::team_state(from.data()))
+                if (!m.empty()) CHECK(merge(to, m));
+            const std::string c = ly::join_counts(from.data());
+            CHECK(ly::merge(to.data(), (const uint8_t*)c.data(), c.size(), nullptr, true));
+        };
+        join(x, b), join(y, a);
+        CHECK(x[k2] == 1 && x[k3] == 2 && x[k5] == 1);
+        CHECK(y[k2] == 1 && y[k3] == 2 && y[k5] == 1);
+        std::vector<uint8_t> z = a;
+        for (const std::string& m : ly::team_state(b.data()))
+            if (!m.empty()) CHECK(merge(z, m));
+        CHECK(z[k3] == 0 && z[k5] == 1);  // (the team state alone touches no count)
+        // in play a key spent or got still goes as it comes
+        std::vector<uint8_t> used = x;
+        used[k3] = 1;
+        CHECK(merge(y, ly::diff(x.data(), used.data())) && y[k3] == 1);
+    }
+
     // damaged messages change nothing
     const std::vector<uint8_t> before = img;
     for (const std::string& bad : {rec(sv::kStatusA + sv::kLife, {0x50, 0x50}),                          // a local field

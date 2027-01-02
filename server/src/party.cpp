@@ -62,7 +62,7 @@ std::vector<TeamField> TeamStore::merge(const std::vector<TeamField>& in, int& r
         } else if (f.mode == kFieldFill) {
             for (size_t i = 0; i < f.value.size(); ++i) {
                 uint8_t h = uint8_t(have.value[i]), v = uint8_t(f.value[i]);
-                if ((h == 0x00 || h == 0xFF) && v != 0x00 && v != 0xFF) {
+                if (v != 0x00 && v != 0xFF && (h == 0x00 || h == 0xFF || mods::coop::bounds::upgrade(uint16_t(f.offset + i), h, v))) {
                     have.value[i] = char(v);
                     diff = true;
                 }
