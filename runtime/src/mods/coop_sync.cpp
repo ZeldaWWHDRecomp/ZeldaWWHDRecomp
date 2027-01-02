@@ -165,6 +165,8 @@ std::vector<int> g_send_team;    // Anchor's way: members this game's team state
 std::string g_join;              // guest: the host's portable state as it comes
 uint32_t g_join_total = 0;
 std::atomic<int> g_join_load{0};  // guest: the host's world 0 not asked for, 1 loading, 2 arrived (ss's done)
+uint32_t g_join_wait = 0;        // guest: "stay together" on, since when nothing of the host's world has come
+bool g_host_together = false;     // host: "stay together" as last seen
 bool g_deck_drop = false;
 float g_deck[3];
 bool g_was_guest = false;
@@ -505,9 +507,10 @@ struct Handler : net::Handler {
             else g_door.since = net::now_ms() - kDoorWait;  // (refused: back beside the host at the next step)
             return;
         }
-        if (type == net::kDown) {  // (host) a guest fell: its world again, beside the host
-            if (net::role() == net::Role::kHost && std::find(g_send_join.begin(), g_send_join.end(), from) == g_send_join.end())
-                g_send_join.push_back(from), mods::trace("coop: player %d fell: brought back here", from);
+        if (type == net::kDown) {  // (host) a guest fell, or has no world yet: its world, beside the host
+            if (net::role() == net::Role::kHost && together() &&
+                std::find(g_send_join.begin(), g_send_join.end(), from) == g_send_join.end())
+                g_send_join.push_back(from), mods::trace("coop: player %d brought here (fell, or asks for the world)", from);
             return;
         }
         if (type != net::kJoinState) {
@@ -518,6 +521,7 @@ struct Handler : net::Handler {
         }
         uint32_t total, at;
         if (n < 8) return;
+        g_join_wait = 0;  // (on its way: not asked for again)
         memcpy(&total, d, 4), memcpy(&at, d + 4, 4);
         if (!together()) {  // (the host's world takes this game's place only where this player chose it too)
             if (at == 0) ss::notice(net::name(0) + " plays with Stay together: switch it on to join their world");
@@ -941,6 +945,7 @@ void poll(Cpu* c, bool on) {
     if (!g_back.empty()) {
         back_to_title(g_back);
         g_back.clear(), g_was_guest = false, g_deck_drop = false, g_door = Door{}, g_join_load = 0;
+        g_join_wait = 0;
     }
     // opt-in: no socket, no packet before the player has switched online on and accepted the privacy notice
     if (on && !s.notice_ok) {
@@ -1002,6 +1007,16 @@ void poll(Cpu* c, bool on) {
         g_asks.clear(), g_cut = Cut{}, g_cut_on.clear();
         std::lock_guard<std::mutex> l(g_mu);
         g_ask_text.clear(), g_ask_said = -1;  // (a question still up closes)
+    }
+    // test aid WWHD_COOP_TEST_STAY_AT=<s>: this game's "stay together" switched on that long after the session began
+    if (static const char* e = getenv("WWHD_COOP_TEST_STAY_AT"); e && net::role() != net::Role::kOff) {
+        static const uint32_t since = net::now_ms();
+        if (static bool done = false; !done && net::now_ms() - since >= (uint32_t)atoi(e) * 1000) {
+            done = true;
+            std::lock_guard<std::mutex> l(g_mu);
+            g_set.stay_together = true;
+            mods::trace("coop: test: stay together switched on");
+        }
     }
     net::poll(g_handler);
     chat::step();  // (text chat: the settings followed, its test aids)
@@ -1455,6 +1470,24 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
     // the guest's own Quest Log, the guest staying where it is); with "stay together" (the fork's way) its world
     // the team state goes both ways at a join (drop-in, C17): bits, maxima and items merge as union, and of the counts
     // (small keys), sent apart, each game keeps the higher (else two games would swap or lose theirs)
+    // "stay together" switched on after guests joined (the party's switch, or the host's own): each gets the world now
+    if (const bool on_now = host() && together(); on_now != g_host_together) {
+        g_host_together = on_now;
+        for (int id = 1; on_now && id < net::kMaxPlayers; id++)
+            if (net::member(id) && std::find(g_send_join.begin(), g_send_join.end(), id) == g_send_join.end())
+                g_send_join.push_back(id), mods::trace("coop: stay together on: the world goes to player %d", id);
+    }
+    // a guest with it on that has no world (switched on after joining; the host's came before its own switch did):
+    // asked for, every 5 s until one comes. Switched off, a later switch on takes the host's world afresh
+    if (guest() && !together()) g_join_load = 0, g_join_wait = 0;
+    else if (guest() && g_join_load == 0 && net::connected(0)) {
+        if (!g_join_wait) g_join_wait = net::now_ms();
+        else if (now_ms_since(g_join_wait) >= 5000) {
+            g_join_wait = net::now_ms();
+            net::send(0, net::kDown, std::string());
+            mods::trace("coop: no world of the host's yet: asked for");
+        }
+    } else g_join_wait = 0;
     if (!together()) {
         for (const int id : g_send_join)  // (a guest that fell, without "stay together": the team state again)
             if (host() && std::find(g_send_team.begin(), g_send_team.end(), id) == g_send_team.end()) g_send_team.push_back(id);
