@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +39,7 @@
 #include "coop_modset.h"
 #include "coop_progress.h"
 #include "coop_servers.h"
+#include "coop_slots.h"
 #include "mods.h"
 #include "proto/client.h"
 #include "../overlay/hostui.h"
@@ -57,7 +59,16 @@ struct Peer {
     std::string name;
     uint32_t look = 0;
     bool party = false;
+    op::Bytes record;    // their look as the server told it (sent once, so kept for when they get a number)
+    uint32_t since = 0;  // in g_slot: when they got this number
 };
+
+// where the server last told of each player, slotted or not: remap gives the numbers to the nearest (coop_slots.h)
+struct Sight { uint8_t tier = op::kTierFar; float pos[3] = {}; uint32_t near_at = 0; };
+std::map<uint16_t, Sight> g_sight;
+float g_me_pos[3] = {};     // this game's Link, as last sent
+constexpr uint32_t kNearKeepMs = 1500, kSlotCheckMs = 500;
+uint32_t g_slots_checked = 0;
 
 // (C13) each player's tier as shown here, with the hold that keeps it from flickering
 constexpr uint32_t kTierHoldMs = 250;
@@ -199,8 +210,32 @@ int slot_of(uint16_t sid) {
     return -1;
 }
 
+// the strangers who get the `free` numbers: the nearest ones by where the server last told of them
+std::vector<uint16_t> pick_strangers(size_t free, uint32_t now) {
+    std::vector<slots::Candidate> all;
+    all.reserve(g_peers.size());
+    for (const Peer& p : g_peers) {
+        if (p.party) continue;
+        slots::Candidate c;
+        c.sid = p.sid;
+        if (const auto it = g_sight.find(p.sid); it != g_sight.end()) {  // (still told of: the last sighting holds)
+            const Sight& s = it->second;
+            // (near a moment ago still counts as near: a player at the edge of the server's near set keeps its number)
+            c.rank = s.tier == op::kTierNear || (s.near_at && now - s.near_at < kNearKeepMs) ? slots::kNear
+                     : s.tier == op::kTierMid ? slots::kMid : slots::kFar;
+            c.dist = std::sqrt((s.pos[0] - g_me_pos[0]) * (s.pos[0] - g_me_pos[0]) + (s.pos[1] - g_me_pos[1]) * (s.pos[1] - g_me_pos[1]) +
+                               (s.pos[2] - g_me_pos[2]) * (s.pos[2] - g_me_pos[2]));
+        }
+        for (int i = 0; i < kMaxPlayers; i++)
+            if (i != g_slot_of_me && g_slot[i].on && !g_slot[i].party && g_slot[i].sid == p.sid) c.held = true, c.held_ms = now - g_slot[i].since;
+        all.push_back(c);
+    }
+    return slots::pick(std::move(all), free);
+}
+
 // the local numbers again, from the party and the players shown; a number that now names another player is left and
-// joined again (its puppet and its pose history start over)
+// joined again (its puppet and its pose history start over). Party members come first and always have one; the numbers
+// left go to the nearest strangers, each keeping its own while it stays among them.
 void remap(Handler& h) {
     Peer next[kMaxPlayers];
     std::vector<uint16_t> order;
@@ -213,21 +248,38 @@ void remap(Handler& h) {
     } else {
         order.push_back(g_me_sid);
     }
-    for (const Peer& p : g_peers) if (!p.party && order.size() < (size_t)shown_cap()) order.push_back(p.sid);
+    const uint32_t now = now_ms();
+    const size_t cap = std::min<size_t>(kMaxPlayers, std::max<size_t>(shown_cap(), order.size()));
+    std::vector<uint16_t> strangers = pick_strangers(cap > order.size() ? cap - order.size() : 0, now);
+    const size_t members = std::min<size_t>(order.size(), kMaxPlayers);
     int me = 0;
-    for (size_t i = 0; i < order.size() && i < (size_t)kMaxPlayers; i++) {
+    for (size_t i = 0; i < members; i++) {
         Peer& s = next[i];
-        s.on = true, s.sid = order[i];
+        s.on = true, s.sid = order[i], s.since = now;
         if (order[i] == g_me_sid) { me = (int)i, s.name = g_my_name, s.look = (uint32_t)g_my_tunic, s.party = in_party(); continue; }
-        for (const Peer& p : g_peers) if (p.sid == order[i]) s = p, s.on = true;
+        for (const Peer& p : g_peers) if (p.sid == order[i]) s = p, s.on = true, s.since = now;
         s.party = member_sid(order[i]);
         if (s.party)  // (a member by the name in the party's list: it comes before its pose, and strangers' names are hidden)
             for (const op::PartyMember& m : g_party.members) if (m.id == order[i] && !m.name.empty()) s.name = m.name;
     }
+    auto seat = [&](size_t i, uint16_t sid, uint32_t since) {
+        for (const Peer& p : g_peers) if (p.sid == sid) next[i] = p;
+        next[i].on = true, next[i].sid = sid, next[i].party = false, next[i].since = since;
+    };
+    // those who had a number keep it; the others take the lowest free ones
+    std::vector<uint16_t> fresh;
+    for (uint16_t sid : strangers) {
+        size_t i = members;
+        while (i < cap && !(g_slot[i].on && !g_slot[i].party && g_slot[i].sid == sid && (int)i != g_slot_of_me)) i++;
+        if (i < cap) seat(i, sid, g_slot[i].since);
+        else fresh.push_back(sid);
+    }
+    for (size_t i = members, k = 0; i < cap && k < fresh.size(); i++)
+        if (!next[i].on) seat(i, fresh[k++], now);
     const int was_me = g_slot_of_me;
     for (int i = 0; i < kMaxPlayers; i++) {
         const bool same = g_slot[i].on == next[i].on && g_slot[i].sid == next[i].sid && g_slot[i].party == next[i].party && was_me == me;
-        if (same) { g_slot[i].name = next[i].name, g_slot[i].look = next[i].look; continue; }
+        if (same) { g_slot[i].name = next[i].name, g_slot[i].look = next[i].look, g_slot[i].record = next[i].record; continue; }
         if (g_slot[i].on && i != was_me) h.left(i, g_slot[i].party ? "moved" : kStrangerGone);  // (a stranger's: no notice)
     }
     Peer old[kMaxPlayers];
@@ -238,6 +290,10 @@ void remap(Handler& h) {
     for (int i = 0; i < kMaxPlayers; i++)
         if (g_slot[i].on && i != me && g_slot[i].party && (old[i].sid != g_slot[i].sid || !old[i].on || !old[i].party || was_me != me))
             h.joined(i);
+    // a look the server told before this player had this number
+    for (int i = 0; i < kMaxPlayers; i++)
+        if (g_slot[i].on && i != me && !g_slot[i].record.empty() && (old[i].sid != g_slot[i].sid || !old[i].on || was_me != me))
+            h.message(i, kLook, g_slot[i].record.data(), g_slot[i].record.size());
 }
 
 // every code of a spec: itself, or each non-empty line of the file after '@'
@@ -411,7 +467,7 @@ void stop(const char* why) {
         mods::trace("coop: server session stopped%s%s", why ? ": " : "", why ? why : "");
         log_line("session ended");
     }
-    g_active = false, g_status = why ? why : "Off", g_me_sid = 0, g_peers.clear(), g_party = {}, g_party_size = 1, g_slot_of_me = 0, g_where_known = false;
+    g_active = false, g_status = why ? why : "Off", g_me_sid = 0, g_peers.clear(), g_sight.clear(), g_party = {}, g_party_size = 1, g_slot_of_me = 0, g_where_known = false;
     for (Tiered& t : g_tiered) t = Tiered{};
     chat::session_ended();
     { std::lock_guard<std::mutex> l(g_far_mu); g_markers.clear(), g_markers_at = 0, g_sea.clear(), g_sea_at = 0; }
@@ -560,6 +616,7 @@ void put_state(uint8_t kind, const std::string& body) {
         memcpy(&yaw, body.data() + 26, 2);
         h.x = p[0], h.y = p[1], h.z = p[2], h.yaw = (uint16_t)yaw;
         if (g_place_set) h.x = g_place[0], h.y = g_place[1], h.z = g_place[2];  // (a pose in a deck's frame: its world place)
+        g_me_pos[0] = h.x, g_me_pos[1] = h.y, g_me_pos[2] = h.z;
         if (body[13] & 1) h.flags |= 1;  // (on a deck: its frame)
         if (body[13] & 0x08) h.flags |= 2;  // (sailing, coop_pose.h kSailing: a mid pose says so, protocol.h PoseHeader bit 1)
         {  // (C22: the emote this game's Link plays, for a cheap puppet at mid range: coop_emotes.h header_anim)
@@ -638,7 +695,7 @@ void poll(Handler& h) {
             g_end_why.clear();
             if (!e.resumed) {
                 for (int i = 0; i < kMaxPlayers; i++) if (g_slot[i].on && i != g_slot_of_me) h.left(i, "reconnected");
-                g_peers.clear(), g_party = {}, g_runner.clear();
+                g_peers.clear(), g_sight.clear(), g_party = {}, g_runner.clear();
                 for (Peer& p : g_slot) p = Peer{};
             }
             g_status = "Online, friend code " + g_client->friend_code();
@@ -690,7 +747,7 @@ void poll(Handler& h) {
             auto it = std::find_if(g_peers.begin(), g_peers.end(), [&](const Peer& p) { return p.sid == e.player.id; });
             Peer p{true, e.player.id, e.player.key_hash, e.player.name, e.player.look, (e.player.flags & 1) != 0};
             if (it == g_peers.end()) g_peers.push_back(p), mods::trace("coop: server: player %u (%s) in", p.sid, p.name.c_str());
-            else *it = p;
+            else p.record = it->record, *it = p;
             {  // (C28) PvP active as they come into view (bit 3); later changes come as PVP_MARKS
                 std::lock_guard<std::mutex> l(g_pvp_mu);
                 if (e.player.flags & 8) g_pvp_marks[e.player.id] = 1;
@@ -701,11 +758,16 @@ void poll(Handler& h) {
         }
         case op::ClientEvent::kPlayerOut:
             g_peers.erase(std::remove_if(g_peers.begin(), g_peers.end(), [&](const Peer& p) { return p.sid == e.id; }), g_peers.end());
+            g_sight.erase(e.id);
             mods::trace("coop: server: player %u out", e.id);
             remap(h);
             break;
         case op::ClientEvent::kPoses:
             for (const op::PoseEntry& p : e.poses) {
+                Sight& seen = g_sight[p.id];
+                seen.tier = (uint8_t)p.tier;
+                if (p.tier == op::kTierNear) seen.near_at = now_ms();
+                seen.pos[0] = p.head.x, seen.pos[1] = p.head.y, seen.pos[2] = p.head.z;
                 const int s = slot_of(p.id);
                 if (s < 0) continue;
                 // (C13) the tier a player is shown at changes only once the new one has come for kTierHoldMs, or the
@@ -898,8 +960,9 @@ void poll(Handler& h) {
             break;
         }
         case op::ClientEvent::kLookOf: {  // a player in sight, in the party or not: its puppet in its look
+            for (Peer& p : g_peers) if (p.sid == e.id) p.record = e.body;
             const int s = slot_of(e.id);
-            if (s >= 0) h.message(s, kLook, e.body.data(), e.body.size());
+            if (s >= 0) g_slot[s].record = e.body, h.message(s, kLook, e.body.data(), e.body.size());
             break;
         }
         case op::ClientEvent::kChatRules:  // the server's chat (coop_chat.h); none came: no chat
@@ -976,6 +1039,9 @@ void poll(Handler& h) {
         default: break;  // (markers, copies: later items)
         }
     }
+    // players move: who of the strangers has a number is looked at again now and then
+    if (const uint32_t t = now_ms(); g_me_sid && g_client->state() == op::ClientState::kOnline && t - g_slots_checked >= kSlotCheckMs)
+        g_slots_checked = t, remap(h);
     {
         std::vector<std::function<void(op::Client&)>> todo;
         {
