@@ -540,12 +540,12 @@ struct Handler : net::Handler {
             ss::notice("Can't load the host's world (" + why + ")");
             return;
         }
-        // set down beside the host; on Tetra's ship's deck, there once this game has made her (take_deck_drop)
+        // set down on the host's own spot (the only one known to have a floor: beside it can be a hole or a wall; the
+        // Links then push each other apart); on Tetra's ship's deck, there once this game has made her (take_deck_drop)
         Pose hp;
         const Remote& h = g_remote[0];
         g_deck_drop = pose_at(h, h.clock.shown(net::now_ms()), hp) && (hp.flags & 1);
         if (g_deck_drop) g_deck[0] = hp.pos[0] + 120, g_deck[1] = hp.pos[1], g_deck[2] = hp.pos[2];
-        s->pos[0] += 120;
         g_door = Door{};  // (a door it waited at is behind it)
         g_join_load = 1;
         g_world_of = net::leader_id();

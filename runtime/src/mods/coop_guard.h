@@ -76,6 +76,23 @@ inline WorldLoss world_loss(bool arrived, uint32_t world_of, uint32_t leader) {
     return leader ? WorldLoss::kHostLeft : WorldLoss::kLeftParty;
 }
 
+// players push each other by putting their own Link elsewhere, which the game's collision does not see: only onto a
+// floor as high as the one under him (never over a hole or off a ledge; walls: a line check). `here` and `there` are the
+// floors under his place and the other one, false when none is found
+constexpr float kPushApart = 70, kPushDrop = 50;
+inline bool push_floor_ok(bool here, float floor_here, bool there, float floor_there) {
+    return here && there && floor_there >= floor_here - kPushDrop;
+}
+// where this game's Link (at `me`) is put to stand apart from another's (at `other`): false when apart already. On the
+// very same spot (brought there by the host's world) each player goes its own way, by its number
+inline bool push_to(const float me[3], const float other[3], int my_id, float out[3]) {
+    float dx = me[0] - other[0], dz = me[2] - other[2], d = std::hypot(dx, dz);
+    if (!(d < kPushApart) || !(std::fabs(me[1] - other[1]) < 80)) return false;
+    if (d < 1) dx = std::sin(my_id * 2.4f), dz = std::cos(my_id * 2.4f), d = 1;  // (about 137 degrees apart)
+    out[0] = other[0] + dx / d * kPushApart, out[1] = me[1], out[2] = other[2] + dz / d * kPushApart;
+    return true;
+}
+
 // the sword trail's most drawn segments (copySwBlur 02407310 stops at 58; the draw reads one point past the count,
 // and its arrays hold 60)
 constexpr int kTrailMax = 58;
