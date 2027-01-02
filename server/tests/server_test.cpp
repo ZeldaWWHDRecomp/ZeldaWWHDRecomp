@@ -310,6 +310,18 @@ static void test_party() {
             if (m.id == b->c.my_id()) return m.x == 250000 && m.square != 255;
         return false;
     }));
+    // a member's mid pose says which stage and room its position is in, from the first one after a warp (the party
+    // report, once a second, is not needed for it)
+    b->head.where = Where::of("dun2", 5);
+    b->head.x = 40000, b->head.z = 60;  // (far off in coordinates: at mid range)
+    b->c.send_stage(b->head.where);
+    CHECK(run(&s, {a.get(), b.get(), c.get()}, 5000, [&] {
+        auto it = a->poses.find(b->c.my_id());
+        return it != a->poses.end() && it->second.tier == kTierMid && std::fabs(it->second.head.x - 40000) < 2;
+    }));
+    if (auto it = a->poses.find(b->c.my_id()); it != a->poses.end()) CHECK(it->second.head.where == Where::of("dun2", 5));
+    b->head.where = Where::of("sea", 1);
+    b->c.send_stage(b->head.where);
     b->head.x = 0;
     b->head.z = 0;
     // both in one dungeon room: the first to arrive runs the enemies

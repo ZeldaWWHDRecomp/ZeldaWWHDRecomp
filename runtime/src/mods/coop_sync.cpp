@@ -123,10 +123,7 @@ struct Remote {
     float cheap_at[3] = {};
     uint32_t cheap_ms = 0;
     bool cheap = false;
-    // the newest pose a mid one (its stage and room the party report's, not its own), and when its place last jumped
-    // far (a stage change the once-a-second report may not tell yet)
-    bool mid_last = false;
-    uint32_t jump_ms = 0;
+    bool mid_last = false;  // the newest pose a mid one (the "go to" trace)
     // sailing: the newest full pose's models (Link at the helm, his boat), for a mid pose while he sails on
     std::vector<Model> sail_models;
 };
@@ -601,7 +598,7 @@ struct Handler : net::Handler {
     // (C13) a player at mid range: a cheap puppet (Link's body in a wait, walk or dash clip by its speed) at its place,
     // shown like a near pose; far: a dot on the radar only (its puppet goes once no pose comes, kStale)
     void far_pose(Remote& r, int from, uint8_t kind, uint32_t ms, const uint8_t* d, size_t n) {
-        struct __attribute__((packed)) Afar { float x, y, z; uint16_t yaw, anim; uint8_t flags, frame; } a;  // (coop_net_server.cpp's)
+        struct __attribute__((packed)) Afar { float x, y, z; uint16_t yaw, anim; uint8_t flags, frame; char stage[8]; int8_t room; } a;  // (coop_net_server.cpp's)
         if (n < sizeof a) return;
         memcpy(&a, d, sizeof a);
         if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z)) return;
@@ -613,25 +610,14 @@ struct Handler : net::Handler {
         r.is_far = false;
         r.clock.seen(ms, now);
         const float dt = r.mid_ms ? (now - r.mid_ms) / 1000.f : 0;
-        if (r.mid_ms && dt < 2 && std::hypot(a.x - r.mid_at[0], a.z - r.mid_at[2]) > 3000) r.jump_ms = now;  // (a warp, a stage change)
         if (dt > 0.05f || !r.mid_ms) {
             const float speed = r.mid_ms && dt < 2 ? std::hypot(a.x - r.mid_at[0], a.z - r.mid_at[2]) / dt : 0;
             r.gait = emotes::gait_for(speed, r.gait);
             r.mid_at[0] = a.x, r.mid_at[1] = a.y, r.mid_at[2] = a.z, r.mid_ms = now;
         }
         Pose p;
-        // (mid poses carry no stage or room. A party member's come wherever it is, its place from the server's party
-        // report; a stranger's only from this game's instance: this game's stage and room)
-        if (net::member(from)) {
-            net::Place pl;
-            if (!net::member_place(from, pl)) return;  // (not shown before its place is known: never in this game's stage by mistake)
-            memcpy(p.stage, pl.stage, 8), p.room = pl.room;
-        } else {
-            const std::string st = stage_now();
-            memcpy(p.stage, st.data(), std::min<size_t>(st.size(), 8));
-            const uint32_t link = ld32(kPlay + inf::kLink);
-            p.room = link >= 0x10000000u ? (int8_t)ld8(link + kRoom) : 0;
-        }
+        // (the place the position is in, from the same pose: the party report, once a second, lags a warp)
+        memcpy(p.stage, a.stage, 8), p.room = a.room;
         p.pos[0] = a.x, p.pos[1] = a.y, p.pos[2] = a.z, p.yaw = (int16_t)a.yaw;
         emotes::from_header(a.anim, a.frame, p.emote, p.emote_s, p.emote_w);  // (C22: the emote his Link plays)
         if (a.flags & 2) {  // (sailing: his boat where he is; "go to" then asks for the boat near, never the water at his place)
@@ -1343,15 +1329,10 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
     if (const int id = g_go_to.exchange(-1); id >= 0 && id < net::kMaxPlayers && id != net::my_id() && net::member(id)) {
         const Remote& r = g_remote[id];
         std::string why;
-        net::Place pl;
         if (!net::connected(id) || r.poses.empty()) why = "not playing yet";
-        // (a mid pose: its stage and room from the party report. The warp needs the place the position is in: a stage
-        // or room that is not the position's never finishes loading, the screen dark; so only a place known, fresh and
-        // settled, with no far jump since it came)
-        else if (r.mid_last && (!net::member_place(id, pl) || pl.age_ms > 3000 || pl.settled_ms < 1500 ||
-                                strncmp(pl.stage, r.poses.back().second.stage, 8) ||
-                                (r.jump_ms && now_ms_since(r.jump_ms) < 2500 && pl.settled_ms > now_ms_since(r.jump_ms))))
-            why = "they are on their way somewhere; try again in a moment";
+        // (the warp needs the place the position is in, which the pose itself carries. None for a while: they are
+        // between places, and the newest one is where they were)
+        else if (net::now_ms() - r.heard > 2000) why = "they are on their way somewhere; try again in a moment";
         else if (r.poses.back().second.flags & kOnDeck) why = "on a ship's deck";
         else if (r.poses.back().second.flags & kOnFriend) why = "on a friend's boat";
         else if ((r.poses.back().second.flags & kSailing) && id < deck::kDecks) {  // (C16: onto their boat, if it is here)

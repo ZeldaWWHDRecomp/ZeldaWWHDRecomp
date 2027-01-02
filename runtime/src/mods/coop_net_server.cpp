@@ -80,13 +80,13 @@ struct Tiered {
 };
 Tiered g_tiered[kMaxPlayers];
 #pragma pack(push, 1)
-struct Afar { float x, y, z; uint16_t yaw, anim; uint8_t flags, frame; };  // a mid or far pose to coop_sync (kMid, kFar)
+struct Afar { float x, y, z; uint16_t yaw, anim; uint8_t flags, frame; char stage[8]; int8_t room; };  // a mid or far pose to coop_sync (kMid, kFar)
 #pragma pack(pop)
 constexpr float kSeaOrigin = -350000.0f;  // the corner of square 0 (the server's default world.sea_origin)
 std::mutex g_far_mu;
 std::vector<Marker> g_markers;
 uint32_t g_markers_at = 0;
-// each party member's place from the server's PARTY_WHERE (1 Hz), by server id: what a mid pose lacks
+// each party member's place from the server's PARTY_WHERE (1 Hz), by server id (the radar)
 struct Placed { op::Where where; uint32_t at = 0, since = 0; uint8_t square = 255; int32_t x = 0, z = 0; };
 std::map<uint16_t, Placed> g_places;
 std::vector<SeaMark> g_sea;  // (g_far_mu) the server's other players at sea, for the Sea Chart
@@ -797,7 +797,8 @@ void poll(Handler& h) {
                         if ((int32_t)(ms - guess) > 32768) ms -= 0x10000;
                         else if ((int32_t)(guess - ms) > 32768) ms += 0x10000;
                     }
-                    Afar a{p.head.x, p.head.y, p.head.z, p.head.yaw, p.head.anim, p.head.flags, p.head.frame};
+                    Afar a{p.head.x, p.head.y, p.head.z, p.head.yaw, p.head.anim, p.head.flags, p.head.frame, {}, p.head.where.room};
+                    memcpy(a.stage, p.head.where.stage.data(), sizeof a.stage);
                     h.state(s, p.tier == op::kTierMid ? 6 : 7, ms, (const uint8_t*)&a, sizeof a);
                 }
             }
@@ -809,7 +810,7 @@ void poll(Handler& h) {
                 mods::trace("coop: tiers: %d near, %d at mid range, %d far; %d tier changes so far", n[0], n[1], n[2], sw);
             }
             break;
-        case op::ClientEvent::kPartyWhere:  // where each party member is (the stage and room a mid pose does not carry)
+        case op::ClientEvent::kPartyWhere:  // where each party member is, once a second
             for (const op::ClientEvent::MemberWhere& m : e.members) {
                 Placed& pl = g_places[m.id];
                 if (!pl.at || !(pl.where == m.where)) {

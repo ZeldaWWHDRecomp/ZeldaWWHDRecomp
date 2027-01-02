@@ -178,6 +178,7 @@ static void test_messages() {
     CHECK(get_pose_batch(b.data(), b.size(), e) && e.size() == 3);
     if (e.size() == 3) {
         CHECK(e[0].id == 7 && e[0].blob.size() == 700 && e[0].head.where.stage_name() == "sea" && e[0].ms == 1234);
+        CHECK(e[1].head.where == h.where);
         CHECK(e[1].tier == kTierMid && std::abs(e[1].head.x - h.x) <= 1 && std::abs(e[1].head.y - h.y) <= 2 &&
               e[1].head.anim == 77 && e[1].ms == 0x2345);
         CHECK(e[2].tier == kTierFar && std::abs(e[2].head.z - h.z) <= 1);

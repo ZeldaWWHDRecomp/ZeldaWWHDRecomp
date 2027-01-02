@@ -245,6 +245,7 @@ bool cheap_pose(Gait g, float t, int body_k, Pose& p) {
     const size_t f0 = std::min(size_t(f), frames.size() - 1), f1 = std::min(f0 + 1, frames.size() - 1);
     Model m;
     m.k = (uint8_t)body_k;
+    m.shown = body_shown();
     m.j.resize(frames[f0].size());
     for (size_t b = 0; b < m.j.size(); b++)
         if (!to_joint(blend(frames[f0][b], frames[f1][b], f - float(f0)), m.j[b])) return false;

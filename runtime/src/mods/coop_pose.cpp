@@ -82,6 +82,7 @@ struct Kit {
 } g_kit[kPuppets];
 bool g_in_heap = false;
 int g_body_k = -1;  // Link's body (mpCLModel) among his models
+uint32_t g_face = 0, g_face_of = 0;  // its materials his face passes draw (body_shown), and its model data
 
 bool g_want = false;  // take a pose at Link's next draw
 bool g_in_draw = false;
@@ -1149,6 +1150,12 @@ void state_loaded() {
 
 int body_model() { return g_body_k; }
 
+// His face (eyes, brows, face, hair) is drawn before his body, in passes of joint entries (daPy_lk_c::draw, hook_027F583C
+// below), and left out of the whole entry of his body after them. A pose taken from a player's draw records that; a
+// figure made here (a cheap puppet) must leave them out too, or all twelve eyes and brows draw over each other, and the
+// face over them
+uint32_t body_shown() { return ~g_face; }
+
 void release(int i) {
     if (i >= 0 && i < kPuppets) g_puppet[i].shown = false, g_kit[i].release = true;
 }
@@ -1499,6 +1506,17 @@ extern "C" void hook_027F50F8(Cpu* c) {
     }
 }
 
+// what his face passes draw: the materials shown as they enter his root, eye and brow joints (CL_JNT_CL_EYE 0x13, _MAYU
+// 0x15; his arms, aiming the hookshot, are drawn the same way and are not of his face). Kept from draw to draw: in first
+// person or locked on he draws other things, or nothing
+static void face_pass(uint32_t model, uint32_t joint) {
+    const uint32_t data = ld32(model + j3d::mModelData), at = (joint - ld32(data + j3d::mJointNodes)) / j3d::kJoint;
+    if (data != g_face_of) g_face_of = data, g_face = 0;
+    if (at != 0 && at != 0x13 && at != 0x15) return;
+    const uint32_t mats = ld32(data + j3d::mMaterials);
+    for (uint32_t m = ld32(joint + j3d::kJointMaterial); m; m = ld32(m + j3d::kMaterialNext))
+        if (const uint32_t i = (m - mats) / j3d::kMaterial; i < 32 && ld8(shown_flag(model, i))) g_face |= 1u << i;
+}
 // J3DModel's entry of one joint's materials (027F583C, r4 the joint): Link's draw enters his face (eyes, brows, mouth over
 // his hair) this way (before his body), into its own buffers, and his arms as he aims the hookshot; each puppet's copy of
 // that model the same, but without the joint's materials its whole entry shows (a packet entered twice in one draw breaks
@@ -1506,6 +1524,7 @@ extern "C" void hook_027F50F8(Cpu* c) {
 extern "C" void hook_027F583C(Cpu* c) {
     const uint32_t model = c->r[3], joint = c->r[4];
     const int k = g_in_draw ? index_of(model) : -1;
+    if (k >= 0 && k == g_body_k) face_pass(model, joint);
     if (!g_own_char || !body_part(k)) f_027F583C_orig(c);
     if (k < 0 || k >= 64) return;
     const uint32_t r3 = c->r[3], r4 = c->r[4];
