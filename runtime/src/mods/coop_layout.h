@@ -84,6 +84,10 @@ std::string join_counts(const uint8_t* now);
 std::string seal(const std::string& m);
 bool open(std::string& m);
 
+// the card's packed save data (kCardPacked bytes at `block`: dSv_info_c::memory_to_card, no padding) as an image of
+// dSv_save_c: everything from the first padding on lies lower in the block than in the image
+constexpr size_t kCardPacked = 0x768;
+std::vector<uint8_t> unpack_card(const uint8_t* block);
 // C20: a Quest Log's dSv_save_c from a cking.sav (3 files of 0xA94 bytes, each the card's packed save data first:
 // dSv_info_c::memory_to_card, no padding, checked by its byte sum pair at +0xA8C); false: not a cking.sav or file `n`
 // (0-2) damaged

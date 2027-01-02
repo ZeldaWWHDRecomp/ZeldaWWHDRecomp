@@ -21,6 +21,7 @@
 
 #include "../editor/stage_files.h"
 #include "../platform/process.h"
+#include "../runtime.h"
 #include "../savestate.h"
 #include "guest_addr.h"
 #include "runtime.h"
@@ -170,14 +171,14 @@ const Built* by_name(const std::string& name) {
 }
 
 // the game's stages (room archives in Stage/ and the packs) and its Stage archive names, read once
-const std::set<std::string>& game_stages() {
+const std::set<std::string>& game_stages(const std::string& dir) {
     static std::set<std::string> names;
     static bool read = false;
     if (!read) {
         read = true;
-        for (const auto& [stage, rooms] : editor::game_stage_rooms(g_game_dir)) names.insert(stage);
+        for (const auto& [stage, rooms] : editor::game_stage_rooms(dir)) names.insert(stage);
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(fs::path(g_game_dir) / "content" / "Common" / "Stage", ec)) {
+        for (const auto& e : fs::directory_iterator(fs::path(dir) / "content" / "Common" / "Stage", ec)) {
             const std::string f = e.path().filename().string();
             const size_t at = f.find('_');
             if (at != std::string::npos && at > 0) names.insert(f.substr(0, at));
@@ -215,7 +216,7 @@ bool prepare(const Stage& s, const std::string& name, const std::map<std::string
              const std::string& data_dir, const std::vector<std::string>& python, const std::string& tool, std::string& why, fs::path& dir) {
     // what the player's game files must have: the template's archives, every kit room, the entrance and the
     // game rooms the exits and entries name (a missing archive stops the game)
-    if (!game_stages().count(s.template_stage)) return why = "the game has no stage " + s.template_stage, false;
+    if (!game_stages(g_game_dir).count(s.template_stage)) return why = "the game has no stage " + s.template_stage, false;
     for (const auto& r : s.rooms)
         if (!game_room(r.kit_stage.empty() ? s.template_stage : r.kit_stage, r.kit))
             return why = "the kit room " + (r.kit_stage.empty() ? s.template_stage : r.kit_stage) + " room " + std::to_string(r.kit) + " is not in the game", false;
@@ -714,7 +715,7 @@ std::map<std::string, std::string> stage_names(const std::string& mod, const std
     std::map<std::string, std::string> names;
     for (const auto& s : list) {
         const std::string name = allocate_name(mod, s.id, [&](const std::string& n) {
-            if (game_stages().count(n)) return true;
+            if (game_stages(g_game_dir).count(n)) return true;
             for (const auto& [id, other] : names)
                 if (other == n) return true;
             std::lock_guard lock(g_mutex);
@@ -921,12 +922,11 @@ bool exists(const std::string& stage) {
     if (stage.empty() || stage.size() > 7) return false;
     for (const char ch : stage)
         if (!std::isalnum((unsigned char)ch) && ch != '_') return false;  // (never a path)
-    {
-        std::lock_guard lock(g_mutex);
-        if (by_name(stage)) return true;
-    }
-    std::error_code ec;
-    return !g_game_dir.empty() && fs::is_regular_file(fs::path(g_game_dir) / "content" / "Common" / "Stage" / (stage + "_Stage.szs"), ec);
+    std::lock_guard lock(g_mutex);
+    if (by_name(stage)) return true;
+    // the game's own, loose or packed (the sea's Stage archive is in a pack). g_game_dir is only set when a mod
+    // brings stages, so without one the game's folder is the configured one
+    return game_stages(g_game_dir.empty() ? config::game_dir : g_game_dir).count(stage) != 0;
 }
 
 void hide_map_for_rebuild();

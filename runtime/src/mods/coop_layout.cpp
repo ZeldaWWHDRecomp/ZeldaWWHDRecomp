@@ -290,25 +290,30 @@ bool open(std::string& m) {
 }
 
 bool from_card(const std::vector<uint8_t>& sav, int n, std::vector<uint8_t>& save) {
-    constexpr size_t kSlot = 0xA94, kUsed = 0xA8C, kPacked = 0x768;
+    constexpr size_t kSlot = 0xA94, kUsed = 0xA8C;
     if (n < 0 || n > 2 || sav.size() < 3 * kSlot) return false;
     const uint8_t* blk = sav.data() + n * kSlot;
     uint32_t sum = 0;
     for (size_t i = 0; i < kUsed; i++) sum += blk[i];
     const uint32_t a = value(blk + kUsed, 4), b = value(blk + kUsed + 4, 4);
     if (a != sum || b != (uint32_t)(kUsed * 0xFFFFFFFFull - sum)) return false;
+    save = unpack_card(blk);
+    return true;
+}
+
+std::vector<uint8_t> unpack_card(const uint8_t* block) {
     // the card's copy has no padding: dSv_save_c's padding bytes are left 0
     struct Gap { uint16_t off, size; };
     static const Gap kGaps[] = {{sv::kBagItem + 0x18, 2}, {sv::kCollect + 13, 3}, {sv::kConfig + 5, 3}, {sv::kStatusC + 4 * 0x70, 4},
                                 {sv::kReserve + 0x50, 4}};
-    save.assign(kSaveSize, 0);
+    std::vector<uint8_t> save(kSaveSize, 0);
     size_t from = 0;
     uint16_t to = 0;
     for (const Gap& g : kGaps) {
-        memcpy(&save[to], blk + from, g.off - to);
+        memcpy(&save[to], block + from, g.off - to);
         from += g.off - to, to = (uint16_t)(g.off + g.size);
     }
-    return from == kPacked;
+    return save;  // (the last gap ends the image: kCardPacked bytes read)
 }
 
 std::vector<std::string> local_changes(const uint8_t* before, const uint8_t* after) {
