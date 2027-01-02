@@ -367,12 +367,15 @@ struct KnobAnim {
 constexpr KnobAnim kKnobAnim[2] = {{24.0f, 53.0f, 14}, {18.0f, 45.0f, 15}};
 struct Knob {
     State st;
-    uint32_t seen;
+    uint32_t id;  // the door actor's process id
     int side;
     bool past;  // logged: Link went past the doorway
 };
 std::unordered_map<uint32_t, Knob> g_knobs;
-std::unordered_map<uint32_t, uint32_t> g_first;  // knob door -> logic step it was first seen
+struct First {
+    uint32_t id, step;  // the door actor's process id, the logic step it was first seen
+};
+std::unordered_map<uint32_t, First> g_first;  // by knob door
 std::unordered_map<uint32_t, bool> g_arrived;    // knob door Link arrived through: no opening until he leaves
 struct CurvePatch {
     uint32_t fska, curve;
@@ -396,6 +399,11 @@ uint32_t find_fska(uint32_t res) {
         }
     }
     return 0;
+}
+// the actor with this process id, 0 once it is gone (on a copy of the Cpu: the door's step keeps its registers)
+uint32_t actor_by_id(const Cpu* c, uint32_t id) {
+    Cpu call = *c;
+    return guest_call(&call, GC(0x025DE50C), {id});  // fopAcM_SearchByID
 }
 uint32_t rel(uint32_t a) { return a + (uint32_t)(int32_t)ld32(a); }
 
@@ -455,7 +463,7 @@ bool knob_door_walk(Cpu* c, uint32_t door, uint32_t link, uint32_t now) {
     if (ld16(link + kLinkDemoType) != 2 || ld32(link + kLinkDemoMode) != 35 || event_mode_now() == 0) return false;
     if (now - g_start_walk_cut < 60) return false;
     auto f = g_first.find(door);
-    if (f == g_first.end() || now - f->second > kArriveSteps) return false;
+    if (f == g_first.end() || now - f->second.step > kArriveSteps) return false;
     Where w = where(door, link);
     if (std::fabs(w.along) > 160.0f || w.side > 90.0f || std::fabs(w.up) > 100.0f) return false;
     float along = w.along > 0.0f ? -kArriveAlong : kArriveAlong;
@@ -489,18 +497,19 @@ bool knob_door_walk(Cpu* c, uint32_t door, uint32_t link, uint32_t now) {
 void knob_execute(Cpu* c) {
     uint32_t door = c->r[3];
     uint32_t now = ld32(kCounter);
-    auto sn = g_seen.find(door);
-    if (sn == g_seen.end() || sn->second.kind || now - sn->second.seen > 8) {  // a door new here (or a new one at an old address)
-        g_first[door] = now;
+    auto first = g_first.find(door);
+    if (first == g_first.end() || first->second.id != proc_id(door)) {  // a door new here (or a new one at an old address)
+        g_first[door] = First{proc_id(door), now};
         g_arrived.erase(door);
         if (kLog)  // (port: where the doors are, for tests)
             LOG("[doors] knob %08X at (%.0f, %.0f, %.0f) facing (%.2f, %.2f)", door, ldf(door + kPos), ldf(door + kPos + 4),
                 ldf(door + kPos + 8), ldf(door + kVec), ldf(door + kVec + 8));
     }
     g_seen[door] = Seen{nullptr, now};
-    // doors of ours not seen for a while (another stage now): forgotten, the swing put back once none is left
+    // doors of ours whose actor is gone (another stage now): forgotten, the swing put back once none is left. A door
+    // that only does not execute (pause menu, an event) keeps its opening or closing.
     for (auto k = g_knobs.begin(); k != g_knobs.end();) {
-        if (now - k->second.seen > 8) k = g_knobs.erase(k);
+        if (actor_by_id(c, k->second.id) != k->first) k = g_knobs.erase(k);
         else ++k;
     }
     if (g_knobs.empty() && !g_swing.empty()) swing_restore();
@@ -545,7 +554,7 @@ void knob_execute(Cpu* c) {
     // (port) Link starts the stage standing at this door (the stage's start event runs as the door is first seen,
     // e.g. the doors of the Forsaken Fortress's tower): it waits until he has left once, rather than swinging open
     // behind him at once
-    if (it == g_knobs.end() && !g_arrived.count(door) && event_mode_now() != 0 && now - g_first[door] <= 3 &&
+    if (it == g_knobs.end() && !g_arrived.count(door) && event_mode_now() != 0 && now - g_first[door].step <= 3 &&
         in_zone(where(door, link), kKnobOpenAlong, kKnobOpenSide)) {
         g_arrived[door] = true;
         if (kLog) LOG("[doors] knob %08X: Link starts here; it waits until he has left", door);
@@ -580,11 +589,10 @@ void knob_execute(Cpu* c) {
         guest_call(c, kKnobOpenInit, {door, (uint32_t)front});
         swing_wide(door);
         st32(door + kKnobFrame, f32_as_u32(kKnobAnim[front].start));
-        it = g_knobs.emplace(door, Knob{kOpening, now, front, false}).first;
+        it = g_knobs.emplace(door, Knob{kOpening, proc_id(door), front, false}).first;
         if (kLog) LOG("[doors] knob %08X opening (side %d; Link %.0f along, %.0f side; room %d)", door, front, w.along, w.side, stay_no());
     }
     Knob& d = it->second;
-    d.seen = now;
     const KnobAnim& an = kKnobAnim[d.side];
     if (!d.past && std::fabs(w.along) < 30.0f && w.side < 60.0f) {
         d.past = true;
@@ -644,8 +652,9 @@ bool walk_doors_hold(uint32_t proc) {
     const uint32_t link = link_actor();
     int room = -2;
     const auto door = g_doors.find(proc);
+    const auto knob = g_knobs.find(proc);
     if (guest_ptr(link) && proc != link && ld32(proc + kActorType) == ld32(link + kActorType) &&
-        (door == g_doors.end() || door->second.id != id) && !g_knobs.count(proc))
+        (door == g_doors.end() || door->second.id != id) && (knob == g_knobs.end() || knob->second.id != id))
         room = (int8_t)ld8(proc + kCurRoom);
     return g_hold.hold(id, room, ld32(kCounter));
 }
