@@ -60,6 +60,7 @@ Copy `server/server.example.toml` to `server.toml` and edit it. The keys you'll 
 | `limits.per_ip` | 4 | Players from one address. |
 | `party.max_size` | 8 | The largest party, between 2 and 16. Players see it before they join. |
 | `party.leader_drop_ms` | 15000 | A party leader not heard from this long hands the lead to another member (one who leaves hands it on at once). Loading a place can take seconds, so keep it well above that. |
+| `party.leader_return_ms` | 60000 | After a server restart, how long the saved party leader has to come back, counted from the first member back, before the lead passes on. Games retry up to 30 s apart, so keep it above that. `0` passes it on at once. |
 | `interest.party_sea_near_radius` | 30000 | At sea, party members are shown in full (their boat too) out to this distance. |
 | `world.sea_players` | on | Sends every player's place at sea (their square, where in it, and the name shown to strangers) to everyone, for the Sea Chart. Turn it off to keep where players are private; party members still see each other. `world.sea_players_every` (30 ticks, 2 s) and `world.sea_players_cap` (256) limit it. |
 | `limits.invite_every_s` | 10 | Party invites: a player may send a whole party's worth at once (`party.max_size` - 1), then one per this many seconds. |
@@ -98,7 +99,7 @@ goes.
 - **Refusals.** A refused player is told exactly which mods are missing, not allowed, banned or the
   wrong version.
 - **Parties.** A party plays with one set of gameplay mods: its leader's. Someone with a different set
-  can't join that party; the game names the differences.
+  can't join that party; the game names the differences. The set is saved with the party over restarts.
 - **No downloads.** A server never sends mods, code or content of any kind. It only states its rules.
 
 Example: a randomizer-only server. Everyone plays the same randomized seed, with the hash standing for
@@ -278,6 +279,12 @@ Parties survive restarts in two ways:
   its progress, and members are put back in it as they sign in.
 - **From the games.** Each game re-sends the record its party leader signed. The party is rebuilt from
   the leader's claim, or from a member's signed record, and the members re-send their progress.
+
+The party keeps its leader over a restart. If other members are back first, the saved leader has
+`party.leader_return_ms` (60 s) to follow. Until then each of them plays on their own: the game lists the
+party with the others offline, there are no shared enemies and nobody can change the party's settings.
+Progress still reaches the rest of the party. When the leader is back, everyone is together again; if the
+time runs out, the member longest in the party leads.
 
 ### Docker
 

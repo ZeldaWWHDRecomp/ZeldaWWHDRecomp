@@ -96,6 +96,9 @@ struct Config {
     // a party leader silent this long is replaced (one gone is replaced at once): longer than a runner's, as a game
     // loading a stage (its first shaders compiled, an archive read) is silent for seconds and must not lose the lead
     int leader_drop_ms = 15000;
+    // after a server restart, the saved leader has this long from the first member back before the lead passes on:
+    // games retry at most 30 s apart, so leader_drop_ms would be too short
+    int leader_return_ms = 60000;
     bool keep_ip_hash = false;      // bans also keep a salted hash of the IP
 
     // parties

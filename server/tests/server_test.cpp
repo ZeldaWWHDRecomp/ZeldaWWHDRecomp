@@ -831,9 +831,12 @@ static void test_party_restart() {
             return ea && eb && ea->party.party == st.party && eb->party.party == st.party && ea->party.members.size() == 2;
         });
         CHECK(together);
+        // "leader 0" only while a game waits for the leader and sees itself alone
         for (Bot* x : both)
             for (auto& e : x->log)
-                if (e.kind == ClientEvent::kPartyState && e.party.party) CHECK(e.party.leader != 0);  // never "leader 0"
+                if (e.kind == ClientEvent::kPartyState && e.party.party && !e.party.leader)
+                    CHECK(std::count_if(e.party.members.begin(), e.party.members.end(), [](auto& m) { return m.online; }) == 1);
+        CHECK(a->last(ClientEvent::kPartyState)->party.leader == a->c.my_id());  // the saved leader leads
         a->c.ask_team_state();
         bool progress = run(s2.get(), both, 3000, [&] {
             auto* e = a->last(ClientEvent::kTeamState);
@@ -845,6 +848,115 @@ static void test_party_restart() {
         CHECK(progress);
         std::printf("party restart (%s): same party %d, progress kept %d\n", mode == 0 ? "saved team state" : "re-sent records",
                     together, progress);
+    }
+}
+
+static ModRef mref(const char* id, const char* ver, uint8_t h);
+
+// after a restart the saved leader has party.leader_return_ms to come back before the lead passes on
+static void test_party_leader_restart() {
+    enum { kReturns, kStaysAway, kLeft, kDropped, kCases };
+    const char* what[] = {"leader returns", "leader stays away", "leader had left", "leader had disconnected"};
+    for (int mode = 0; mode < kCases; ++mode) {
+        auto cfg = base_config(0);
+        cfg.team_state_file = g_dir + "/team-state-leader-test.txt";
+        std::remove(cfg.team_state_file.c_str());
+        cfg.leader_return_ms = 2000;
+        std::string why;
+        auto s = std::make_unique<server::Server>(cfg);
+        s->log = [](const std::string&) {};
+        CHECK(s->start(why));
+        cfg.port = s->port();
+        const crypto::Identity ids[3] = {crypto::Identity::generate(), crypto::Identity::generate(), crypto::Identity::generate()};
+        auto join = [&](int i, const char* mod_version) {
+            auto b = std::make_unique<Bot>();
+            ClientConfig c;
+            c.port = cfg.port;
+            c.game_data = 0x1111;
+            c.identity = ids[i];
+            c.name = i == 0 ? "lead" : i == 1 ? "second" : "third";
+            c.mods = {mref("qol", mod_version, 1)};
+            b->id = ids[i];
+            b->head.where = Where::of("sea", 1);
+            std::string w;
+            CHECK(b->c.start(c, w));
+            return b;
+        };
+        auto party = [](Bot& b) {
+            auto* e = b.last(ClientEvent::kPartyState);
+            return e ? e->party : PartyState{};
+        };
+        auto online = [&](Bot& b) {
+            PartyState p = party(b);
+            return std::count_if(p.members.begin(), p.members.end(), [](auto& m) { return m.online; });
+        };
+        {
+            auto a = join(0, "1"), b = join(1, "1"), c = join(2, "1");
+            std::vector<Bot*> all = {a.get(), b.get(), c.get()};
+            CHECK(run(s.get(), all, 5000, [&] { return a->online() && b->online() && c->online(); }));
+            for (Bot* x : {b.get(), c.get()}) {
+                uint64_t code = 0;
+                parse_friend_code(x->c.friend_code(), code);
+                a->c.party_invite(code);
+                CHECK(run(s.get(), all, 3000, [&] { return x->saw(ClientEvent::kPartyInvited); }));
+                x->c.party_accept(x->last(ClientEvent::kPartyInvited)->party_id);
+                CHECK(run(s.get(), all, 3000, [&] { return online(*x) >= 2; }));
+            }
+            run(s.get(), all, 2500);  // saved
+            if (mode == kLeft) a->c.party_leave();
+            if (mode == kDropped) a.reset(), all = {b.get(), c.get()};
+            if (mode == kLeft || mode == kDropped)
+                CHECK(run(s.get(), all, 3000, [&] { return party(*b).leader == b->c.my_id(); }));
+            run(s.get(), all, 2500);
+        }
+        s.reset();  // a clean stop: the games are gone too
+        s = std::make_unique<server::Server>(cfg);
+        s->log = [](const std::string&) {};
+        CHECK(s->start(why));
+        // the third member is back first
+        auto c = join(2, "1");
+        CHECK(run(s.get(), {c.get()}, 5000, [&] { return party(*c).party != 0; }));
+        CHECK(party(*c).leader == 0 && online(*c) == 1 && party(*c).members.size() == (mode == kLeft ? 2u : 3u));
+        const uint16_t flags = party(*c).flags;
+        c->c.party_settings(uint16_t(flags ^ kPartyFriendlyFire));  // not the leader: ignored while waiting too
+        auto settled = [&](Bot& x, int n, uint16_t lead) { return online(x) == n && party(x).leader == lead; };
+        if (mode == kLeft || mode == kDropped) {
+            // "second" was saved as the leader: it is the one waited for, and is back within the time
+            run(s.get(), {c.get()}, 500);
+            CHECK(party(*c).flags == flags && party(*c).leader == 0);
+            auto b = join(1, "1");
+            CHECK(run(s.get(), {b.get(), c.get()}, 5000,
+                      [&] { return settled(*b, 2, b->c.my_id()) && settled(*c, 2, b->c.my_id()); }));
+        } else {
+            // the party's mod set was saved: the first back does not define it
+            auto other = join(1, "2");
+            CHECK(run(s.get(), {c.get(), other.get()}, 5000, [&] { return other->saw(ClientEvent::kPartyResult); }));
+            if (auto* e = other->last(ClientEvent::kPartyResult)) CHECK(e->value == 10);
+            other.reset();
+            run(s.get(), {c.get()}, 500);
+            CHECK(party(*c).flags == flags);
+            auto b = join(1, "1");
+            std::vector<Bot*> two = {b.get(), c.get()};
+            CHECK(run(s.get(), two, 5000, [&] { return party(*b).party != 0; }));
+            CHECK(party(*b).leader == 0 && online(*b) == 1);  // two back, still each on its own
+            if (mode == kReturns) {
+                auto a = join(0, "1");
+                std::vector<Bot*> all = {a.get(), b.get(), c.get()};
+                auto led = [&] {
+                    return std::all_of(all.begin(), all.end(), [&](Bot* x) { return settled(*x, 3, a->c.my_id()); });
+                };
+                CHECK(run(s.get(), all, 5000, led));
+                run(s.get(), all, 2500);  // past the wait: the lead stays
+                CHECK(led());
+            } else {
+                // to the member longest in the party
+                run(s.get(), two, 500);
+                CHECK(party(*c).leader == 0);
+                CHECK(run(s.get(), two, 4000,
+                          [&] { return settled(*b, 2, b->c.my_id()) && settled(*c, 2, b->c.my_id()); }));
+            }
+        }
+        std::printf("party leader after a restart (%s): ok\n", what[mode]);
     }
 }
 
@@ -2023,6 +2135,7 @@ int main(int argc, char** argv) {
     if (only.empty() || only == "flood") test_flood();
     if (only.empty() || only == "upload") test_upload_limit();
     if (only.empty() || only == "partyrestart") test_party_restart();
+    if (only.empty() || only == "leaderrestart") test_party_leader_restart();
     if (only.empty() || only == "tcp") test_tcp();
     if (only.empty() || only == "mods") test_mod_rules_server();
     if (only.empty() || only == "block") test_block_mute();
