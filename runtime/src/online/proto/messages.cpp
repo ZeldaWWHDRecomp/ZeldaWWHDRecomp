@@ -37,6 +37,7 @@ void put_near(Writer& w, uint16_t id, uint32_t ms, const PoseHeader& h, const ui
 void put_mid(Writer& w, uint16_t id, uint32_t ms, const PoseHeader& h) {
     w.u16(id);
     w.u8(kTierMid);
+    put_where(w, h.where);
     s24(w, q(h.x, 1));
     s24(w, q(h.z, 1));
     int32_t y = q(h.y, 2);
@@ -72,6 +73,7 @@ bool get_pose_batch(const uint8_t* d, size_t n, std::vector<PoseEntry>& out) {
             e.blob.resize(bn);
             r.bytes(e.blob.data(), bn);
         } else if (e.tier == kTierMid) {
+            e.head.where = get_where(r);
             e.head.x = float(get_s24(r));
             e.head.z = float(get_s24(r));
             e.head.y = float(r.s16()) * 2;

@@ -12,7 +12,8 @@
 namespace online::proto {
 
 // the server protocol version; independent of the direct-UDP co-op protocol of the game's own link
-constexpr uint16_t kProtoVersion = 4;  // 2: gameplay mods in HELLO, server mod rules; 3: party size per server; 4: join key counts
+constexpr uint16_t kProtoVersion = 5;  // 2: gameplay mods in HELLO, server mod rules; 3: party size per server; 4: join key counts;
+                                       // 5: a mid pose carries its stage and room
 constexpr uint16_t kDefaultPort = 7777;
 
 // datagram budget: no datagram is larger, so nothing fragments at the IP layer on common paths

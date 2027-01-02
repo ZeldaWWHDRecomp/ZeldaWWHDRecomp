@@ -12,9 +12,9 @@ namespace online::proto {
 
 // ---- POSE_BATCH entries ----
 // near: u16 id, u8 0, u32 sender ms, PoseHeader, u16 n, blob
-// mid:  u16 id, u8 1, s24 x, s24 z, s16 y/2, u16 yaw, u16 anim, u8 frame, u8 flags, u8 boat, u16 sender ms low
+// mid:  u16 id, u8 1, Where (10 B: the place the position is in), s24 x, s24 z, s16 y/2, u16 yaw, u16 anim, u8 frame, u8 flags, u8 boat, u16 sender ms low
 // far:  u16 id, u8 2, s24 x, s24 z, u8 yaw/256, u8 flags
-constexpr size_t kMidEntryBytes = 2 + 1 + 3 + 3 + 2 + 2 + 2 + 1 + 1 + 1 + 2;  // 20
+constexpr size_t kMidEntryBytes = 2 + 1 + 10 + 3 + 3 + 2 + 2 + 2 + 1 + 1 + 1 + 2;  // 30
 constexpr size_t kFarEntryBytes = 2 + 1 + 3 + 3 + 1 + 1;                      // 11
 constexpr size_t kMarkerBytes = 6;
 
@@ -22,7 +22,7 @@ struct PoseEntry {
     uint16_t id = 0;
     Tier tier = kTierNear;
     uint32_t ms = 0;  // near: full sender ms; mid: low 16 bits only
-    PoseHeader head;  // near: exact; mid/far: rebuilt from the compact fields (stage/room not carried)
+    PoseHeader head;  // near: exact; mid/far: rebuilt from the compact fields (far: no stage/room)
     Bytes blob;       // near only
 };
 
