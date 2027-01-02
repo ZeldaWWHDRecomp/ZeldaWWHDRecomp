@@ -9,6 +9,7 @@
 #include "../portable_state.h"
 #include "coop_bounds.h"
 #include "coop_guard.h"
+#include "coop_layout.h"
 
 namespace mods::coop::guard {
 
@@ -20,8 +21,10 @@ template <class StageKnown> bool join_ok(pstate::State& s, StageKnown stage_know
     if (!room_ok(s.room) || !room_ok(s.start_room)) return why = "a room out of range", false;
     if (s.layer < -1 || s.layer > 15) return why = "a layer out of range", false;
     if (!place_ok(s.pos) || (s.has_ship && !place_ok(s.ship_pos))) return why = "a place out of the world", false;
-    if (s.savedata.size() < pstate::kSaveDataUsed) return why = "no save data", false;
-    const uint8_t* sv = s.savedata.data();
+    if (s.savedata.size() < layout::kCardPacked) return why = "no save data", false;
+    // (the save data is the card's packed block: the offsets below are dSv_save_c's, so it is unpacked first)
+    const std::vector<uint8_t> image = layout::unpack_card(s.savedata.data());
+    const uint8_t* sv = image.data();
     bool ok = bounds::count_ok(0x000, 2, sv) && bounds::count_ok(0x012, 1, sv + 0x012) && bounds::count_ok(0x013, 1, sv + 0x013);
     for (uint16_t o = 0x06E; o <= 0x070; o++) ok &= bounds::count_ok(o, 1, sv + o);
     for (uint16_t st = 0; st < bounds::kStages; st++) {
@@ -29,7 +32,7 @@ template <class StageKnown> bool join_ok(pstate::State& s, StageKnown stage_know
         ok &= bounds::count_ok(o, 1, sv + o);
     }
     if (!ok) return why = "save data out of the game's ranges", false;
-    bool emptied = false;
+    bool emptied = false;  // (written back into the block: the item bytes lie before its first missing padding)
     auto empty_bad = [&](uint16_t o) {
         if (sv[o] != bounds::kNone && !bounds::item_ok(o, sv[o])) s.savedata[o] = bounds::kNone, emptied = true;
     };

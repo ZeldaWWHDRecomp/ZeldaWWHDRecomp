@@ -142,6 +142,28 @@ int main() {
     CHECK(!guard::join_ok(t, known, why));
     t = s, t.savedata[bounds::kInventory] = 0x99;
     CHECK(guard::join_ok(t, known, why) && t.savedata[bounds::kInventory] == 0xFF && pstate::savedata_checksum_ok(t.savedata));
+    // a packed save as the game writes it: the card block has no padding, so stage 2's small keys' image offset holds
+    // another stage's switches there (all set here: 0xFF, which is no key count)
+    {
+        std::vector<uint8_t> image(layout::kSaveSize, 0);
+        image[layout::memory(3, layout::sv::kKeyNum)] = 2;
+        for (int i = 0; i < 16; i++) image[layout::memory(3, layout::sv::kSwitch) + i] = 0xFF;
+        // packed as memory_to_card does: the padding left out
+        const uint16_t gaps[][2] = {{0x08E, 2}, {0x0C1, 3}, {0x1A9, 3}, {0x37C, 4}, {0x774, 4}};
+        std::vector<uint8_t> block;
+        uint16_t at = 0;
+        for (const auto& g : gaps) block.insert(block.end(), image.begin() + at, image.begin() + g[0]), at = g[0] + g[1];
+        CHECK(block.size() == layout::kCardPacked && layout::unpack_card(block.data()) == image);
+        CHECK(block[layout::memory(2, layout::sv::kKeyNum)] == 0xFF);
+        pstate::State u = s;
+        std::copy(block.begin(), block.end(), u.savedata.begin());
+        for (int i = 0; i < bounds::kInventorySlots; i++) u.savedata[bounds::kInventory + i] = 0xFF;
+        for (int i = 0; i < 3; i++) u.savedata[bounds::kSelectEquip + i] = 0xFF;
+        pstate::seal_savedata(u.savedata);
+        CHECK(guard::join_ok(u, known, why));
+        u.savedata[layout::memory(3, layout::sv::kKeyNum) - 12] = 16;  // (stage 3's keys in the block: 12 bytes lower)
+        CHECK(!guard::join_ok(u, known, why));
+    }
 
     // who may join
     auto ip = [](int a, int b, int c, int d) { return (uint32_t)a << 24 | (uint32_t)b << 16 | (uint32_t)c << 8 | (uint32_t)d; };
