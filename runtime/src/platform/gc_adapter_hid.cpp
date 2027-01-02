@@ -92,6 +92,7 @@ float TriggerAxis::read(int value) {
 bool Port::feed(const Raw& r, const AxisRange& range, int index) {
     const bool was = listed(index);
     raw = r;
+    fresh = 0;
     if (r.blank) {  // nothing plugged into this port (or it was unplugged): forget the calibration
         calibrated = used = false;
         vlx = vly = vcx = vcy = vla = vra = 0;
@@ -110,6 +111,9 @@ bool Port::feed(const Raw& r, const AxisRange& range, int index) {
     vlx = lx.read(r.lx); vly = ly.read(r.ly);
     vcx = cx.read(r.cx); vcy = cy.read(r.cy);
     vla = la.read(r.la); vra = ra.read(r.ra);
+    const float toward[8] = {vly, -vly, -vlx, vlx, vcy, -vcy, -vcx, vcx};
+    for (int i = 0; i < 8; i++)
+        if (toward[i] > kPushed && !(pushed & 1 << i)) pushed |= 1 << i, fresh |= 1 << i;
     used |= r.a || r.b || r.x || r.y || r.z || r.l || r.r || r.start || r.up || r.down || r.left || r.right ||
             std::fabs(vlx) > 0.5f || std::fabs(vly) > 0.5f || std::fabs(vcx) > 0.5f || std::fabs(vcy) > 0.5f ||
             vla > 0.5f || vra > 0.5f;
@@ -162,6 +166,12 @@ bool DumpLimiter::allow(uint64_t now) {
     last_ms = now;
     ++lines;
     return true;
+}
+
+const char* push_name(int bit) {
+    static const char* const names[8] = {"left stick up", "left stick down", "left stick left", "left stick right",
+                                         "C-stick up", "C-stick down", "C-stick left", "C-stick right"};
+    return bit >= 0 && bit < 8 ? names[bit] : "?";
 }
 
 std::string hex(const uint8_t* data, size_t len) {

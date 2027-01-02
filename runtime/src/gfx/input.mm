@@ -403,6 +403,12 @@ static void io_report(void* ctx, IOReturn r, void*, IOHIDReportType, uint32_t re
         p->odd_report_logged = true;
         return;
     }
+    // the first push of each stick each way, in every log (#556: which way up reads on an adapter we don't have)
+    const gc_adapter_hid::Port& pad = p->gc.ports[port];
+    for (int i = 0; i < 8; i++)
+        if (pad.fresh & 1 << i)
+            LOG("[input] GameCube adapter (port %d): %s, report %s", port + 1, gc_adapter_hid::push_name(i),
+                gc_adapter_hid::hex(report, (size_t)len).c_str());
     if (changed) {
         LOG("[input] GameCube adapter %s: %s", p->gc.ports[port].listed(port) ? "controller connected" : "controller disconnected",
             io_port_name(p, port).c_str());
