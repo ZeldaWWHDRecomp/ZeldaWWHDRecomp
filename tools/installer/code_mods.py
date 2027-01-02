@@ -314,15 +314,16 @@ def rebuild(setup, ctx, hooks, status_file=None, cancel_file=None):
             atomic_json(work / 'ready.json', record)
             check()
             # Completed outputs only; caches remain small enough to keep both modes.
-            shutil.rmtree(setup.longpath(work / 'gen'))
-            shutil.rmtree(setup.longpath(work / 'obj'))
+            # Windows can still hold them (a sync program, a virus scanner): the game is built either way
+            remove_scratch(setup, work / 'gen')
+            remove_scratch(setup, work / 'obj')
             archive = work / 'libgamecode.a'
             if archive.exists():
                 archive.unlink()
             cache.parent.mkdir(parents=True, exist_ok=True)
             if cache.exists():
                 shutil.rmtree(setup.longpath(cache))
-            os.replace(setup.longpath(work), setup.longpath(cache))
+            setup.replace_retrying(setup.longpath(work), setup.longpath(cache))
             work = None
         check()
         decomp = rebuild_decomp(setup, ctx, tc, hooks, progress)
@@ -345,6 +346,22 @@ def rebuild(setup, ctx, hooks, status_file=None, cancel_file=None):
         if work:
             shutil.rmtree(setup.longpath(work), ignore_errors=True)
         lock.close()
+
+
+def remove_scratch(setup, path, waits=(0.5, 1, 2, 4)):
+    """Delete a finished build's temporary folder, trying again while something holds it; a folder that stays is
+    only logged, never a failed build."""
+    for wait in (*waits, None):
+        try:
+            shutil.rmtree(setup.longpath(path))
+            return
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            if wait is None:
+                setup.LOG.write('left %s behind: %s' % (path, e))
+                return
+            time.sleep(wait)
 
 
 def decomp_only(setup, data):
