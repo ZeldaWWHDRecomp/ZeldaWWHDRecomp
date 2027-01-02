@@ -38,6 +38,8 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Online server: the party keeps its leader over a restart** (#1209). The previous leader has a minute to come
+  back before the role passes on, and the party's mod list is kept.
 - **Online co-op: the nearest players are the ones drawn** (#1206). In a crowd larger than a game shows, players
   next to you could be invisible while distant ones were drawn.
 - **Online co-op, Stay together: losing the host** (#1208) now returns every guest to the title, and a guest brought
