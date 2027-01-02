@@ -74,6 +74,9 @@ struct Port {
     StickAxis lx, ly, cx, cy;
     TriggerAxis la, ra;
     float vlx = 0, vly = 0, vcx = 0, vcy = 0, vla = 0, vra = 0;  // the latest calibrated values
+    // The stick directions pushed past kPushed since the program started (one bit each, push_name), and those the
+    // last report added: the host logs these once, so an ordinary log shows which way each stick reads (#556)
+    uint8_t pushed = 0, fresh = 0;
     // Feed a decoded report; true when the port's listed state changed (it appeared or went away).
     bool feed(const Raw& r, const AxisRange& range, int index);
     bool listed(int index) const { return calibrated && (index == 0 || used); }
@@ -99,6 +102,9 @@ void port_values(const Port& p, float* values);
 // decides: the adapter's product string, else (with no extended profile) a GameCube name.
 bool shadows(std::string_view gc_vendor_name, std::string_view gc_category, bool extended_profile,
              std::string_view adapter_product);
+
+constexpr float kPushed = 0.7f;
+const char* push_name(int bit);  // 0..7: "left stick up" ...
 
 // WWHD_HID_DUMP: one raw-value line per change at most every min_interval_ms, max_lines in all, so
 // the log stays readable when a reporter sends it.

@@ -181,6 +181,23 @@ static void test_triggers() {
     CHECK(values(a, 0)[kPadLT] == 0.f);
 }
 
+static void test_first_push() {
+    Adapter a;
+    feed(a, new_fw({}));
+    CHECK(a.ports[0].fresh == 0);
+    PadBytes p; p.ly = 0x80 + 88;  // control stick up
+    feed(a, new_fw(p));
+    CHECK(a.ports[0].fresh == 1 << 0 && std::string(push_name(0)) == "left stick up");
+    feed(a, new_fw(p));  // held: told once
+    CHECK(a.ports[0].fresh == 0);
+    feed(a, new_fw({}));
+    feed(a, new_fw(p));  // again later: still once
+    CHECK(a.ports[0].fresh == 0);
+    p = {}; p.cy = 0x80 - 88;  // C-stick down
+    feed(a, new_fw(p));
+    CHECK(a.ports[0].fresh == 1 << 5 && std::string(push_name(5)) == "C-stick down");
+}
+
 static void test_ports() {
     Adapter a;
     bool changed = false;
@@ -276,6 +293,7 @@ int main() {
     test_stick_directions();
     test_calibration();
     test_triggers();
+    test_first_push();
     test_ports();
     test_signed_range();
     test_gamecube_layout();
