@@ -92,13 +92,14 @@ struct Kind {
     uint32_t stop;    // dDoor_stop_c (+4 mOffsY, +8 m8: bars down on Link's side)
     uint32_t action;  // the actor's action (0 init, 1 wait, 2 bars closing, 3 event)
     uint32_t amount;  // how far the door is open (0 shut)
+    uint32_t bgw;     // its collision (dBgW*; the first word: 0x100 or more = not registered)
     uint8_t boss_type;
     bool hkyo;  // door10's light-sensitive bars (mHkyo.m11 at 0x4E1)
 };
 const Kind kDoor10{"door10", GC(0x021262D8), GC(0x0212662C), GC(0x0212673C), GC(0x02126334), GC(0x021267A8), GC(0x0212683C),
-                   GC(0x02126594), 0x424, 0x4C4, 0x4EC, 0x4F0, 1, true};
+                   GC(0x02126594), 0x424, 0x4C4, 0x4EC, 0x4F0, 0x4E8, 1, true};
 const Kind kDoor12{"door12", GC(0x02128430), GC(0x021287A0), GC(0x021288E0), GC(0x0212848C), GC(0x02128974), GC(0x021289EC),
-                   GC(0x02128708), 0x400, 0x4A0, 0x4AC, 0x4B4, 3, false};
+                   GC(0x02128708), 0x400, 0x4A0, 0x4AC, 0x4B4, 0x3FC, 3, false};
 const uint32_t kStopCloseInit = GC(0x0252BB9C);  // dDoor_stop_c::closeInit
 const uint32_t kStayNo = GD(0x1047E6C8);
 const uint32_t kRoomStatus = GD(0x1047E8E8);
@@ -112,7 +113,7 @@ constexpr uint32_t kLinkKeepGrab = 0x65A0;  // daPy_lk_c::mActorKeepGrab {proces
 enum State { kOpening, kOpen, kClosing };
 struct Door {
     State st;
-    uint32_t seen;  // logic step of its last execute
+    uint32_t id;  // the door actor's process id: another actor at the same address is another door
 };
 std::unordered_map<uint32_t, Door> g_doors;
 // the doors seen executing (for fopAcM_orderDoorEvent: which kind its partner is), by logic step
@@ -150,6 +151,12 @@ Where where(uint32_t door, uint32_t link) {
     float along = dx * vx + dz * vz;
     float side = std::fabs(dx * vz - dz * vx);
     return {along, side, dy};
+}
+uint32_t proc_id(uint32_t proc) { return ld32(proc + 4); }  // base_process_class::mBsPcId
+// closeInit registers the door's collision and halts the game when it is registered already
+bool collision_in(uint32_t door, const Kind& k) {
+    const uint32_t w = ld32(door + k.bgw);
+    return guest_ptr(w) && ld32(w) < 0x100;
 }
 bool in_zone(const Where& w, float along, float side) {
     return std::fabs(w.along) < along && w.side < side && w.up > kLowY && w.up < kHighY;
@@ -190,7 +197,8 @@ void door_execute(Cpu* c, const Kind& k, void (*orig)(Cpu*)) {
             (ld16(door + kHomeAngleX) >> 6) & 0x3F);
     g_seen[door] = Seen{&k, now};
     auto it = g_doors.find(door);
-    if (it != g_doors.end() && now - it->second.seen > 8) {  // a door from another scene (or a loaded state)
+    // Kept however long the door does not execute (pause menu, an event): its opening or closing goes on afterwards.
+    if (it != g_doors.end() && it->second.id != proc_id(door)) {  // a door from another scene
         g_doors.erase(it);
         it = g_doors.end();
     }
@@ -221,20 +229,19 @@ void door_execute(Cpu* c, const Kind& k, void (*orig)(Cpu*)) {
             orig(c);
             return;
         }
-        if (left_open) {
-            it = g_doors.emplace(door, Door{kOpen, now}).first;
+        if (left_open) {  // a state saved mid-cycle: closing (the collision back already) or still open
+            it = g_doors.emplace(door, Door{collision_in(door, k) ? kClosing : kOpen, proc_id(door)}).first;
             if (kLog) LOG("[doors] %s %08X found open: walk-through", k.name, door);
         } else {
             st8(door + kFront, (uint8_t)front);
             uint16_t ax = ld16(door + kHomeAngleX);
             hold_far_room(front == 0 ? (ax >> 6) & 0x3F : ax & 0x3F);
             guest_call(c, k.open_init, {door});
-            it = g_doors.emplace(door, Door{kOpening, now}).first;
+            it = g_doors.emplace(door, Door{kOpening, proc_id(door)}).first;
             if (kLog) LOG("[doors] %s %08X opening (Link %.0f along, %.0f side; room %d)", k.name, door, w.along, w.side, stay_no());
         }
     }
     Door& d = it->second;
-    d.seen = now;
     switch (d.st) {
         case kOpening:
             for (int i = 0; i < 2; i++) {
@@ -629,15 +636,16 @@ bool g_wrap_ready = false;
 // fpcM_Execute's hook (game_hooks.cpp), before a process runs: true = it waits this step (a new actor of a room just
 // shown by a walk-through opening; walk_doors_hold.h)
 bool walk_doors_hold(uint32_t proc) {
-    const uint32_t id = ld32(proc + 4);  // base_process_class::mBsPcId
+    const uint32_t id = proc_id(proc);
     if (g_hold.room() < 0) {
         g_hold.hold(id, -2, 0);  // (only notes the highest process id)
         return false;
     }
     const uint32_t link = link_actor();
     int room = -2;
-    if (guest_ptr(link) && proc != link && ld32(proc + kActorType) == ld32(link + kActorType) && !g_doors.count(proc) &&
-        !g_knobs.count(proc))
+    const auto door = g_doors.find(proc);
+    if (guest_ptr(link) && proc != link && ld32(proc + kActorType) == ld32(link + kActorType) &&
+        (door == g_doors.end() || door->second.id != id) && !g_knobs.count(proc))
         room = (int8_t)ld8(proc + kCurRoom);
     return g_hold.hold(id, room, ld32(kCounter));
 }
