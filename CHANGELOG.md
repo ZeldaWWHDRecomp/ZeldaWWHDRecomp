@@ -38,6 +38,10 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Online co-op: the nearest players are the ones drawn** (#1206). In a crowd larger than a game shows, players
+  next to you could be invisible while distant ones were drawn.
+- **Online co-op, Stay together: losing the host** (#1208) now returns every guest to the title, and a guest brought
+  back beside the host no longer falls over and over, losing health.
 - **Online co-op: "Stay together" works again** (#1205). Guests could not load the host's world, so nobody was
   asked at doors or brought along. Switching it on after friends have joined now works too.
 - **Online co-op keeps shared progress** (#1204). Loading an older save no longer removes your partner's progress,
