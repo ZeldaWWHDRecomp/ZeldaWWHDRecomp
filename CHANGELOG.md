@@ -38,6 +38,8 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Online co-op: "Stay together" works again** (#1205). Guests could not load the host's world, so nobody was
+  asked at doors or brought along. Switching it on after friends have joined now works too.
 - **Online co-op keeps shared progress** (#1204). Loading an older save no longer removes your partner's progress,
   joining no longer wipes small keys, and bow, picto box, sail, sword and shield upgrades are shared. Both players
   and the server need the new version. Still open: heart pieces each player found while apart can count one short.
