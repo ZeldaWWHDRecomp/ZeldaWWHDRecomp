@@ -68,7 +68,13 @@ bool Server::start(std::string& why) {
 #else
     bool reuse = workers_ > 1;
 #endif
-    if (!sock_.open(cfg_.bind, cfg_.port, why, reuse)) return false;
+    // TCP listens on the UDP port's number. With port 0 (any free one, as the tests use) that number can be taken for
+    // TCP: then another one is picked
+    for (int attempt = 0;; ++attempt) {
+        if (!sock_.open(cfg_.bind, cfg_.port, why, reuse)) return false;
+        if (!cfg_.tcp || tcp_listen_.open(cfg_.bind, sock_.local_port(), why)) break;
+        if (cfg_.port != 0 || attempt >= 15) return false;
+    }
     sock_.set_buffers(8 << 20);
     pool_start();
     for (int i = 1; reuse && i < workers_; ++i) {
@@ -81,7 +87,6 @@ bool Server::start(std::string& why) {
     load_bans();
     load_chat_mutes();
     load_team_states();
-    if (cfg_.tcp && !tcp_listen_.open(cfg_.bind, sock_.local_port(), why)) return false;
     if (cfg_.worker) cfg_.admin_socket.clear();  // the coordinator's admin socket runs the workers too
     if (!open_admin(why)) return false;
     if (linked() && !open_link(why)) return false;
