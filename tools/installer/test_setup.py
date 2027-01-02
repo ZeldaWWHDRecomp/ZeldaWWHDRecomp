@@ -1520,8 +1520,10 @@ class CodeModsBuild(unittest.TestCase):
                                   state=lambda: {})
             ui = mock.Mock(interactive=True)
             ui.yesno.side_effect = lambda question, default: default
-            self.assertFalse(setup.setup_code_mods(ctx, ui))
-            ui.yesno.assert_called_with("Build with code-mod support?", False)
+            for new_default in (True, False):  # Windows and macOS; elsewhere
+                with mock.patch.object(setup, "NEW_INSTALL_CODE_MODS", new_default):
+                    self.assertIs(setup.setup_code_mods(ctx, ui), new_default)
+                    ui.yesno.assert_called_with("Build with code-mod support?", new_default)
             Path(d, "code-mods-active.json").write_text(json.dumps({"state": "ready", "hooks": True}))
             self.assertTrue(setup.setup_code_mods(ctx, ui))
             ui.yesno.assert_called_with("Build with code-mod support?", True)

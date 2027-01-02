@@ -750,7 +750,8 @@ Mods are managed in the game: **Settings (F1) → Mods**.
   code itself is not translated again.
 - Mods hook or replace game functions at runtime, use the game's own data and objects, can draw on screen (HUD
   API) and use host services. Content mods (file replacements) and settings presets need no code.
-- Code-mod support is off until a code mod is switched on; the first time, the game is rebuilt once (a few
+- New Windows and macOS installs have code-mod support built in by setup. Elsewhere it is off until a code mod is
+  switched on; the first time, the game is rebuilt once (a few
   minutes).
 - Mods contain no game code or game files; anything they need from the game is read from your own copy, on your
   machine.

@@ -36,7 +36,8 @@ supported.
 
 ## For players: enabling code mods
 
-Code-mod support is **off** by default. Content replacements, settings presets, Cemu
+Setup builds code-mod support by default on new Windows and macOS installs (an update keeps your
+earlier choice); on Linux and Android it is **off** by default. Content replacements, settings presets, Cemu
 graphics packs and Native SDK v1 mods don't need it.
 
 The simplest way: switch the code mod on in **Settings (F1) → Mods**. Its review says that
