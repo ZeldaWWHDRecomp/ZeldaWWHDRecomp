@@ -645,6 +645,9 @@ Bytes Server::encode_party(const Party& p) const {
     put_team_fields(w, p.team.all());
     w.u8(p.mods_set ? 1 : 0);
     put_mod_refs(w, p.mods);
+    // the wait for the leader after a restart: how long it has run (the workers' clocks differ)
+    w.u8(p.leader_awaited ? 1 : 0);
+    w.u32(p.awaited_since ? std::max<uint32_t>(monotonic_ms() - p.awaited_since, 1) : 0);
     return b;
 }
 
@@ -667,6 +670,10 @@ bool Server::decode_party(const uint8_t* d, size_t n, Party& p) const {
     if (r.left()) {
         p.mods_set = r.u8() != 0;
         if (!get_mod_refs(r, p.mods)) return false;
+    }
+    if (r.left()) {
+        p.leader_awaited = r.u8() != 0;
+        if (uint32_t ran = r.u32()) p.awaited_since = std::max<uint32_t>(monotonic_ms() - ran, 1);
     }
     if (!r.done()) return false;
     for (auto& x : f) p.team.fields[x.offset] = x;

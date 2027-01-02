@@ -127,9 +127,17 @@ void Server::party_send_state(Party& p) {
         if (kh == p.leader) st.leader = m.id;
         st.members.push_back(std::move(m));
     }
-    Bytes b = encode_party_state(st);
-    for (uint64_t kh : p.members)
-        if (Session* t = online_member(kh)) t->chan.send_reliable(kMsgPartyState, b);
+    for (uint64_t kh : p.members) {
+        Session* t = online_member(kh);
+        if (!t) continue;
+        PartyState mine = st;
+        // while a restarted party waits for its leader, each game sees only itself online: it plays on its own (no
+        // acting leader, so no host whose world it would lose again when the leader is back)
+        if (p.leader_awaited)
+            for (PartyMember& m : mine.members)
+                if (m.key_hash != kh) m.id = 0, m.online = false;
+        t->chan.send_reliable(kMsgPartyState, encode_party_state(mine));
+    }
 }
 
 void Server::party_send_team(Party& p, Session& to) {
@@ -159,7 +167,11 @@ void Server::party_join(Party& p, Session& s, uint32_t now) {
     // (not while the leader is on its way here with the party: a handover between workers keeps the leader)
     bool leader_coming = std::any_of(tickets_.begin(), tickets_.end(),
                                      [&](const auto& t) { return t.second.who.key_hash == p.leader; });
-    if (!online_member(p.leader) && !leader_coming)
+    // (after a restart the saved leader is waited for instead, party_elect_leader ends that)
+    if (p.leader_awaited) {
+        if (s.key_hash == p.leader) p.leader_awaited = false;
+        else if (!p.awaited_since) p.awaited_since = now ? now : 1;
+    } else if (!online_member(p.leader) && !leader_coming)
         for (uint64_t kh : p.members)
             if (online_member(kh)) {
                 p.leader = kh;
@@ -215,11 +227,13 @@ void Server::party_member_offline(Session& s, uint32_t now) {
             for (uint64_t kh : p->members)
                 if (kh != s.key_hash && online_member(kh)) {
                     p->leader = kh;
+                    team_dirty_ = true;  // (the saved leader is who a restart waits for)
                     break;
                 }
     }
     if (!any) {
         p->empty_since = now ? now : 1;
+        p->awaited_since = 0;  // (the next member back starts the wait anew)
         if (linked() && me_ > 0) {
             // nobody online: the coordinator keeps the last known team state (members come back through it)
             link_send(0, kLPartyPark, encode_party(*p));
@@ -275,6 +289,7 @@ void Server::party_restore(Session& s, Reader& r, uint32_t now) {
         p.issued = rec.issued;
         p.members = rec.members;
         p.empty_since = 0;
+        p.leader_awaited = s.key_hash != p.leader && !online_member(p.leader);
         for (uint64_t kh : p.members) party_by_key_[kh] = p.id;
         it = parties_.emplace(p.id, std::move(p)).first;
         log("party " + std::to_string(rec.party) + " rebuilt from its record after a restart");
@@ -482,7 +497,7 @@ void Server::party_progress(Session& s, Reader& r) {
 void Server::party_where_tick(uint32_t now) {
     (void)now;
     for (auto& [pid, p] : parties_) {
-        if (p.empty_since) continue;
+        if (p.empty_since || p.leader_awaited) continue;
         Bytes b;
         Writer w(b);
         int n = 0;
@@ -521,9 +536,13 @@ void Server::party_elect_leader(Party& p, uint32_t now) {
     // the leader is on its way here (a handover between workers): it stays the leader
     if (std::any_of(tickets_.begin(), tickets_.end(), [&](const auto& t) { return t.second.who.key_hash == p.leader; }))
         return;
+    // after a restart: the saved leader's time to come back
+    if (p.leader_awaited && p.awaited_since && now - p.awaited_since < uint32_t(std::max(cfg_.leader_return_ms, 0))) return;
     for (uint64_t kh : p.members)
         if (kh != p.leader && present(kh)) {
             p.leader = kh;
+            p.leader_awaited = false;
+            team_dirty_ = true;
             party_send_state(p);
             return;
         }
@@ -533,6 +552,7 @@ void Server::runners_tick(uint32_t now) {
     for (auto& [pid, p] : parties_) {
         if (p.empty_since) continue;
         party_elect_leader(p, now);
+        if (p.leader_awaited) continue;  // (each plays on its own: no shared enemies yet)
         // places with present members, in arrival order
         std::map<PartyPlace, std::vector<std::pair<uint32_t, uint64_t>>> places;
         bool runner_anywhere = false;
@@ -625,6 +645,14 @@ void Server::save_team_states() {
         }
         std::fprintf(f, "V %u\n", p.team.version);
         std::fprintf(f, "I %u\n", p.issued);
+        if (p.mods_set) {
+            Bytes b;
+            Writer w(b);
+            put_mod_refs(w, p.mods);
+            std::fprintf(f, "M ");
+            for (uint8_t c : b) std::fprintf(f, "%02x", c);
+            std::fprintf(f, "\n");
+        }
     }
     std::fclose(f);
     std::rename(tmp.c_str(), cfg_.team_state_file.c_str());
@@ -659,6 +687,7 @@ void Server::load_team_states() {
                 continue;
             }
             p.empty_since = now;
+            p.leader_awaited = true;
             next_party_ = std::max(next_party_, p.id + 1);
             for (uint64_t kh : p.members) party_by_key_[kh] = p.id;
             cur = &(parties_[p.id] = std::move(p));
@@ -683,6 +712,15 @@ void Server::load_team_states() {
             ls >> cur->team.version;
         } else if (k == 'I' && cur) {
             ls >> cur->issued;
+        } else if (k == 'M' && cur) {
+            std::string hex;
+            ls >> hex;
+            if (hex.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) continue;
+            Bytes b;
+            for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back(uint8_t(std::stoi(hex.substr(i, 2), nullptr, 16)));
+            Reader r(b.data(), b.size());
+            std::vector<ModRef> mods;
+            if (get_mod_refs(r, mods) && r.done()) cur->mods = std::move(mods), cur->mods_set = true;
         }
     }
 }

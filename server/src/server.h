@@ -229,6 +229,9 @@ struct Party {
     uint32_t issued = 0;               // the newest leader record seen (party restore)
     std::vector<proto::ModRef> mods;   // the party's mod set: its leader's
     bool mods_set = false;
+    // back after a restart with its leader still away: kept for them party.leader_return_ms from the first member back
+    bool leader_awaited = false;
+    uint32_t awaited_since = 0;        // ms; 0 while no member is back
     struct Invite {
         uint64_t to;
         uint32_t at;
