@@ -21,6 +21,7 @@ const char* refusal_text(Refusal r) {
         case Refusal::kMalformed: return "malformed request";
         case Refusal::kShuttingDown: return "the server is shutting down";
         case Refusal::kKicked: return "you were removed from the server";
+        case Refusal::kMods: return "your gameplay mods do not match this server's rules";
     }
     return "refused";
 }
