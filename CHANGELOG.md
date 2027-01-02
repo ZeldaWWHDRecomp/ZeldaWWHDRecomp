@@ -38,6 +38,10 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Quick doors on "Walk through": no more crash when you pause while a door is closing** (#1211, #1195), and house
+  doors no longer stay hanging open.
+- **Online co-op: other players farther away have normal eyes again, and show in the right area after a warp**
+  (#1212). Online servers need updating for this (protocol 5).
 - **Online co-op counts every heart piece both players found** (#1210), and repairs saves that came up short. Three
   letter rewards, the barrel game and the squid battle can now be claimed once per party, like chests.
 - **Online server: the party keeps its leader over a restart** (#1209). The previous leader has a minute to come
