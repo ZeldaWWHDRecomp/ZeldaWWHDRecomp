@@ -37,7 +37,7 @@ jobs:
 
       - name: Build Metal runtime and memo test
         run: |
-          cmake --build build/macos --target wwhd metal_memo_test coop_net_test coop_guard_test coop_fuzz_test coop_layout_test coop_emotes_test \
+          cmake --build build/macos --target wwhd metal_memo_test coop_net_test coop_guard_test coop_fuzz_test coop_layout_test coop_slots_test coop_emotes_test \
             coop_modset_test coop_tiers_test coop_pvp_test coop_block_test coop_looks_test coop_chat_test coop_servers_test coop_names_test
 
       - name: Unit tests
