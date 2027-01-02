@@ -134,6 +134,13 @@ void activate(Files files){
     auto next=files.empty()?nullptr:std::make_shared<const Files>(std::move(files));
     std::lock_guard guard(active_mutex);active_files=next;present.store(next!=nullptr,std::memory_order_release);
 }
+bool replaces_places(){
+    if(!present.load(std::memory_order_acquire))return false;
+    auto files=current();if(!files)return false;
+    for(const auto& f:*files)
+        if(f.first.starts_with("common/stage/")||(f.first.starts_with("common/pack/")&&f.first.find("szs_permanent")!=std::string::npos))return true;
+    return false;
+}
 std::string replacement(const std::string& guest,const std::string& mode){
     if(!present.load(std::memory_order_acquire))return {};
     auto files=current();if(!files)return {};

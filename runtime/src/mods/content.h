@@ -17,4 +17,6 @@ Files index(const std::filesystem::path& directory, bool allow_empty_world = fal
 // Called once before guest execution. Never swap resources during a session.
 void activate(Files files);
 std::string replacement(const std::string& guest, const std::string& mode="rb");
+// Whether the active files replace stages (what is placed where): any file under Common/Stage, or a stage pack
+bool replaces_places();
 }

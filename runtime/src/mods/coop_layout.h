@@ -46,8 +46,9 @@ constexpr uint16_t event_byte(uint16_t flag) { return (uint16_t)(sv::kEvent + (f
 
 // the union merge (Anchor's way, DESIGN.md Q6): kBits only the changed bits (a join's team state: set bits only),
 // kMax the larger, kFill only where this game has none (0xFF) or the same kind's better one, kSet as it comes (a shared
-// count: small keys; at a join the higher, join_counts), kBottle a new bottle as an empty one
-enum Mode : uint8_t { kBits, kSet, kMax, kBottle, kFill };
+// count: small keys; at a join the higher, join_counts), kBottle a new bottle as an empty one, kDone an event register
+// that says a heart reward was got: taken only as "got", where this game's says not yet
+enum Mode : uint8_t { kBits, kSet, kMax, kBottle, kFill, kDone };
 struct Field { uint16_t off, size; Mode mode; const char* name; };
 // mask 0xFF: whole bytes (never inside a shared field); other masks: bits inside a shared bit field
 struct Local { uint16_t off, size; uint8_t mask; const char* why; };
@@ -63,6 +64,12 @@ std::string name_of(uint16_t off);
 // the merge a server's team store gives the shared field at off..off+size (X3): 0 bits (OR), 1 a larger value, 2 filled
 // where empty; -1 for none it keeps (local, or a count as it comes: small keys)
 int store_mode(uint16_t off, uint8_t size);
+
+// the max life (quarter hearts) that the heart pieces and containers recorded in the image add up to, from Link's three
+// hearts: never more than the game gave for them, so a lower bound to raise max life to after a union merge (two
+// players' different pieces). `pieces` (0-44) and `containers` (0-6): the counts, if wanted. Holds for the unchanged
+// game's item places only (no randomizer, no mod that moves items)
+uint16_t max_life_floor(const uint8_t* save, int* pieces = nullptr, int* containers = nullptr);
 
 // net::kProgress messages: records {u16 offset (little end), u8 size, the value, and for bit fields the changed bits}.
 // Another game's message into the image `save` (kSaveSize bytes), each record by its field's mode, local bits left

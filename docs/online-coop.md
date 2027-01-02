@@ -143,6 +143,12 @@ To give any copy one controller without the button: **Settings > Controls > Use 
 - **The story and items:** story events, chests, switches, pickups, small keys and dungeon items,
   sunken treasure, items, songs, pearls, the Triforce, charts and maps, heart containers and bag
   sizes. A chest or door another player opens in a room you are in opens for you too.
+- **Heart pieces:** when two players found different pieces or containers apart, both get the max life
+  for all of them: it is raised, about ten seconds after they are together, to what the recorded pieces add up to, and
+  never lowered. For this, three side-quest rewards are shared too: once one of you read the letter from Baito's
+  mother, Hoskit's girlfriend or Komali's father, or won Salvatore's barrel game or the squid battle, the others have
+  had that reward as well. With a randomizer, a mod that replaces stages or a gameplay mod package, max life is not
+  worked out this way: the larger of the players' is taken.
 - **Monsters:** the monsters placed in a place are run by one player's game; everyone's hits count,
   and a monster killed stays dead while someone is in that place.
 - **The time of day and the weather at sea** follow your party's leader. When you are somewhere the game lets
