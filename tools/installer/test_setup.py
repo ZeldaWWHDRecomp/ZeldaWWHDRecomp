@@ -4073,5 +4073,22 @@ class GameCubeSaveImport(unittest.TestCase):
                 self.assertIn("Warning", setup.import_save("hd", old, tmp, replace=True))
 
 
+class CodeBuildCleanup(unittest.TestCase):
+    """a finished code build is kept when Windows refuses to delete its temporary folders"""
+
+    def remove(self, results):
+        import code_mods
+        with mock.patch.object(code_mods.shutil, "rmtree", side_effect=results) as rm, \
+             mock.patch.object(code_mods.time, "sleep"), mock.patch.object(setup.LOG, "write") as log:
+            code_mods.remove_scratch(setup, "gen")
+        return rm.call_count, log.call_count
+
+    def test_tries_again(self):
+        self.assertEqual(self.remove([PermissionError("held"), None]), (2, 0))
+
+    def test_a_folder_that_stays_is_logged_not_raised(self):
+        self.assertEqual(self.remove([PermissionError("held")] * 5), (5, 1))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
