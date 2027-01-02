@@ -67,6 +67,15 @@ template <class Q> void forget_from(Q& q, int id) {
     q.erase(std::remove_if(q.begin(), q.end(), [id](const auto& e) { return e.from == id; }), q.end());
 }
 
+// "Stay together": a game playing in a host's world (its world loaded: `arrived`) that no longer has that host goes back
+// to the title, whoever leads now (the world is the lost host's, never passed on by the next leader). `world_of` is the
+// leader's id when the world came (net::leader_id), `leader` the one now: 0 in no party
+enum class WorldLoss { kNone, kHostLeft, kLeftParty };
+inline WorldLoss world_loss(bool arrived, uint32_t world_of, uint32_t leader) {
+    if (!arrived || leader == world_of) return WorldLoss::kNone;
+    return leader ? WorldLoss::kHostLeft : WorldLoss::kLeftParty;
+}
+
 // the sword trail's most drawn segments (copySwBlur 02407310 stops at 58; the draw reads one point past the count,
 // and its arrays hold 60)
 constexpr int kTrailMax = 58;

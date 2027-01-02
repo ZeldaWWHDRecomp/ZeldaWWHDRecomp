@@ -67,6 +67,7 @@ bool active();
 bool start(const std::string& server, int port, const std::string& my_name, int my_tunic, std::string& why);
 void stop(const char* why);
 Role role();
+uint32_t leader_id();
 int my_id();
 const char* status();
 int ping_ms();
@@ -412,6 +413,7 @@ uint64_t game_hash() {
 }
 
 Role role() { VIA_SERVER(role()); return g_role; }
+uint32_t leader_id() { VIA_SERVER(leader_id()); return g_role == Role::kOff ? 0u : 1u; }  // (direct: one host a session)
 int my_id() { VIA_SERVER(my_id()); return g_me; }
 const char* status() { VIA_SERVER(status()); return g_status.c_str(); }
 // (numbers go up to kMaxPlayers for every transport; the direct one has kMaxDirect)

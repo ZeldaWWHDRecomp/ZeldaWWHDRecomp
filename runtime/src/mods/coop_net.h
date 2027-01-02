@@ -71,6 +71,9 @@ enum Msg : uint8_t {
 
 enum class Role { kOff, kHost, kGuest };
 Role role();
+// who leads (hosts) now: through a server the party's leader by server id (this game's own while it leads), 0 in no party;
+// directly 1 while a session runs
+uint32_t leader_id();
 int my_id();                     // 0 is the host
 const char* status();            // one line for the menu: "Hosting on 7777, 2 players, ping 3 ms"
 uint64_t game_hash();            // the game data this game plays (ss::game_data_id; WWHD_COOP_GAME: a test aid)

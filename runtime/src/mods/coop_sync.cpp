@@ -167,6 +167,7 @@ uint32_t g_join_total = 0;
 std::atomic<int> g_join_load{0};  // guest: the host's world 0 not asked for, 1 loading, 2 arrived (ss's done)
 uint32_t g_join_wait = 0;        // guest: "stay together" on, since when nothing of the host's world has come
 bool g_host_together = false;     // host: "stay together" as last seen
+uint32_t g_world_of = 0;          // guest: whose world it plays in (net::leader_id when it came)
 bool g_deck_drop = false;
 float g_deck[3];
 bool g_was_guest = false;
@@ -547,6 +548,7 @@ struct Handler : net::Handler {
         s->pos[0] += 120;
         g_door = Door{};  // (a door it waited at is behind it)
         g_join_load = 1;
+        g_world_of = net::leader_id();
         hlefs::g_block_saves = true;
         if (static bool once = false; once) ss::notice("Beside " + net::name(0) + " again");  // (after a story moment, a fall or a door refused)
         else once = true;
@@ -916,7 +918,9 @@ void poll(Cpu* c, bool on) {
     const std::string stage = stage_now();
     const bool title = stage.empty() || stage == "sea_T" || stage == "Name";
     if (static bool was = true; title != was && (was = title)) mods::trace("coop: at the title");
-    if (title && net::role() == net::Role::kOff) hlefs::g_block_saves = false;  // the guest's own Quest Logs again
+    // the guest's own Quest Logs again: offline, or at the title with no host's world (a guest that went back to it stays
+    // online, and may even lead the party now)
+    if (title && (net::role() == net::Role::kOff || g_join_load == 0)) hlefs::g_block_saves = false;
     // test aid WWHD_COOP_TEST_RECONNECT=<every s>[:<away s>]: every so often this game goes offline (the session stopped
     // as switching online off stops it) and, <away s> (5) later, online again (soak tests: disconnect and reconnect)
     if (static float every = -1, away = 5; every != 0 && on) {
@@ -1027,16 +1031,17 @@ void poll(Cpu* c, bool on) {
     if (guest() && !g_was_guest && net::tunic(net::my_id()) != s.tunic)
         ss::notice(std::string(kTunics[s.tunic]) + " was taken, you're " + kTunics[net::tunic(net::my_id())]);
     if (guest()) g_was_guest = true;
-    // a guest that left the party (or whose party left it) while the session goes on (drop-out, C17): with "stay
-    // together" it played in the host's world, which is not its own, so back to the title as the fork did; else it plays
-    // on in its own Quest Log, saves its own, and can be invited again
-    else if (g_was_guest && net::role() != net::Role::kOff) {
-        if (g_join_load == 2 && together()) g_back = "You left the host's game";
-        else {
-            hlefs::g_block_saves = false, g_was_guest = false;
-            mods::trace("coop: out of the party: playing on here");
-        }
+    // a guest that left the party (or whose party left it) while the session goes on (drop-out, C17): out of the host's
+    // world it plays on in its own Quest Log, saves its own, and can be invited again
+    else if (g_was_guest && net::role() != net::Role::kOff && g_join_load == 0) {
+        hlefs::g_block_saves = false, g_was_guest = false;
+        mods::trace("coop: out of the party: playing on here");
     }
+    // in a host's world ("stay together") whose host is gone, or whose party this game left: back to the title as the
+    // fork did. Also the guest the server makes leader: every guest does the same, and none passes that world on
+    if (net::role() != net::Role::kOff && g_back.empty())
+        if (const auto lost = guard::world_loss(g_join_load == 2, g_world_of, net::leader_id()); lost != guard::WorldLoss::kNone)
+            g_back = lost == guard::WorldLoss::kHostLeft ? "The host left" : "You left the host's game";
     if (net::role() != net::Role::kOff)
         g_status = std::string(net::status()) + (guest() && g_join_total && g_join.size() < g_join_total ? ", loading the host's world" : "");
     else if (!g_back.empty() || failed != want_gen) g_status = net::status();
@@ -1504,7 +1509,9 @@ void step(Cpu* c, uint32_t link, uint32_t hull, bool aboard) {
         }
         g_send_team.clear();
     }
-    for (size_t i = 0; i < g_send_join.size();) {
+    // (a world this game is about to leave, its host gone, is not sent to anyone: they would follow it out of it)
+    const bool leaving = !g_back.empty() || g_to_title || (host() && g_join_load != 0);
+    for (size_t i = 0; !leaving && i < g_send_join.size();) {
         std::string text, why;
         if (!ss::capture_portable_text(c, text, why)) {
             if (static uint32_t told = 0; told != g_send_join[i]) told = g_send_join[i], mods::trace("coop: the world waits to be sent: %s", why.c_str());

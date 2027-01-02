@@ -78,6 +78,13 @@ int main() {
     CHECK(guard::from_host(0, true));
     CHECK(!guard::from_host(1, true) && !guard::from_host(-1, true) && !guard::from_host(0, false));
 
+    // "Stay together": every guest whose world's host is gone goes back, the one now leading too
+    using guard::WorldLoss;
+    CHECK(guard::world_loss(true, 5, 5) == WorldLoss::kNone);      // the same host still leads
+    CHECK(guard::world_loss(true, 5, 7) == WorldLoss::kHostLeft);  // another leads (or this game itself)
+    CHECK(guard::world_loss(true, 5, 0) == WorldLoss::kLeftParty); // out of the party
+    CHECK(guard::world_loss(false, 5, 7) == WorldLoss::kNone);     // in no host's world: nothing to leave
+
     // a player gone: what was queued from it goes, the others' stays
     struct Queued { int from, what; };
     std::vector<Queued> q = {{1, 0}, {2, 1}, {1, 2}, {0, 3}};
