@@ -38,6 +38,9 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **Online co-op keeps shared progress** (#1204). Loading an older save no longer removes your partner's progress,
+  joining no longer wipes small keys, and bow, picto box, sail, sword and shield upgrades are shared. Both players
+  and the server need the new version. Still open: heart pieces each player found while apart can count one short.
 - **Online co-op: no more crash in a dungeon when a friend is sailing** (#1202).
 - **Online co-op: tighter checks on what other players send** (#1200). In direct play, a guest now needs **Stay
   together** switched on to join the host's world.
