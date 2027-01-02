@@ -27,8 +27,12 @@
 #include <string>
 #include <vector>
 
+#include "../randomizer_identity.h"
 #include "coop_layout.h"
+#include "coop_modset.h"
 #include "coop_net.h"
+#include "content.h"
+#include "manager.h"
 #include "guest_addr.h"
 #include "mods.h"
 #include "runtime.h"
@@ -84,6 +88,37 @@ void read(uint32_t info, std::vector<uint8_t>& out) {
     out.resize(kSaveSize);
     for (uint16_t o = 0; o < kSaveSize; o++) out[o] = ld8(at(info, o));
 }
+// Heart pieces: two players who found different ones have the union of the bits that record them, but each side's max
+// life counts its own only (and the larger is kept). While progress is shared, max life is raised to what the recorded
+// pieces and containers add up to (coop_layout.h; never lowered). Only after it has been short for kShortSteps with no
+// event running: a giver records its piece some seconds before the game adds it. Not with a randomizer, a mod that
+// replaces the stages or a gameplay package: the places may hold other things there
+constexpr int kShortSteps = 300;
+bool places_unchanged() {
+    if (randomizer::compiled_seed() || mods::content::replaces_places()) return false;
+    for (const modset::ModRef& r : modset::current())
+        if (!manager::find(r.id)) return false;
+    return true;
+}
+void count_hearts(uint32_t info, std::vector<uint8_t>& now) {
+    static int short_for = 0;
+    int pieces = 0, containers = 0;
+    const uint16_t want = layout::max_life_floor(now.data(), &pieces, &containers), have = (uint16_t)(now[0] << 8 | now[1]);
+    if (want <= have || have < 12 || ld8(kEventRun) || !g_in.empty() || !net::party_flag(net::kShareProgress, true)) {
+        short_for = 0;
+        return;
+    }
+    if (++short_for != kShortSteps) return;  // (once: again only after it was not short)
+    if (!places_unchanged()) {
+        mods::trace("coop: hearts: %d pieces and %d containers recorded, but items may be placed otherwise: max life left", pieces,
+                    containers);
+        return;
+    }
+    st16(info + layout::sv::kMaxLife, want);
+    now[0] = (uint8_t)(want >> 8), now[1] = (uint8_t)want;
+    mods::trace("coop: hearts: %d pieces and %d containers recorded: max life from %u to %u quarters", pieces, containers, have, want);
+}
+
 uint32_t value(const uint8_t* p, int n) {
     uint32_t v = 0;
     for (int i = 0; i < n; i++) v = v << 8 | p[i];
@@ -383,6 +418,7 @@ void step(Cpu* c, bool live) {
     if (g_was.empty() || ld8(info + kDataNum) != g_data_num) {  // the first step in the host's world, or another Quest Log
         g_was = now, g_data_num = ld8(info + kDataNum), g_purse = -1;
     }
+    count_hearts(info, now);  // (before the compare: a raise goes to the others too)
     // this game's changes out (shared bits only, coop_layout.h)
     std::string said;
     int changed = 0;

@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
         if (e.mask == 0xFF) {
             for (int b = e.off; b < e.off + e.size; b++) CHECK(!ly::field_of((uint16_t)b, 1));
         } else {
-            CHECK(f && f->mode == ly::kBits && e.size == 1);
+            CHECK(f && (f->mode == ly::kBits || f->mode == ly::kDone) && e.size == 1);
         }
         for (int b = e.off; b < e.off + e.size; b++) local[b] |= e.mask;
     }
@@ -130,7 +130,10 @@ int main(int argc, char** argv) {
     for (uint16_t o = sv::kReturnPlace; o < sv::kReturnPlace + 0xC; o++) CHECK(!ly::shared_bits(o));          // return place
     for (uint16_t o = sv::kItemRecord; o < sv::kItemRecord + 8; o++) CHECK(!ly::shared_bits(o));              // ammunition
     for (uint16_t o = sv::kBagItem; o < sv::kCollect; o++) CHECK(!ly::shared_bits(o));                        // bags
-    for (uint16_t o = sv::kEvent + sv::kEventRegs; o < sv::kEvent + sv::kEventSize; o++) CHECK(!ly::shared_bits(o));  // registers
+    for (uint16_t o = sv::kEvent + sv::kEventRegs; o < sv::kEvent + sv::kEventSize; o++) {  // registers, but the heart rewards'
+        const int r = o - sv::kEvent;
+        CHECK(ly::shared_bits(o) == (r == 0xAC || r == 0xAE || r == 0xB5 || r == 0xB7 ? 0x03 : r == 0xFE ? 0x07 : 0));
+    }
     CHECK(ly::shared_bits(ly::event_byte(0x1301)) == 0xF8);  // the day's 1301/1302/1304 local, the byte's others shared
     CHECK(ly::shared_bits(ly::event_byte(0x3C02)) == 0x01);
     CHECK(ly::shared_bits(ly::event_byte(0x3820)) == 0xDF);  // the Hyrule statue moved
@@ -209,6 +212,76 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> used = x;
         used[k3] = 1;
         CHECK(merge(y, ly::diff(x.data(), used.data())) && y[k3] == 1);
+    }
+
+    // heart pieces: a join of two players who found different ones (chest bits, a letter's and a game's registers,
+    // Moblin's letter): the union counts every one, so max life can be raised to it
+    {
+        using V = std::vector<uint8_t>;
+        auto fresh = [] {
+            V v(ly::kSaveSize, 0);
+            for (int i = 0; i < 8; i++) v[sv::kBagItem + 0x10 + i] = 0xFF;
+            return v;
+        };
+        int p = -1, c = -1;
+        V none = fresh();
+        CHECK(ly::max_life_floor(none.data(), &p, &c) == 12 && p == 0 && c == 0);
+        V a = fresh(), b = fresh();
+        a[ly::memory(12, sv::kTbox) + 3] |= 1 << 5;   // Bomb Island cave's chest
+        a[sv::kEvent + 0xAC] = 3;                     // Baito's mother's letter, read
+        a[ly::memory(3, sv::kDungeonItem)] |= 0x10;   // Gohma's container
+        b[ly::memory(0, sv::kTbox) + 3] |= 1 << 3;    // Needle Rock's chest
+        b[sv::kEvent + 0xB7] = 2;                     // the barrel game, twice won
+        b[sv::kEvent + 0xAE] = 2;                     // a letter only waiting in the mailbox: no piece yet
+        CHECK(ly::max_life_floor(a.data()) == 18 && ly::max_life_floor(b.data()) == 14);
+        V m = a;
+        for (const std::string& s : ly::team_state(b.data())) CHECK(merge(m, s));
+        CHECK(ly::max_life_floor(m.data(), &p, &c) == 20 && p == 4 && c == 1);
+        CHECK(m[sv::kEvent + 0xAC] == 3 && m[sv::kEvent + 0xB7] == 2 && m[sv::kEvent + 0xAE] == 0);
+        m = b;
+        for (const std::string& s : ly::team_state(a.data())) CHECK(merge(m, s));
+        CHECK(ly::max_life_floor(m.data()) == 20 && m[sv::kEvent + 0xAE] == 2 && m[sv::kEvent + 0xAC] == 3);
+
+        // a register goes only as it says "got", and one already got is kept
+        V x = fresh(), y = x;
+        y[sv::kEvent + 0xAC] = 2;
+        CHECK(ly::diff(x.data(), y.data()).empty());
+        y[sv::kEvent + 0xAC] = 3;
+        CHECK(ly::diff(x.data(), y.data()) == rec(sv::kEvent + 0xAC, {3}));
+        CHECK(merge(x, rec(sv::kEvent + 0xB7, {1})) && x[sv::kEvent + 0xB7] == 1);
+        CHECK(merge(x, rec(sv::kEvent + 0xB7, {3})) && x[sv::kEvent + 0xB7] == 1);
+        CHECK(merge(x, rec(sv::kEvent + 0xAC, {1})) && x[sv::kEvent + 0xAC] == 0);  // (a server's larger value, not got)
+        CHECK(ly::store_mode(sv::kEvent + 0xAC, 1) == 1);
+
+        // Maggie's: got the letter and no longer has it (bags are local: only her deliverer counts it)
+        V g = fresh();
+        g[sv::kGetBagItem + 2] = 0x80;
+        CHECK(ly::max_life_floor(g.data()) == 13);
+        g[sv::kBagItem + 0x12] = 0x9B;
+        CHECK(ly::max_life_floor(g.data()) == 12);
+
+        // every recording bit set: 44 pieces and 6 containers, 20 hearts
+        V all(ly::kSaveSize, 0xFF);
+        for (int i = 0; i < 8; i++) all[sv::kBagItem + 0x10 + i] = 0;
+        all[sv::kEvent + 0xAC] = all[sv::kEvent + 0xAE] = all[sv::kEvent + 0xB5] = 3;
+        CHECK(ly::max_life_floor(all.data(), &p, &c) == 80 && p == 44 && c == 6);
+
+        // each recording bit counts once: no two places share one
+        int bits = 0;
+        for (int o = 0; o < ly::kSaveSize; o++)
+            for (int k = 0; k < 8; k++) {
+                if (o >= sv::kEvent + sv::kEventRegs && o < sv::kEvent + sv::kEventSize) continue;
+                if ((o >= sv::kBagItem && o < sv::kCollect)) continue;
+                V one = fresh();
+                one[o] |= (uint8_t)(1 << k);
+                const int w = ly::max_life_floor(one.data()) - 12;
+                CHECK(w == 0 || w == 1 || w == 4);
+                if (w) {
+                    CHECK(ly::shared_bits((uint16_t)o) >> k & 1);  // (a join shares it)
+                    bits++;
+                }
+            }
+        CHECK(bits == 44 - 1 - 5 + 6);  // (all but Maggie's and the five registers', and the containers)
     }
 
     // damaged messages change nothing

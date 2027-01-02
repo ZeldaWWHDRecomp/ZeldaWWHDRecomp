@@ -10,6 +10,69 @@
 namespace mods::coop::layout {
 namespace {
 
+// The event registers that record a heart reward (values, not flags; the other registers stay local): three letters
+// (dLetter: 3 read, its piece got), Salvatore's barrel game and the squid battle (wins, 1 up: the first one's piece
+// got). `done` 0: any value but 0
+struct Reward { uint8_t reg, mask, done; };
+constexpr Reward kRewardRegs[] = {{0xAC, 0x03, 3},    // Baito's mother's letter
+                                  {0xAE, 0x03, 3},    // Hoskit's girlfriend's letter
+                                  {0xB5, 0x03, 3},    // Komali's father's letter
+                                  {0xB7, 0x03, 0},    // the barrel game (npc_kg2)
+                                  {0xFE, 0x07, 0}};   // the squid battle (npc_kg1)
+const Reward& reward(uint16_t off) {
+    for (const Reward& r : kRewardRegs)
+        if (sv::kEvent + r.reg == off) return r;
+    return kRewardRegs[0];  // (never: only kDone fields ask)
+}
+bool got(const Reward& r, uint8_t v) { return r.done ? (v & r.mask) == r.done : (v & r.mask) != 0; }
+
+// Every heart piece of the unchanged game and the save bit that records it (all 44; got: (byte & mask) is not 0, or is
+// `value`). The chests', ground items' and salvage points' numbers are read from the game's stage files; the others are
+// the bits and registers each giver sets (zeldaret/tww d_a_*.cpp, this project's WWHD decompilation); the list of
+// places matches the TWWHD randomizer's and Archipelago's
+struct Piece { uint16_t off; uint8_t mask, value; };
+constexpr Piece be32(uint16_t word, int n) { return {(uint16_t)(word + 3 - n / 8), (uint8_t)(1 << n % 8), 0}; }
+constexpr Piece chest(int stage, int n) { return be32(memory(stage, sv::kTbox), n); }
+constexpr Piece ground(int stage, int n) { return be32(memory(stage, sv::kMemItem), n); }
+// a treasure chart's salvage, by the salvage point's save number (dSv_player_map_c complete bits at kMap + 0x30)
+constexpr Piece chart(int save_no) {
+    return be32((uint16_t)(sv::kMap + 0x30 + (save_no - 1) / 32 * 4), (save_no - 1) % 32);
+}
+constexpr Piece ocean(int room, int n) { return {(uint16_t)(sv::kOcean + room * 2 + 1 - n / 8), (uint8_t)(1 << n % 8), 0}; }
+constexpr Piece event(uint16_t flag) { return {event_byte(flag), (uint8_t)flag, 0}; }
+constexpr Piece reg(uint8_t r, uint8_t mask, uint8_t value) { return {(uint16_t)(sv::kEvent + r), mask, value}; }
+constexpr Piece kPieces[] = {
+    // chests: Needle Rock, Angular Isles, Greatfish, Windfall's transparent one, Stone Watcher's cannons (the sea);
+    // Forsaken Fortress's jail; Five-Star and Six-Eye submarines; Bomb Island, Star Island and Pawprint caves
+    chest(0, 3), chest(0, 0), chest(0, 6), chest(0, 10), chest(0, 20), chest(2, 3), chest(10, 1), chest(10, 0),
+    chest(12, 5), chest(12, 6), chest(12, 26),
+    // Headstone Island's top, Outset's black soil (the pig)
+    ground(0, 8), ground(0, 2),
+    // sunken treasure: Crescent Moon, Pawprint, Rock Spire, Three-Eye, Thorned Fairy, Bomb, Diamond Steppe, Southern
+    // Fairy, Forest Haven, Two-Eye, Angular, Five-Star
+    chart(9), chart(11), chart(17), chart(18), chart(13), chart(12), chart(14), chart(30), chart(15), chart(8), chart(10),
+    chart(16),
+    // Big Octos at Seven-Star and Tingle Island, Rock Spire's gunboat
+    ocean(6, 0), ocean(17, 0), ocean(16, 0),
+    // Ivan's killer bees, Orca's 500 hits, auction, Sam's decorations, Kreeb's lighthouse, Anton (Linda), Beedle's 950
+    // rupees, the bird-man contest, the withered trees, the Goron traders
+    event(0x1340), event(0x0F10), event(0x1020), event(0x1B10), event(0x1B20), event(0x2280), event(0x2010), event(0x2B40),
+    event(0x2E20), event(0x3E04),
+    // the letters of Baito's mother, Hoskit's girlfriend and Komali's father, the barrel game, the squid battle
+    reg(0xAC, 0x03, 3), reg(0xAE, 0x03, 3), reg(0xB5, 0x03, 3), reg(0xB7, 0x03, 0), reg(0xFE, 0x07, 0),
+};
+// the 44th, Maggie's for Moblin's letter: no bit of its own. The letter was got (its bag get bit, reserve item 15) and
+// is not in the delivery bag any more. Bags are each player's own, so only the one who delivered it can count it (their
+// raised max life then reaches the others)
+bool maggie(const uint8_t* save) {
+    constexpr uint16_t kGot = sv::kGetBagItem + 2, kReserve = sv::kBagItem + 0x10;
+    constexpr uint8_t kMoblinsLetter = 0x9B;
+    if (!(save[kGot] & 0x80)) return false;
+    return std::find(save + kReserve, save + kReserve + 8, kMoblinsLetter) == save + kReserve + 8;
+}
+static_assert(sizeof kPieces / sizeof *kPieces == 43);
+constexpr int kBossStages[] = {2, 3, 4, 5, 6, 7};  // a heart container each (dSv_memBit_c STAGE_LIFE)
+
 std::vector<Field> make_fields() {
     using namespace sv;
     std::vector<Field> f = {
@@ -35,6 +98,7 @@ std::vector<Field> make_fields() {
         f.push_back({memory(s, kKeyNum), 1, kSet, "small keys"});
         f.push_back({memory(s, kDungeonItem), 1, kBits, "dungeon items"});  // map, compass, big key, boss beaten, heart
     }
+    for (const Reward& r : kRewardRegs) f.push_back({(uint16_t)(kEvent + r.reg), 1, kDone, "a heart reward's register"});
     std::sort(f.begin(), f.end(), [](const Field& a, const Field& b) { return a.off < b.off; });
     return f;
 }
@@ -72,12 +136,19 @@ std::vector<Local> make_local() {
         {kPriest, 0x10, 0xFF, "a restart place (dSv_player_priest_c)"},
         {kStatusC, 4 * 0x70, 0xFF, "the inventory kept for the boss refights (dSv_player_status_c_c)"},
         {kStatusC + 4 * 0x70, 4, 0xFF, "padding"},
-        {(uint16_t)(kEvent + kEventRegs), (uint16_t)(kEventSize - kEventRegs), 0xFF,
-         "event registers: values, not flags (minigame records, letters, counters, an auction's item, a room): an OR of "
-         "two would be garbage, and most are one visit's"},
         {kReserve, 0x50, 0xFF, "reserved"},
         {kReserve + 0x50, 4, 0xFF, "padding"},
     };
+    const char* regs = "event registers: values, not flags (minigame records, letters, counters, an auction's item, a "
+                       "room): an OR of two would be garbage, and most are one visit's";
+    uint16_t from = kEvent + kEventRegs;  // (all but the heart rewards' bits)
+    for (const Reward& r : kRewardRegs) {
+        const uint16_t at = kEvent + r.reg;
+        if (at > from) l.push_back({from, (uint16_t)(at - from), 0xFF, regs});
+        l.push_back({at, 1, (uint8_t)~r.mask, regs});
+        from = at + 1;
+    }
+    if (from < kEvent + kEventSize) l.push_back({from, (uint16_t)(kEvent + kEventSize - from), 0xFF, regs});
     for (int s = 0; s < kStages; s++) l.push_back({memory(s, kDungeonItem + 1), 2, 0xFF, "padding"});
     auto bits = [&](const uint16_t* f, size_t n, const char* why) {
         for (size_t i = 0; i < n; i++) l.push_back({event_byte(f[i]), 1, (uint8_t)f[i], why});
@@ -160,7 +231,7 @@ int store_mode(uint16_t off, uint8_t size) {
     bool any = false;
     for (int b = off; b < off + size; b++) any |= shared_bits((uint16_t)b) != 0;
     if (!any) return -1;
-    return k->mode == kBits ? 0 : k->mode == kMax ? 1 : k->mode == kFill || k->mode == kBottle ? 2 : -1;
+    return k->mode == kBits ? 0 : k->mode == kMax || k->mode == kDone ? 1 : k->mode == kFill || k->mode == kBottle ? 2 : -1;
 }
 
 bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace, bool higher) {
@@ -198,6 +269,10 @@ bool merge(uint8_t* save, const uint8_t* d, size_t n, std::string* trace, bool h
         case kBottle:
             if (p[0] == 0xFF && v[0] != 0xFF) p[0] = 0x50;  // dItemNo_EMPTY_BOTTLE_e
             break;
+        case kDone:
+            if (const Reward& g = reward(off); got(g, v[0]) && !got(g, p[0]))
+                p[0] = (uint8_t)((p[0] & ~g.mask) | (v[0] & g.mask));
+            break;
         default:
             if ((r.f->mode == kSet && !higher) || value(v, size) > value(p, size)) memcpy(p, v, size);
             break;
@@ -215,7 +290,11 @@ std::string diff(const uint8_t* was, const uint8_t* now, int* changed, std::stri
     std::string out;
     int count = 0;
     for (const Field& f : fields()) {
-        if (f.mode != kBits) {
+        if (f.mode == kDone) {  // (only as it becomes "got", its register's bits alone)
+            const Reward& g = reward(f.off);
+            if (!got(g, now[f.off]) || !((now[f.off] ^ was[f.off]) & g.mask)) continue;
+            out += std::string{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)1, (char)(now[f.off] & g.mask)};
+        } else if (f.mode != kBits) {
             if (!memcmp(now + f.off, was + f.off, f.size)) continue;
             out += std::string{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)f.size};
             out.append((const char*)now + f.off, f.size);
@@ -239,8 +318,13 @@ std::vector<std::string> team_state(const uint8_t* now) {
         if (out.back().size() + rec.size() > 1000) out.emplace_back();
         out.back() += rec;
     };
+    std::string rewards;  // (in a message of their own: an older game refuses that one alone)
     for (const Field& f : fields()) {
-        if (f.mode != kBits) {
+        if (f.mode == kDone) {
+            const Reward& g = reward(f.off);
+            if (got(g, now[f.off])) rewards += std::string{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)1, (char)(now[f.off] & g.mask)};
+            continue;
+        } else if (f.mode != kBits) {
             if (f.mode == kSet) continue;  // (join_counts: they merge otherwise)
             std::string rec{(char)(f.off & 0xFF), (char)(f.off >> 8), (char)f.size};
             rec.append((const char*)now + f.off, f.size);
@@ -250,6 +334,7 @@ std::vector<std::string> team_state(const uint8_t* now) {
         for (uint16_t b = f.off; b < f.off + f.size; b++)
             if (const uint8_t v = now[b] & shared_bits(b)) add(std::string{(char)(b & 0xFF), (char)(b >> 8), (char)1, (char)v, (char)v});
     }
+    if (!rewards.empty()) out.push_back(std::move(rewards));
     return out;
 }
 
@@ -261,6 +346,15 @@ std::string join_counts(const uint8_t* now) {
         out.append((const char*)now + f.off, f.size);
     }
     return out;
+}
+
+uint16_t max_life_floor(const uint8_t* save, int* pieces, int* containers) {
+    int p = maggie(save) ? 1 : 0, c = 0;
+    for (const Piece& k : kPieces) p += k.value ? (save[k.off] & k.mask) == k.value : (save[k.off] & k.mask) != 0;
+    for (const int s : kBossStages) c += (save[memory(s, sv::kDungeonItem)] & 0x10) != 0;
+    if (pieces) *pieces = p;
+    if (containers) *containers = c;
+    return (uint16_t)(12 + p + 4 * c);
 }
 
 static uint32_t crc32(const uint8_t* p, size_t n) {
