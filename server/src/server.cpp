@@ -1228,6 +1228,9 @@ void Server::interest(Session& s, uint32_t now) {
         float dist = std::sqrt(dx * dx + (at_sea ? 0 : dy * dy) + dz * dz);
         if (!s.has_pose || s.hidden) dist = 1e9f;  // a receiver between places sees only its party (markers)
         float key = was ? dist / h : dist;
+        // (the near ones keep their places against others equally near: in a crowd at one distance the near set, and
+        // with it who a game draws in full, changed every few ticks)
+        if (was && prev->second.tier == kTierNear) key /= h;
         // party members within the near radius come before strangers: a crowd never pushes them down to mid
         const bool sea_pair = party && at_sea && oh.where.stage_name() == cfg_.sea_stage;
         if (party && dist < std::max(cfg_.near_radius, sea_pair ? cfg_.party_sea_near_radius : 0.0f) * h) key = -1e9f + dist;
