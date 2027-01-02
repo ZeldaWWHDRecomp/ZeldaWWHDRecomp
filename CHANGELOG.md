@@ -38,6 +38,8 @@ what is on `devel` and not released yet (also in the
   version (#1178, thanks @Filip722) and **cheaper HUD handling at true 60** (#1174, thanks @Filip722).
 
 ### Fixed
+- **GameCube adapters on the Mac: the log now shows which way each stick reads** (#1213, #556), so a problem report
+  needs only "Write a log file".
 - **Quick doors on "Walk through": no more crash when you pause while a door is closing** (#1211, #1195), and house
   doors no longer stay hanging open.
 - **Online co-op: other players farther away have normal eyes again, and show in the right area after a warp**
