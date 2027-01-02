@@ -78,6 +78,29 @@ int main() {
     CHECK(guard::from_host(0, true));
     CHECK(!guard::from_host(1, true) && !guard::from_host(-1, true) && !guard::from_host(0, false));
 
+    // "Stay together": every guest whose world's host is gone goes back, the one now leading too
+    using guard::WorldLoss;
+    CHECK(guard::world_loss(true, 5, 5) == WorldLoss::kNone);      // the same host still leads
+    CHECK(guard::world_loss(true, 5, 7) == WorldLoss::kHostLeft);  // another leads (or this game itself)
+    CHECK(guard::world_loss(true, 5, 0) == WorldLoss::kLeftParty); // out of the party
+    CHECK(guard::world_loss(false, 5, 7) == WorldLoss::kNone);     // in no host's world: nothing to leave
+
+    // players push each other only onto a floor no lower than theirs
+    CHECK(guard::push_floor_ok(true, 150, true, 150) && guard::push_floor_ok(true, 150, true, 400));
+    CHECK(guard::push_floor_ok(true, 150, true, 110));
+    CHECK(!guard::push_floor_ok(true, 150, false, 0) && !guard::push_floor_ok(true, 150, true, -5000));
+    CHECK(!guard::push_floor_ok(false, 0, true, 150));
+    {
+        const float other[3] = {-880, 150, 8980}, near[3] = {-870, 150, 8980}, far[3] = {-800, 150, 8980}, above[3] = {-880, 300, 8980};
+        float out[3], out2[3];
+        CHECK(guard::push_to(near, other, 1, out) && std::fabs(out[0] + 810) < 0.1f && std::fabs(out[2] - 8980) < 0.1f);
+        CHECK(!guard::push_to(far, other, 1, out) && !guard::push_to(above, other, 1, out));
+        // two on the very same spot: apart, and not the same way
+        CHECK(guard::push_to(other, other, 1, out) && guard::push_to(other, other, 2, out2));
+        CHECK(std::fabs(std::hypot(out[0] - other[0], out[2] - other[2]) - 70) < 0.1f);
+        CHECK(std::hypot(out[0] - out2[0], out[2] - out2[2]) > 70);
+    }
+
     // a player gone: what was queued from it goes, the others' stays
     struct Queued { int from, what; };
     std::vector<Queued> q = {{1, 0}, {2, 1}, {1, 2}, {0, 3}};

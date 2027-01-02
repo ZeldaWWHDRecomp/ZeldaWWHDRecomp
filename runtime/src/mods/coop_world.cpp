@@ -23,6 +23,9 @@
 #include "coop_pose.h"
 #include "coop_pvp.h"
 #include "coop_clock.h"
+#include "coop_deck.h"
+#include "coop_guard.h"
+#include "search_find.h"
 #include "coop_sync.h"
 #include "guest_addr.h"
 #include "mods.h"
@@ -46,6 +49,38 @@ V3 pos_of(uint32_t a) { return {ldf32(a + kPos), ldf32(a + kPos + 4), ldf32(a + 
 void put_link(uint32_t link, V3 w) {
     for (uint32_t a : {link + kPos, link + ac::kOldPos, link + py::kAcchLin, link + py::mLightInfluence, link + py::m3748, GD(0x1046CD48)})
         st32(a, u32_bits((float)w.x)), st32(a + 4, u32_bits((float)w.y)), st32(a + 8, u32_bits((float)w.z));
+}
+
+// the floor under a place (dBgS::GroundCross with a dBgS_ObjGndChk of our own, from a little above it)
+bool floor_under(Cpu* c, uint32_t play, const float at[3], float& h) {
+    static uint32_t chk = 0;
+    if (!chk) {
+        chk = mem::host_alloc(0x80, 16);
+        memset(mem::ptr(chk), 0, 0x80);
+        guest_call(c, GC(0x0237AABC), {chk});  // dBgS_ObjGndChk's constructor
+    }
+    stf32(chk + 0x24, at[0]), stf32(chk + 0x28, at[1] + 50), stf32(chk + 0x2C, at[2]);
+    st32(chk + 8, 0xFFFFFFFFu);
+    Cpu k = *c;
+    guest_call(&k, GC(0x02008974), {play + GI(0x12A0), chk});
+    h = (float)k.f[1].ps0;
+    return std::isfinite(h) && h > -1e8f;
+}
+// may a push put Link from `from` to `to`: no wall between (his radius past it too), and a floor there
+bool push_clear(Cpu* c, uint32_t link, const float from[3], const float to[3]) {
+    if (deck::standing_on(link) >= 0) return true;  // (a friend's boat's deck: no floor of the stage's under it)
+    Cpu k = *c;
+    const uint32_t play = guest_call(&k, GC(0x025200D4), {});  // dComIfGp_getPlay
+    if (!play) return false;
+    static const uint32_t scratch = mem::host_alloc(search_find::kScratchBytes, 16);
+    const float dx = to[0] - from[0], dz = to[2] - from[2], d = std::hypot(dx, dz);
+    const float past = d > 0.01f ? (d + 35) / d : 1;
+    const float a[3] = {from[0], from[1] + 40, from[2]}, b[3] = {from[0] + dx * past, from[1] + 40, from[2] + dz * past};
+    float hit[3];
+    if (search_find::line_cross(c, a, b, hit, scratch)) return false;
+    float here = 0, there = 0;
+    const bool on = floor_under(c, play, from, here), onto = floor_under(c, play, to, there);
+    return guard::push_floor_ok(on, here, onto, there);
 }
 
 struct Bytes {  // a message's fields, in order
@@ -272,8 +307,9 @@ void coop_world(Cpu* c, uint32_t link, bool settled, bool riding) {
     if (riding) return;
     for (int id = 0; id < net::kMaxPlayers; id++)
         if (float p[3]; sync::place(id, p)) {
-            const double dx = me.x - p[0], dz = me.z - p[2], d = std::hypot(dx, dz);
-            if (d > 0.01 && d < 70 && std::fabs(me.y - p[1]) < 80) put_link(link, {p[0] + dx / d * 70, me.y, p[2] + dz / d * 70});
+            const float from[3] = {(float)me.x, (float)me.y, (float)me.z};
+            float to[3];
+            if (guard::push_to(from, p, net::my_id(), to) && push_clear(c, link, from, to)) put_link(link, {to[0], to[1], to[2]});
         }
 }
 

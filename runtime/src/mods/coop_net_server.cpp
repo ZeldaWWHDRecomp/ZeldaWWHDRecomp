@@ -488,6 +488,7 @@ Role role() {
     if (!g_active) return Role::kOff;
     return in_party() && leader() != g_me_sid ? Role::kGuest : Role::kHost;
 }
+uint32_t leader_id() { return g_active && g_party.party ? leader() : 0; }
 int my_id() { return g_slot_of_me; }
 const char* status() { return g_status.c_str(); }
 int ping_ms() { return g_client ? g_client->ping_ms() : -1; }

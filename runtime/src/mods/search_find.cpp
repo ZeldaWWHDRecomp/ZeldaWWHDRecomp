@@ -54,13 +54,14 @@ void finish(const char* why) {
 
 void configure(uint32_t scratch) { g_scratch = scratch; }
 
-bool line_cross(Cpu* c, const float a[3], const float b[3], float hit[3]) {
+bool line_cross(Cpu* c, const float a[3], const float b[3], float hit[3], uint32_t scratch) {
     for (int k = 0; k < 3; ++k) hit[k] = b[k];
-    if (!g_scratch) return false;
+    if (!scratch) scratch = g_scratch;
+    if (!scratch) return false;
     const uint32_t play = call(c, kGetPlay, {});
     if (!play) return false;
-    const uint32_t q = g_scratch + kLinWork;
-    for (int k = 0; k < 3; ++k) stf32(g_scratch + kLinA + uint32_t(k) * 4, a[k]), stf32(g_scratch + kLinB + uint32_t(k) * 4, b[k]);
+    const uint32_t q = scratch + kLinWork;
+    for (int k = 0; k < 3; ++k) stf32(scratch + kLinA + uint32_t(k) * 4, a[k]), stf32(scratch + kLinB + uint32_t(k) * 4, b[k]);
     // d_a_obj_search player_check: cBgS_LinChk's constructor, then the dBgS_LinChk's parts by hand (its pass checks, their
     // vtables, nothing passes through but the camera, the background group 3), Set, LineCross; the cross point is the
     // line's end (mLin end, +0x30) after it; the destructor with the vtables put back
@@ -69,7 +70,7 @@ bool line_cross(Cpu* c, const float a[3], const float b[3], float hit[3]) {
     st32(q + 0x58, GD(0x1002EF64));
     for (uint32_t k = 0x5C; k <= 0x62; ++k) st8(q + k, k == 0x5D ? 1 : 0);  // mbCamThrough (0x5D) on, the rest off
     st32(q + 0x64, GD(0x1002EF54)), st32(q + 0x68, 3);
-    call(c, kLinChkSet, {q, g_scratch + kLinA, g_scratch + kLinB, 0});
+    call(c, kLinChkSet, {q, scratch + kLinA, scratch + kLinB, 0});
     const bool crossed = (call(c, kLineCross, {play + GI(0x12A0), q}) & 0xFF) != 0;
     if (crossed)
         for (int k = 0; k < 3; ++k) hit[k] = u32_as_f32(ld32(q + 0x30 + uint32_t(k) * 4));
